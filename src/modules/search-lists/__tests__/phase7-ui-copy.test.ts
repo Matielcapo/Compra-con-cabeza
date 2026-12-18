@@ -9,9 +9,11 @@ import {
   formatBudgetModeLabel,
   formatEstablishmentType,
   formatFreshness,
+  formatLocalityName,
   formatProductTitle,
   formatShippingBadge,
   formatStoreName,
+  formatVolumeTierBadge,
 } from "@/components/formatters";
 
 const FORBIDDEN_VISIBLE_TERMS = [
@@ -181,14 +183,21 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
       }).label,
       "Envío a consultar"
     );
-    assert.equal(
-      formatShippingBadge({
-        modality: "retiro_en_local",
-        costType: "envio_gratis_confirmado",
-        cost: 0,
-      }).label,
-      "Retiro gratis"
-    );
+    const pickupFree = formatShippingBadge({
+      modality: "retiro_en_local",
+      costType: "envio_gratis_confirmado",
+      cost: 0,
+    });
+    assert.equal(pickupFree.label, "Retiro gratis");
+    assert.equal(pickupFree.label.toLowerCase().includes("envío"), false);
+
+    const pickupZeroPublished = formatShippingBadge({
+      modality: "retiro_en_local",
+      costType: "tarifa_publicada",
+      cost: "0.00",
+    });
+    assert.equal(pickupZeroPublished.label, "Retiro gratis");
+    assert.equal(pickupZeroPublished.label.toLowerCase().includes("envío"), false);
 
     assert.equal(formatAvailabilityLabel("disponible", "card")?.label, "En stock");
     assert.equal(formatAvailabilityLabel("no_disponible", "card")?.label, "Sin stock");
@@ -206,6 +215,40 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     assert.equal(formatBudgetModeLabel("minimizar_gasto"), "Más barato");
     assert.equal(formatBudgetModeLabel("presupuesto_maximo"), "Tope máximo");
     assert.equal(formatBudgetModeLabel("presupuesto_objetivo"), "Gasto aproximado");
+  });
+
+  it("formatVolumeTierBadge omite precio duplicado cuando no hay descuento real y formatLocalityName capitaliza localidades", () => {
+    const noDiscount = formatVolumeTierBadge(
+      { minQuantity: 60, maxQuantity: null, unitPrice: "1398.99" },
+      "1398.99"
+    );
+    assert.deepEqual(noDiscount, {
+      label: "Bulto de 60 u.",
+      hasDiscount: false,
+    });
+
+    const withDiscount = formatVolumeTierBadge(
+      { minQuantity: 12, maxQuantity: null, unitPrice: "1250.00" },
+      "1398.99"
+    );
+    assert.deepEqual(withDiscount, {
+      label: "Llevando 12+ u.: $ 1.250 c/u",
+      hasDiscount: true,
+    });
+
+    assert.equal(
+      formatLocalityName("munro", "Buenos Aires"),
+      "Munro, Buenos Aires"
+    );
+    assert.equal(
+      formatLocalityName("TOLOSA", "Buenos Aires"),
+      "Tolosa, Buenos Aires"
+    );
+    assert.equal(
+      formatLocalityName("LOMAS DE ZAMORA", "BUENOS AIRES"),
+      "Lomas de Zamora, Buenos Aires"
+    );
+    assert.equal(formatLocalityName("CABA", "CABA"), "CABA");
   });
 
   it("ningún componente de src/components/ ni src/app/{page,layout}.tsx expone enums crudos ni jerga técnica en el JSX visible", () => {

@@ -9,9 +9,11 @@ import {
   formatDistanceKm,
   formatEstablishmentType,
   formatFreshness,
+  formatLocalityName,
   formatProductTitle,
   formatShippingBadge,
   formatStoreName,
+  formatVolumeTierBadge,
 } from "./formatters";
 
 interface OfferCardProps {
@@ -32,6 +34,10 @@ export function OfferCard({
     item.merchant.effectiveEstablishmentType
   );
   const availability = formatAvailabilityLabel(item.availabilityStatus, "card");
+  const localityLabel = formatLocalityName(
+    item.branch?.locality,
+    item.branch?.province
+  );
   const distanceLabel = formatDistanceKm(item.branch?.distanceMeters);
   const freshness = formatFreshness(
     item.observedAt,
@@ -82,8 +88,8 @@ export function OfferCard({
               !displayTitle.toLowerCase().includes(displayBrand.toLowerCase()) && (
                 <span className="muted-note">· {displayBrand}</span>
               )}
-            {item.branch?.locality && (
-              <span className="muted-note">· {item.branch.locality}</span>
+            {localityLabel && (
+              <span className="muted-note">· {localityLabel}</span>
             )}
             {distanceLabel && (
               <span className="badge badge-info">A {distanceLabel}</span>
@@ -115,17 +121,28 @@ export function OfferCard({
         </div>
       </div>
 
-      {/* Escalas por bulto / volumen */}
+      {/* Bultos / descuentos por volumen */}
       {item.volumeTiers.length > 0 && (
         <div className="tiers-line">
-          {item.volumeTiers.map((tier) => (
-            <span key={tier.id} className="tier-pill">
-              {tier.maxQuantity
-                ? `Llevando ${tier.minQuantity}–${tier.maxQuantity} u.: `
-                : `Por bulto (${tier.minQuantity}+ u.): `}
-              <strong>{formatArs(tier.unitPrice, item.currency)}</strong> c/u
-            </span>
-          ))}
+          {item.volumeTiers.map((tier) => {
+            const formatted = formatVolumeTierBadge(
+              tier,
+              item.unitPrice,
+              item.currency
+            );
+            return (
+              <span
+                key={tier.id}
+                className={
+                  formatted.hasDiscount
+                    ? "tier-pill"
+                    : "tier-pill tier-pill-neutral"
+                }
+              >
+                {formatted.label}
+              </span>
+            );
+          })}
         </div>
       )}
 

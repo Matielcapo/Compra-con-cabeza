@@ -16,6 +16,7 @@ import {
   formatDistanceKm,
   formatEstablishmentType,
   formatFreshness,
+  formatLocalityName,
   formatMissingReason,
   formatProductTitle,
   formatShippingBadge,
@@ -54,6 +55,10 @@ function StoreWinnerCard({
 }) {
   const displayStore = formatStoreName(option.merchantName);
   const rubro = formatEstablishmentType(option.effectiveEstablishmentType);
+  const localityLabel = formatLocalityName(
+    option.branch?.locality,
+    option.branch?.province
+  );
   const distLabel = formatDistanceKm(option.branch?.distanceMeters);
   const shippingBadge = formatShippingBadge({
     modality: option.shipping.modality,
@@ -83,6 +88,7 @@ function StoreWinnerCard({
               productos
             </span>
             {rubro && <span>· {rubro}</span>}
+            {localityLabel && <span>· {localityLabel}</span>}
             {distLabel && <span>· A {distLabel}</span>}
           </div>
         </div>
@@ -165,16 +171,17 @@ function StoreWinnerCard({
                       {freshness.label}
                     </span>
                   </div>
-                  {line.appliedVolumeTier && (
-                    <div className="opt-tier-savings">
-                      Precio por bulto ({line.appliedVolumeTier.minQuantity}+ u.):
-                      ahorrás{" "}
-                      {formatArs(
-                        line.appliedVolumeTier.savingsTotalArs,
-                        line.currency
-                      )}
-                    </div>
-                  )}
+                  {line.appliedVolumeTier &&
+                    line.appliedVolumeTier.savingsTotalArs > 0.005 && (
+                      <div className="opt-tier-savings">
+                        Precio por bulto ({line.appliedVolumeTier.minQuantity}+ u.):
+                        ahorrás{" "}
+                        {formatArs(
+                          line.appliedVolumeTier.savingsTotalArs,
+                          line.currency
+                        )}
+                      </div>
+                    )}
                 </div>
 
                 <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>

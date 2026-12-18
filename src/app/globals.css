@@ -466,6 +466,11 @@ textarea {
   font-size: 0.79rem;
 }
 
+.tier-pill-neutral {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
 .offer-footer {
   margin-top: 0.75rem;
   padding-top: 0.65rem;

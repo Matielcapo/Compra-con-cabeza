@@ -492,3 +492,94 @@ export function formatDistanceKm(
   if (meters < 1000) return `${Math.round(meters)} m`;
   return `${(meters / 1000).toFixed(1).replace(".", ",")} km`;
 }
+
+function normalizePlacePart(value: string): string {
+  const cleaned = decodeBasicEntities(value).replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+
+  const upper = cleaned.toUpperCase();
+  if (upper === "CABA" || upper === "C.A.B.A." || upper === "CAPITAL FEDERAL") {
+    return "CABA";
+  }
+
+  // Normalizar tanto todo-minúsculas ("munro") como todo-MAYÚSCULAS ("TOLOSA")
+  const hasUpper = /[A-ZÁÉÍÓÚÜÑ]/.test(cleaned);
+  const hasLower = /[a-záéíóúüñ]/.test(cleaned);
+  if (hasUpper && hasLower && !isPredominantlyUppercase(cleaned)) {
+    return cleaned;
+  }
+
+  return cleaned
+    .split(" ")
+    .map((word, idx) => {
+      const wUpper = word.toUpperCase();
+      if (PRESERVED_ACRONYMS.has(wUpper)) return wUpper;
+      const wLower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_WORDS.has(wLower)) return wLower;
+      return capitalizeWord(word);
+    })
+    .join(" ");
+}
+
+/**
+ * Capitaliza localidades y provincias que llegan en minúsculas o MAYÚSCULAS
+ * (ej. "munro, Buenos Aires" -> "Munro, Buenos Aires", "TOLOSA, Buenos Aires" -> "Tolosa, Buenos Aires").
+ */
+export function formatLocalityName(
+  locality: string | null | undefined,
+  province?: string | null
+): string | null {
+  const loc = locality ? normalizePlacePart(locality) : "";
+  const prov = province ? normalizePlacePart(province) : "";
+
+  if (!loc && !prov) return null;
+  if (!prov) return loc;
+  if (!loc) return prov;
+  if (loc.toLowerCase() === prov.toLowerCase()) return loc;
+  return `${loc}, ${prov}`;
+}
+
+export interface VolumeTierDisplay {
+  readonly label: string;
+  readonly hasDiscount: boolean;
+}
+
+/**
+ * Muestra un bulto de forma honesta:
+ * - Solo destaca el precio por volumen cuando es estrictamente menor al precio base.
+ * - Si coincide con el precio base, muestra únicamente la presentación ("Bulto de 60 u.").
+ */
+export function formatVolumeTierBadge(
+  tier: {
+    readonly minQuantity: number;
+    readonly maxQuantity: number | null;
+    readonly unitPrice: string | number;
+  },
+  baseUnitPrice: string | number,
+  currency = "ARS"
+): VolumeTierDisplay {
+  const baseNum = typeof baseUnitPrice === "number" ? baseUnitPrice : Number(baseUnitPrice);
+  const tierNum = typeof tier.unitPrice === "number" ? tier.unitPrice : Number(tier.unitPrice);
+  const hasDiscount =
+    Number.isFinite(baseNum) &&
+    Number.isFinite(tierNum) &&
+    tierNum < baseNum - 0.005;
+
+  if (hasDiscount) {
+    const qtyPart = tier.maxQuantity
+      ? `Llevando ${tier.minQuantity}–${tier.maxQuantity} u.`
+      : `Llevando ${tier.minQuantity}+ u.`;
+    return {
+      label: `${qtyPart}: ${formatArs(tierNum, currency)} c/u`,
+      hasDiscount: true,
+    };
+  }
+
+  const bultoPart = tier.maxQuantity
+    ? `Bulto de ${tier.minQuantity}–${tier.maxQuantity} u.`
+    : `Bulto de ${tier.minQuantity} u.`;
+  return {
+    label: bultoPart,
+    hasDiscount: false,
+  };
+}
