@@ -954,10 +954,12 @@ export async function getSearchFacets(
       sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
     )
     .orderBy(
+      desc(sql`COUNT(*)`),
       asc(
         sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
       )
-    );
+    )
+    .limit(120);
 
   const brands: FacetValueOption[] = brandRows.map((row) => ({
     value: row.brand,

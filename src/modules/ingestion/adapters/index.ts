@@ -15,6 +15,21 @@ export {
   type PublicApiFieldMapping,
 } from "./public-api";
 export {
+  isSepaBranchInCabaOrAmba,
+  parsePipeSeparatedRows,
+  parseSepaChainCsvs,
+  parseValidArgentinaCoords,
+  SepaZipAdapter,
+  type SepaZipConfig,
+} from "./sepa-zip";
+export {
+  normalizeWooCommerceMinorUnitPrice,
+  WooCommerceStoreApiAdapter,
+  type WooCommerceStoreApiConfig,
+} from "./woocommerce-store-api";
+export {
+  decodeHtmlEntities,
+  normalizeGtin,
   parseCsvRecords,
   parseExplicitShippingOptions,
   parseMoneyString,

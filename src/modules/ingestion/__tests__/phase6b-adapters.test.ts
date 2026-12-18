@@ -1,0 +1,553 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import AdmZip from "adm-zip";
+
+import {
+  decodeHtmlEntities,
+  IngestionRunner,
+  InMemoryConnectorRegistry,
+  isSepaBranchInCabaOrAmba,
+  normalizeGtin,
+  normalizeWooCommerceMinorUnitPrice,
+  parseValidArgentinaCoords,
+  SchemaOrgJsonLdAdapter,
+  SepaZipAdapter,
+  WooCommerceStoreApiAdapter,
+  type IngestionBatch,
+  type IngestionDbExecutor,
+  type SourceDescriptor,
+  type SourceRegistryContract,
+} from "../index";
+import {
+  listings,
+  merchantBranches,
+  merchants,
+  priceHistory,
+  products,
+  shippingOptions,
+  volumePriceTiers,
+} from "@/modules/db/schema";
+
+function buildSubZipBuffer(files: Record<string, string>): Buffer {
+  const zip = new AdmZip();
+  for (const [name, content] of Object.entries(files)) {
+    zip.addFile(name, Buffer.from(content, "utf8"));
+  }
+  return zip.toBuffer();
+}
+
+function buildOuterSepaZip(subZips: Record<string, Buffer>): Buffer {
+  const outer = new AdmZip();
+  for (const [name, buf] of Object.entries(subZips)) {
+    outer.addFile(name, buf);
+  }
+  return outer.toBuffer();
+}
+
+/**
+ * Ejecutor en memoria mínimo para validar idempotencia de `IngestionRunner.persistBatch`
+ * y vinculación cruzada de productos por EAN-13 sin depender de red ni tocar DB productiva.
+ */
+function createInMemoryRunnerExecutor() {
+  let seq = 1;
+  const nextId = (prefix: string) => `${prefix}-${seq++}`;
+
+  const state = {
+    merchants: [] as Array<Record<string, unknown>>,
+    branches: [] as Array<Record<string, unknown>>,
+    products: [] as Array<Record<string, unknown>>,
+    listings: [] as Array<Record<string, unknown>>,
+    priceHistory: [] as Array<Record<string, unknown>>,
+    volumeTiers: [] as Array<Record<string, unknown>>,
+    shippingOptions: [] as Array<Record<string, unknown>>,
+  };
+
+  const getStore = (table: unknown) => {
+    if (table === merchants) return state.merchants;
+    if (table === merchantBranches) return state.branches;
+    if (table === products) return state.products;
+    if (table === listings) return state.listings;
+    if (table === priceHistory) return state.priceHistory;
+    if (table === volumePriceTiers) return state.volumeTiers;
+    if (table === shippingOptions) return state.shippingOptions;
+    throw new Error("Tabla no soportada en mock executor");
+  };
+
+  const executor = {
+    select: () => ({
+      from: (table: unknown) => {
+        const rows = () => {
+          const store = getStore(table);
+          if (table === products) {
+            return store.map((r) => ({
+              id: r.id,
+              gtin: (r.attributes as Record<string, unknown> | undefined)?.gtin,
+            }));
+          }
+          return [...store];
+        };
+        return {
+          where: () => {
+            const data = rows();
+            const promise = Promise.resolve(data) as Promise<unknown[]> & {
+              limit: (n: number) => Promise<unknown[]>;
+            };
+            promise.limit = (n: number) => Promise.resolve(data.slice(0, n));
+            return promise;
+          },
+          limit: (n: number) => Promise.resolve(rows().slice(0, n)),
+        };
+      },
+    }),
+    insert: (table: unknown) => ({
+      values: (input: Record<string, unknown> | Array<Record<string, unknown>>) => {
+        const items = Array.isArray(input) ? input : [input];
+        const store = getStore(table);
+        const inserted = items.map((item) => {
+          const row = {
+            id: nextId("row"),
+            manualEstablishmentType: null,
+            ...item,
+          };
+          store.push(row);
+          return row;
+        });
+        const promise = Promise.resolve(inserted) as unknown as Promise<
+          Array<Record<string, unknown>>
+        > & {
+          returning: () => Promise<Array<Record<string, unknown>>>;
+        };
+        promise.returning = () => Promise.resolve(inserted);
+        return promise;
+      },
+    }),
+    update: (table: unknown) => ({
+      set: (patch: Record<string, unknown>) => ({
+        where: () => {
+          // Para el test de idempotencia aplicamos el patch sobre el último/matching registro si aplica
+          const store = getStore(table);
+          if (store.length > 0 && table === listings && patch.unitPrice) {
+            store[0] = { ...store[0], ...patch };
+          }
+          return Promise.resolve([]);
+        },
+      }),
+    }),
+    delete: () => ({
+      where: () => Promise.resolve([]),
+    }),
+  } as unknown as IngestionDbExecutor;
+
+  return { executor, state };
+}
+
+describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
+  it("woocommerce-store-api divide por currency_minor_unit, decodifica HTML, mapea stock 3 estados y bloquea SSRF", async () => {
+    assert.equal(normalizeWooCommerceMinorUnitPrice("320000", 2), "3200.00");
+    assert.equal(normalizeWooCommerceMinorUnitPrice("17600", 0), "17600.00");
+    assert.equal(
+      decodeHtmlEntities("Almendras &#8211; 500 g &amp; &quot;Naturales&quot; &#039;OK&#039;"),
+      'Almendras – 500 g & "Naturales" \'OK\''
+    );
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("dietetica-prueba.invalid")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 101,
+              name: "Almendras Non Pareil &#8211; 500 g &amp; Tostadas",
+              sku: "7791234567890",
+              permalink: "https://dietetica-prueba.invalid/producto/almendras-500g",
+              is_in_stock: true,
+              prices: {
+                price: "320000",
+                currency_code: "ARS",
+                currency_minor_unit: 2,
+              },
+            },
+            {
+              id: 102,
+              name: "Nueces Mariposa &#8211; Sin Stock",
+              sku: "NUECES-250",
+              permalink: "https://dietetica-prueba.invalid/producto/nueces-250g",
+              is_in_stock: false,
+              prices: {
+                price: "450000",
+                currency_code: "ARS",
+                currency_minor_unit: 2,
+              },
+            },
+            {
+              id: 103,
+              name: "Harina de Almendras 250 g",
+              permalink: "https://dietetica-prueba.invalid/producto/harina-250g",
+              prices: {
+                price: "17600",
+                currency_code: "ARS",
+                currency_minor_unit: 0,
+              },
+            },
+          ]),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "X-WP-TotalPages": "1",
+            },
+          }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const adapter = new WooCommerceStoreApiAdapter({ fetchFn: mockFetch });
+
+    // SSRF bloqueado
+    const ssrfResult = adapter.validateConfig({
+      baseUrl: "http://127.0.0.1:8080",
+      origen: "prueba",
+      defaultVerificacion: "no_verificado",
+    });
+    assert.equal(ssrfResult.valid, false);
+
+    const ssrfPrivate = adapter.validateConfig({
+      baseUrl: "http://192.168.0.15",
+      origen: "prueba",
+      defaultVerificacion: "no_verificado",
+    });
+    assert.equal(ssrfPrivate.valid, false);
+
+    const source: SourceDescriptor<
+      Parameters<WooCommerceStoreApiAdapter["fetchBatch"]>[0]["source"]["config"]
+    > = {
+      id: "src-wc-test",
+      connectorKey: adapter.metadata.key,
+      name: "Dietética Prueba WC",
+      sourceType: "woocommerce_store_api",
+      status: "activo",
+      metadata: {},
+      config: {
+        baseUrl: "https://dietetica-prueba.invalid",
+        perPage: 50,
+        maxPages: 2,
+        delayMs: 0,
+        origen: "prueba",
+        defaultVerificacion: "no_verificado",
+        merchantName: "Dietética Prueba",
+        merchantTypeHint: "dietetica",
+      },
+    };
+
+    const batch = await adapter.fetchBatch({ source, requestedAt: new Date() });
+
+    assert.equal(batch.listings.length, 3);
+    const almendras = batch.listings.find((l) => l.externalId === "sku:7791234567890");
+    const nueces = batch.listings.find((l) => l.externalId === "sku:NUECES-250");
+    const harina = batch.listings.find((l) => l.externalId === "wc:103");
+
+    assert.ok(almendras && nueces && harina);
+    assert.equal(almendras.unitPrice, "3200.00");
+    assert.equal(almendras.rawTitle, "Almendras Non Pareil – 500 g & Tostadas");
+    assert.equal(almendras.availabilityStatus, "disponible");
+    assert.equal(almendras.gtin, "7791234567890");
+    assert.equal(almendras.shippingOptions?.[0]?.costType, "no_informado");
+    assert.equal(almendras.shippingOptions?.[0]?.cost, null);
+
+    assert.equal(nueces.unitPrice, "4500.00");
+    assert.equal(nueces.availabilityStatus, "no_disponible");
+
+    assert.equal(harina.unitPrice, "17600.00");
+    assert.equal(harina.availabilityStatus, "desconocido");
+  });
+
+  it("sepa-zip filtra CABA/AMBA, mapea bultos con IVA, ignora coords incompletas, marca anomalías y comparte EAN-13", async () => {
+    // Helpers puros de coordenadas y geografía
+    assert.equal(parseValidArgentinaCoords("-34.6037", ""), null);
+    assert.equal(parseValidArgentinaCoords("-34.6037", "0"), null);
+    assert.deepEqual(parseValidArgentinaCoords("-34.6037", "-58.3816"), {
+      lat: -34.6037,
+      lng: -58.3816,
+    });
+    assert.equal(isSepaBranchInCabaOrAmba({ provinceCode: "AR-C", locality: "CABA" }), true);
+    assert.equal(isSepaBranchInCabaOrAmba({ provinceCode: "AR-B", locality: "LANUS" }), true);
+    assert.equal(isSepaBranchInCabaOrAmba({ provinceCode: "AR-M", locality: "MENDOZA" }), false);
+    assert.equal(normalizeGtin("11111111111111"), null);
+    assert.equal(normalizeGtin("7790070411710"), "7790070411710");
+
+    const chainA = buildSubZipBuffer({
+      "comercio.csv": [
+        "id_comercio|id_bandera|comercio_cuit|comercio_razon_social|comercio_bandera_nombre|comercio_bandera_url|comercio_ultima_actualizacion|comercio_version_sepa",
+        "10|1|30589621499|MAYORISTA ALFA S.A.|Mayorista Alfa|https://alfa.invalid|2026-12-18T08:00:00Z|1.0",
+        "última actualización: 2026-12-18T08:00:00Z",
+      ].join("\n"),
+      "sucursales.csv": [
+        "id_comercio|id_bandera|id_sucursal|sucursales_nombre|sucursales_tipo|sucursales_calle|sucursales_numero|sucursales_latitud|sucursales_longitud|sucursales_localidad|sucursales_provincia|sucursales_codigo_postal",
+        // Sucursal 1: longitud vacía -> NO debe inventar (lat, 0)
+        "10|1|101|Alfa CABA Sin Long|Mayorista|Av. San Juan|1000|-34.621||CABA|AR-C|1147",
+        // Sucursal 2: coordenadas válidas CABA (preferida cuando maxBranchesPerChain=1)
+        "10|1|102|Alfa CABA Valida|Mayorista|Av. Rivadavia|5000|-34.6186|-58.4362|CABALLITO|AR-C|1405",
+        "última actualización: 2026-12-18T08:00:00Z",
+      ].join("\n"),
+      "productos.csv": [
+        "id_comercio|id_bandera|id_sucursal|id_producto|productos_ean|productos_descripcion|productos_cantidad_presentacion|productos_unidad_medida_presentacion|productos_marca|productos_precio_lista|productos_precio_unitario_con_iva|productos_precio_unitario_sin_iva|productos_precio_bulto_con_iva|productos_precio_bulto_sin_iva|productos_unidad_venta|productos_precio_unitario_bulto_por_unidad_venta_con_iva|productos_leyenda_promo1",
+        // Producto normal con EAN-13 compartido y bulto x 12
+        "10|1|102|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1850.00|1850.00|1528.93|20400.00|16859.50|12|1700.00|",
+        // Anomalía < $10 ARS (como caso Basualdo 0.87) -> verificacion='no_verificado' + qualityFlags
+        "10|1|102|7790070999999|1|YERBA ANOMALA 1 KG|1.00|KG|MARCA X|0.87|0.87|0.72|0|0|1|0|",
+        // Sucursal sin longitud (si maxBranchesPerChain=2 también la probamos abajo)
+        "10|1|101|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1890.00|1890.00|1561.98|0|0|1|0|",
+        "última actualización: 2026-12-18T08:00:00Z",
+      ].join("\n"),
+    });
+
+    const chainB = buildSubZipBuffer({
+      "comercio.csv": [
+        "id_comercio|id_bandera|comercio_cuit|comercio_razon_social|comercio_bandera_nombre|comercio_bandera_url|comercio_ultima_actualizacion|comercio_version_sepa",
+        "20|1|30600000001|MAYORISTA BETA S.A.|Mayorista Beta|https://beta.invalid|2026-12-18T07:00:00Z|1.0",
+      ].join("\n"),
+      "sucursales.csv": [
+        "id_comercio|id_bandera|id_sucursal|sucursales_nombre|sucursales_tipo|sucursales_calle|sucursales_numero|sucursales_latitud|sucursales_longitud|sucursales_localidad|sucursales_provincia|sucursales_codigo_postal",
+        "20|1|201|Beta Lanus|Mayorista|Av. Hipolito Yrigoyen|4500|-34.7061|-58.3905|LANUS|AR-B|1824",
+      ].join("\n"),
+      "productos.csv": [
+        "id_comercio|id_bandera|id_sucursal|id_producto|productos_ean|productos_descripcion|productos_cantidad_presentacion|productos_unidad_medida_presentacion|productos_marca|productos_precio_lista|productos_precio_unitario_con_iva|productos_precio_unitario_sin_iva|productos_precio_bulto_con_iva|productos_precio_bulto_sin_iva|productos_unidad_venta|productos_precio_unitario_bulto_por_unidad_venta_con_iva",
+        // Mismo EAN-13 que Mayorista Alfa!
+        "20|1|201|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1790.00|1790.00|1479.34|0|0|1|0",
+      ].join("\n"),
+    });
+
+    const chainInterior = buildSubZipBuffer({
+      "comercio.csv": [
+        "id_comercio|id_bandera|comercio_cuit|comercio_razon_social|comercio_bandera_nombre|comercio_bandera_url|comercio_ultima_actualizacion|comercio_version_sepa",
+        "30|1|30700000002|MAYORISTA MENDOZA S.A.|Mayorista Interior|https://mendoza.invalid|2026-12-18T07:00:00Z|1.0",
+      ].join("\n"),
+      "sucursales.csv": [
+        "id_comercio|id_bandera|id_sucursal|sucursales_nombre|sucursales_tipo|sucursales_calle|sucursales_numero|sucursales_latitud|sucursales_longitud|sucursales_localidad|sucursales_provincia|sucursales_codigo_postal",
+        "30|1|301|Sucursal Mendoza|Mayorista|Av. San Martin|100|-32.8895|-68.8458|MENDOZA|AR-M|5500",
+      ].join("\n"),
+      "productos.csv": [
+        "id_comercio|id_bandera|id_sucursal|id_producto|productos_ean|productos_descripcion|productos_cantidad_presentacion|productos_unidad_medida_presentacion|productos_marca|productos_precio_lista|productos_precio_unitario_con_iva|productos_precio_unitario_sin_iva",
+        "30|1|301|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1500.00|1500.00|1239.67",
+      ].join("\n"),
+    });
+
+    const outerZip = buildOuterSepaZip({
+      "sepa_comercio_10.zip": chainA,
+      "sepa_comercio_20.zip": chainB,
+      "sepa_comercio_30.zip": chainInterior,
+    });
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(new Uint8Array(outerZip), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Last-Modified": new Date().toUTCString(),
+        },
+      });
+
+    const adapter = new SepaZipAdapter({ fetchFn: mockFetch });
+
+    // Host no oficial rechazado por defecto
+    assert.equal(
+      adapter.validateConfig({
+        zipUrl: "https://sitio-externo.invalid/sepa.zip",
+        origen: "prueba",
+      }).valid,
+      false
+    );
+
+    const batch = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        id: "src-sepa-test",
+        connectorKey: adapter.metadata.key,
+        name: "SEPA Mayoristas Test",
+        sourceType: "sepa_mayoristas_zip",
+        status: "activo",
+        metadata: {},
+        config: {
+          zipUrl: "https://datos.produccion.gob.ar/dataset/test/download/sepa_test.zip",
+          origen: "prueba",
+          maxBranchesPerChain: 2,
+          filterCabaAmbaOnly: true,
+        },
+      },
+    });
+
+    // Solo 2 cadenas CABA/AMBA (Mendoza excluida)
+    assert.equal(batch.merchants.length, 2);
+    assert.equal(
+      batch.merchants.some((m) => m.name.includes("Interior")),
+      false
+    );
+
+    // Sucursal con longitud vacía conserva latitude=null, longitude=null (nunca (lat, 0))
+    const sinLongBranch = batch.branches.find((b) => b.name === "Alfa CABA Sin Long");
+    assert.ok(sinLongBranch);
+    assert.equal(sinLongBranch.latitude, null);
+    assert.equal(sinLongBranch.longitude, null);
+
+    // Arroz con bulto x 12 en Alfa
+    const alfaArroz = batch.listings.find(
+      (l) => l.merchantExternalRef === "sepa:10:1" && l.gtin === "7790070411710" && l.volumeTiers?.length
+    );
+    assert.ok(alfaArroz);
+    assert.equal(alfaArroz.unitPrice, "1850.00");
+    assert.equal(alfaArroz.verificacion, "verificado");
+    assert.equal(alfaArroz.availabilityStatus, "desconocido");
+    assert.equal(alfaArroz.volumeTiers?.[0]?.minQuantity, 12);
+    assert.equal(alfaArroz.volumeTiers?.[0]?.unitPrice, "1700.00");
+
+    // Anomalía 0.87 -> verificacion='no_verificado' + qualityFlags
+    const anomalia = batch.listings.find((l) => l.gtin === "7790070999999");
+    assert.ok(anomalia);
+    assert.equal(anomalia.unitPrice, "0.87");
+    assert.equal(anomalia.verificacion, "no_verificado");
+    assert.ok(
+      Array.isArray(anomalia.rawData.qualityFlags) &&
+        anomalia.rawData.qualityFlags.includes("precio_atipico_bajo")
+    );
+
+    // EAN-13 compartido entre Mayorista Alfa y Mayorista Beta
+    const sharedEanMerchants = new Set(
+      batch.listings
+        .filter((l) => l.gtin === "7790070411710")
+        .map((l) => l.merchantExternalRef)
+    );
+    assert.equal(sharedEanMerchants.size, 2);
+  });
+
+  it("schema-org-jsonld decodifica entidades HTML, usa offer.url como externalId cuando sku es null y marca envio no_informado", async () => {
+    const adapter = new SchemaOrgJsonLdAdapter();
+    const batch = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        id: "src-tn-test",
+        connectorKey: adapter.metadata.key,
+        name: "Tienda Prueba",
+        sourceType: "html_schema_org",
+        status: "activo",
+        metadata: {},
+        config: {
+          origen: "prueba",
+          defaultVerificacion: "no_verificado",
+          merchantFallbackName: "Dietética Callao &amp; Cía",
+          html: `<html><head><script type="application/ld+json">{
+            "@context": "https://schema.org",
+            "@type": "Product",
+            "name": "Granola Artesanal &#8211; 500 g &amp; Miel",
+            "sku": null,
+            "offers": {
+              "@type": "Offer",
+              "price": "5900",
+              "priceCurrency": "ARS",
+              "availability": "http://schema.org/InStock",
+              "url": "https://tienda-prueba.invalid/productos/granola-500g/"
+            }
+          }</script></head></html>`,
+        },
+      },
+    });
+
+    assert.equal(batch.merchants[0].name, "Dietética Callao & Cía");
+    assert.equal(batch.listings.length, 1);
+    assert.equal(batch.listings[0].rawTitle, "Granola Artesanal – 500 g & Miel");
+    assert.equal(
+      batch.listings[0].externalId,
+      "https://tienda-prueba.invalid/productos/granola-500g/"
+    );
+    assert.equal(batch.listings[0].availabilityStatus, "disponible");
+    assert.equal(batch.listings[0].shippingOptions?.[0]?.costType, "no_informado");
+    assert.equal(batch.listings[0].shippingOptions?.[0]?.cost, null);
+  });
+
+  it("IngestionRunner es idempotente al re-ejecutar el mismo batch y vincula EAN-13 compartido al mismo product_id", async () => {
+    const { executor, state } = createInMemoryRunnerExecutor();
+    const connectorRegistry = new InMemoryConnectorRegistry();
+    const dummySourceRegistry = {} as SourceRegistryContract;
+    const runner = new IngestionRunner(
+      executor,
+      connectorRegistry,
+      dummySourceRegistry
+    );
+
+    const observedAt = new Date("2026-12-18T08:00:00Z");
+    const batch: IngestionBatch = {
+      sourceId: "src-idemp-1",
+      connectorKey: "sepa-zip",
+      origen: "prueba",
+      defaultVerificacion: "verificado",
+      fetchedAt: observedAt,
+      merchants: [
+        {
+          externalRef: "sepa:10:1",
+          name: "Mayorista Alfa",
+          establishmentTypeHint: "mayorista",
+          rawData: { sepa: true },
+        },
+        {
+          externalRef: "sepa:20:1",
+          name: "Mayorista Beta",
+          establishmentTypeHint: "mayorista",
+          rawData: { sepa: true },
+        },
+      ],
+      branches: [],
+      listings: [
+        {
+          externalId: "10:1:102:7790070411710",
+          merchantExternalRef: "sepa:10:1",
+          rawTitle: "Arroz Largo Fino 1 kg",
+          gtin: "7790070411710",
+          brand: "Alfa",
+          unitPrice: "1850.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "verificado",
+          availabilityStatus: "desconocido",
+          observedAt,
+          rawData: { gtin: "7790070411710" },
+        },
+        {
+          externalId: "20:1:201:7790070411710",
+          merchantExternalRef: "sepa:20:1",
+          rawTitle: "Arroz Largo Fino 1 kg",
+          gtin: "7790070411710",
+          brand: "Alfa",
+          unitPrice: "1790.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "verificado",
+          availabilityStatus: "desconocido",
+          observedAt,
+          rawData: { gtin: "7790070411710" },
+        },
+      ],
+    };
+
+    const run1 = await runner.persistBatch(batch, observedAt);
+    assert.equal(run1.merchantsInserted, 2);
+    assert.equal(run1.listingsInserted, 2);
+    assert.equal(run1.listingsUpdated, 0);
+    assert.equal(run1.priceHistoryRecorded, 2);
+    assert.equal(state.products.length, 1, "El mismo EAN-13 debe crear un único producto normalizado.");
+    assert.equal(
+      state.listings[0].productId,
+      state.listings[1].productId,
+      "Ambos mayoristas deben quedar vinculados al mismo product_id."
+    );
+
+    // Segunda corrida idéntica -> actualiza sin duplicar filas ni inflar price_history
+    const run2 = await runner.persistBatch(batch, new Date("2026-12-18T09:00:00Z"));
+    assert.equal(run2.merchantsInserted, 0);
+    assert.equal(run2.merchantsUpdated, 2);
+    assert.equal(run2.listingsInserted, 0);
+    assert.equal(run2.listingsUpdated, 2);
+    assert.equal(run2.priceHistoryRecorded, 0);
+    assert.equal(state.listings.length, 2, "No deben duplicarse publicaciones en listings.");
+    assert.equal(state.products.length, 1, "No deben duplicarse productos en products.");
+  });
+});

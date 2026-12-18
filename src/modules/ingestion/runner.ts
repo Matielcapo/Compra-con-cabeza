@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
   buildNormalizedProductCandidate,
@@ -11,19 +11,21 @@ import {
   listings,
   merchantBranches,
   merchants,
+  priceHistory,
+  products,
   shippingOptions,
   volumePriceTiers,
   type AvailabilityStatus,
   type DataOrigin,
   type VerificationStatus,
 } from "@/modules/db/schema";
-import { recordPriceHistoryEntry } from "@/modules/pricing-history";
 
 import {
   asNonEmptyString,
   isPlainObject,
   isValidOrigin,
   isValidVerification,
+  normalizeGtin,
   parseAvailabilityStatus,
   parseMoneyString,
 } from "./adapters/helpers";
@@ -36,8 +38,17 @@ import type {
 } from "./contracts";
 import type { IngestionDbExecutor } from "./registry";
 
+const LISTING_INSERT_CHUNK_SIZE = 100;
+const AUX_INSERT_CHUNK_SIZE = 200;
+const GTIN_QUERY_CHUNK_SIZE = 400;
+
 export interface IngestionRecordError {
-  readonly entity: "merchant" | "branch" | "listing" | "volume_tier" | "shipping_option";
+  readonly entity:
+    | "merchant"
+    | "branch"
+    | "listing"
+    | "volume_tier"
+    | "shipping_option";
   readonly index: number;
   readonly externalRef?: string | null;
   readonly reason: string;
@@ -67,6 +78,8 @@ interface ValidatedListingPayload {
   readonly merchantExternalRef: string | null;
   readonly rawTitle: string;
   readonly rawDescription: string | null;
+  readonly brand: string | null;
+  readonly gtin: string | null;
   readonly sourceUrl: string | null;
   readonly unitPrice: string;
   readonly currency: string;
@@ -77,9 +90,67 @@ interface ValidatedListingPayload {
   readonly rawData: Record<string, unknown>;
 }
 
+interface ExistingListingRow {
+  readonly id: string;
+  readonly merchantId: string;
+  readonly merchantBranchId: string | null;
+  readonly productId: string | null;
+  readonly externalId: string | null;
+  readonly sourceUrl: string | null;
+  readonly rawTitle: string;
+  readonly unitPrice: string;
+  readonly currency: string;
+  readonly verificacion: VerificationStatus;
+  readonly availabilityStatus: AvailabilityStatus;
+  readonly observedAt: Date;
+}
+
+interface PreparedListingWork {
+  readonly index: number;
+  readonly rawListing: RawListingRecord;
+  readonly data: ValidatedListingPayload;
+  readonly merchantId: string;
+  readonly merchantBranchId: string | null;
+  readonly productId: string | null;
+  readonly existing: ExistingListingRow | null;
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function normalizePriceComparable(value: string): string {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(2) : value.trim();
+}
+
+function buildBranchIdentityKey(params: {
+  readonly name?: string | null;
+  readonly addressLine?: string | null;
+  readonly locality?: string | null;
+  readonly rawData?: Record<string, unknown> | null;
+}): string {
+  const sepaId = params.rawData
+    ? asNonEmptyString(params.rawData.sepaIdSucursal)
+    : null;
+  if (sepaId) {
+    return `sepa:${sepaId}`;
+  }
+  const n = (params.name ?? "").trim().toLowerCase();
+  const a = (params.addressLine ?? "").trim().toLowerCase();
+  const l = (params.locality ?? "").trim().toLowerCase();
+  return `addr:${n}|${a}|${l}`;
+}
+
 function validateListingRecord(
   record: RawListingRecord
-): { valid: true; data: ValidatedListingPayload } | { valid: false; reason: string } {
+):
+  | { valid: true; data: ValidatedListingPayload }
+  | { valid: false; reason: string } {
   if (!isValidOrigin(record.origen)) {
     return {
       valid: false,
@@ -106,12 +177,18 @@ function validateListingRecord(
     };
   }
 
-  if (!(record.observedAt instanceof Date) || Number.isNaN(record.observedAt.getTime())) {
+  if (
+    !(record.observedAt instanceof Date) ||
+    Number.isNaN(record.observedAt.getTime())
+  ) {
     return { valid: false, reason: "observedAt inválido." };
   }
 
   const currency = (record.currency ?? "ARS").trim().toUpperCase() || "ARS";
   const rawData = isPlainObject(record.rawData) ? record.rawData : {};
+  const brand =
+    asNonEmptyString(record.brand) ?? asNonEmptyString(rawData.brand);
+  const gtin = normalizeGtin(record.gtin ?? rawData.gtin);
 
   return {
     valid: true,
@@ -120,6 +197,8 @@ function validateListingRecord(
       merchantExternalRef: record.merchantExternalRef?.trim() || null,
       rawTitle,
       rawDescription: record.rawDescription?.trim() || null,
+      brand,
+      gtin,
       sourceUrl: record.sourceUrl?.trim() || null,
       unitPrice,
       currency,
@@ -143,11 +222,12 @@ function extractSchemaOrgTypes(rawData: Record<string, unknown>): string[] {
 }
 
 /**
- * Orquestador de ejecución de ingesta (Fase 2).
+ * Orquestador de ejecución de ingesta (Fase 2 + optimización/idempotencia Fase 6B).
  * - Resuelve fuente y adaptador dinámicamente sin lógica acoplada a comercios fijos.
  * - Valida cada registro y aísla errores por ítem sin abortar el resto del lote.
  * - Clasifica comercios conservadoramente (preservando `raw_data` y publicaciones aunque queden en `pendiente_clasificacion`).
- * - Vincula `products` solo ante coincidencia confiable (`product_id = null` si hay duda).
+ * - Vincula `products` de forma determinística por GTIN/EAN-13 (cruzando comercios) o conservadora por catálogo (`product_id = null` si hay duda).
+ * - Re-ejecuciones idempotentes: actualiza publicaciones existentes sin duplicar filas ni inflar `price_history` cuando no cambió la observación.
  * - Persiste `volume_price_tiers`, `shipping_options` (sin inventar tarifas) y entradas en `price_history`.
  */
 export class IngestionRunner {
@@ -238,7 +318,29 @@ export class IngestionRunner {
       }
     }
 
-    // 1. Persistir comercios dinámicamente (sin perder raw_data ni sobrescribir correcciones manuales)
+    // 1. Pre-cargar comercios existentes de esta fuente y persistir dinámicamente
+    const existingMerchantsRows = await this.executor
+      .select({
+        id: merchants.id,
+        externalRef: merchants.externalRef,
+        manualEstablishmentType: merchants.manualEstablishmentType,
+      })
+      .from(merchants)
+      .where(eq(merchants.sourceId, batch.sourceId));
+
+    const existingMerchantByRef = new Map<
+      string,
+      { id: string; manualEstablishmentType: string | null }
+    >();
+    for (const row of existingMerchantsRows) {
+      if (row.externalRef) {
+        existingMerchantByRef.set(row.externalRef, {
+          id: row.id,
+          manualEstablishmentType: row.manualEstablishmentType,
+        });
+      }
+    }
+
     const merchantIdByRef = new Map<string, string>();
     let defaultMerchantId: string | null = null;
 
@@ -277,23 +379,9 @@ export class IngestionRunner {
         rawData: rawMerchant.rawData,
       });
 
-      const existingRows = externalRef
-        ? await this.executor
-            .select({
-              id: merchants.id,
-              manualEstablishmentType: merchants.manualEstablishmentType,
-            })
-            .from(merchants)
-            .where(
-              and(
-                eq(merchants.sourceId, batch.sourceId),
-                eq(merchants.externalRef, externalRef)
-              )
-            )
-            .limit(1)
-        : [];
-
-      const existing = existingRows[0];
+      const existing = externalRef
+        ? existingMerchantByRef.get(externalRef)
+        : undefined;
       if (existing) {
         await this.executor
           .update(merchants)
@@ -302,7 +390,7 @@ export class IngestionRunner {
             legalName: rawMerchant.legalName ?? null,
             taxId: rawMerchant.taxId ?? null,
             websiteUrl: rawMerchant.websiteUrl ?? null,
-            // Nunca sobrescribimos manualEstablishmentType / manualOverrideAt / manualOverrideNotes
+            // Nunca sobrescribimos manualEstablishmentType / manualOverrideAt / manualOverrideNotes ni rawData
             establishmentType: classification.establishmentType,
             classificationStatus: classification.classificationStatus,
             classificationConfidence: classification.classificationConfidence,
@@ -329,6 +417,12 @@ export class IngestionRunner {
         })
         .returning({ id: merchants.id });
 
+      if (externalRef) {
+        existingMerchantByRef.set(externalRef, {
+          id: inserted.id,
+          manualEstablishmentType: null,
+        });
+      }
       merchantsInserted += 1;
       return inserted.id;
     };
@@ -351,8 +445,45 @@ export class IngestionRunner {
       }
     }
 
-    // 2. Persistir sucursales (con PostGIS SRID 4326 cuando haya lat/lng válidos)
+    // 2. Persistir sucursales idempotentes (PostGIS SRID 4326 solo cuando lat/lng son válidos)
     const firstBranchIdByMerchantId = new Map<string, string>();
+    const branchIdByMerchantAndSepaId = new Map<string, string>();
+    const merchantIdsInBatch = [...new Set(merchantIdByRef.values())];
+    const existingBranchByMerchantKey = new Map<string, string>();
+
+    if (merchantIdsInBatch.length > 0 && batch.branches.length > 0) {
+      const existingBranches = await this.executor
+        .select({
+          id: merchantBranches.id,
+          merchantId: merchantBranches.merchantId,
+          name: merchantBranches.name,
+          addressLine: merchantBranches.addressLine,
+          locality: merchantBranches.locality,
+          rawData: merchantBranches.rawData,
+        })
+        .from(merchantBranches)
+        .where(inArray(merchantBranches.merchantId, merchantIdsInBatch));
+
+      for (const eb of existingBranches) {
+        const key = buildBranchIdentityKey({
+          name: eb.name,
+          addressLine: eb.addressLine,
+          locality: eb.locality,
+          rawData: eb.rawData,
+        });
+        existingBranchByMerchantKey.set(`${eb.merchantId}::${key}`, eb.id);
+        if (!firstBranchIdByMerchantId.has(eb.merchantId)) {
+          firstBranchIdByMerchantId.set(eb.merchantId, eb.id);
+        }
+        const sepaId = eb.rawData
+          ? asNonEmptyString(eb.rawData.sepaIdSucursal)
+          : null;
+        if (sepaId) {
+          branchIdByMerchantAndSepaId.set(`${eb.merchantId}::${sepaId}`, eb.id);
+        }
+      }
+    }
+
     for (let i = 0; i < batch.branches.length; i += 1) {
       const b = batch.branches[i];
       const merchantId =
@@ -365,7 +496,8 @@ export class IngestionRunner {
           entity: "branch",
           index: i,
           externalRef: b.merchantExternalRef,
-          reason: "No se pudo asociar la sucursal a ningún comercio válido del lote.",
+          reason:
+            "No se pudo asociar la sucursal a ningún comercio válido del lote.",
         });
         continue;
       }
@@ -380,35 +512,84 @@ export class IngestionRunner {
         b.longitude >= -180 &&
         b.longitude <= 180;
 
-      try {
-        const [insertedBranch] = await this.executor
-          .insert(merchantBranches)
-          .values({
-            merchantId,
-            name: b.name ?? null,
-            addressLine: b.addressLine ?? null,
-            locality: b.locality ?? null,
-            province: b.province ?? null,
-            postalCode: b.postalCode ?? null,
-            countryCode: b.countryCode ?? "AR",
-            location: hasCoords
-              ? (postgisSql.makePoint4326(
-                  b.longitude as number,
-                  b.latitude as number
-                ) as unknown as { x: number; y: number })
-              : null,
-            coverageRadiusMeters:
-              typeof b.coverageRadiusMeters === "number" &&
-              b.coverageRadiusMeters >= 0
-                ? Math.round(b.coverageRadiusMeters)
-                : null,
-            rawData: isPlainObject(b.rawData) ? b.rawData : {},
-          })
-          .returning({ id: merchantBranches.id });
+      const branchRawData = isPlainObject(b.rawData) ? b.rawData : {};
+      const identityKey = buildBranchIdentityKey({
+        name: b.name,
+        addressLine: b.addressLine,
+        locality: b.locality,
+        rawData: branchRawData,
+      });
+      const existingBranchId = existingBranchByMerchantKey.get(
+        `${merchantId}::${identityKey}`
+      );
 
-        branchesInserted += 1;
+      try {
+        let branchId: string;
+        if (existingBranchId) {
+          await this.executor
+            .update(merchantBranches)
+            .set({
+              name: b.name ?? null,
+              addressLine: b.addressLine ?? null,
+              locality: b.locality ?? null,
+              province: b.province ?? null,
+              postalCode: b.postalCode ?? null,
+              countryCode: b.countryCode ?? "AR",
+              location: hasCoords
+                ? (postgisSql.makePoint4326(
+                    b.longitude as number,
+                    b.latitude as number
+                  ) as unknown as { x: number; y: number })
+                : null,
+              coverageRadiusMeters:
+                typeof b.coverageRadiusMeters === "number" &&
+                b.coverageRadiusMeters >= 0
+                  ? Math.round(b.coverageRadiusMeters)
+                  : null,
+              updatedAt: new Date(),
+            })
+            .where(eq(merchantBranches.id, existingBranchId));
+          branchId = existingBranchId;
+        } else {
+          const [insertedBranch] = await this.executor
+            .insert(merchantBranches)
+            .values({
+              merchantId,
+              name: b.name ?? null,
+              addressLine: b.addressLine ?? null,
+              locality: b.locality ?? null,
+              province: b.province ?? null,
+              postalCode: b.postalCode ?? null,
+              countryCode: b.countryCode ?? "AR",
+              location: hasCoords
+                ? (postgisSql.makePoint4326(
+                    b.longitude as number,
+                    b.latitude as number
+                  ) as unknown as { x: number; y: number })
+                : null,
+              coverageRadiusMeters:
+                typeof b.coverageRadiusMeters === "number" &&
+                b.coverageRadiusMeters >= 0
+                  ? Math.round(b.coverageRadiusMeters)
+                  : null,
+              rawData: branchRawData,
+            })
+            .returning({ id: merchantBranches.id });
+
+          branchId = insertedBranch.id;
+          existingBranchByMerchantKey.set(
+            `${merchantId}::${identityKey}`,
+            branchId
+          );
+          branchesInserted += 1;
+        }
+
         if (!firstBranchIdByMerchantId.has(merchantId)) {
-          firstBranchIdByMerchantId.set(merchantId, insertedBranch.id);
+          firstBranchIdByMerchantId.set(merchantId, branchId);
+        }
+        const sepaId = asNonEmptyString(branchRawData.sepaIdSucursal);
+        if (sepaId) {
+          branchIdByMerchantAndSepaId.set(`${merchantId}::${sepaId}`, branchId);
         }
       } catch (error: unknown) {
         errors.push({
@@ -420,7 +601,15 @@ export class IngestionRunner {
       }
     }
 
-    // 3. Validar y persistir publicaciones, escalas de volumen, opciones de envío e historial
+    // 3. Validar publicaciones y deduplicar dentro del mismo lote
+    const validatedEntries: Array<{
+      readonly index: number;
+      readonly rawListing: RawListingRecord;
+      readonly data: ValidatedListingPayload;
+      readonly merchantId: string;
+    }> = [];
+    const seenBatchListingKeys = new Set<string>();
+
     for (let i = 0; i < batch.listings.length; i += 1) {
       const rawListing = batch.listings[i];
       const validated = validateListingRecord(rawListing);
@@ -453,180 +642,495 @@ export class IngestionRunner {
         continue;
       }
 
-      try {
-        const brandHint = asNonEmptyString(data.rawData.brand);
-        const candidate = buildNormalizedProductCandidate({
-          rawTitle: data.rawTitle,
-          brand: brandHint,
-        });
-        const productMatch = await findConfidentProductMatch(
-          this.executor,
-          candidate
-        );
-        const productId = productMatch?.productId ?? null;
-        const merchantBranchId = firstBranchIdByMerchantId.get(merchantId) ?? null;
-
-        // Buscar publicación existente por (source_id, external_id) si tiene externalId
-        const existingListingRows = data.externalId
-          ? await this.executor
-              .select({ id: listings.id })
-              .from(listings)
-              .where(
-                and(
-                  eq(listings.sourceId, batch.sourceId),
-                  eq(listings.externalId, data.externalId)
-                )
-              )
-              .limit(1)
-          : [];
-
-        let listingId: string;
-        if (existingListingRows[0]) {
-          listingId = existingListingRows[0].id;
-          await this.executor
-            .update(listings)
-            .set({
-              merchantId,
-              merchantBranchId,
-              productId,
-              rawTitle: data.rawTitle,
-              rawDescription: data.rawDescription,
-              rawData: data.rawData,
-              sourceUrl: data.sourceUrl,
-              unitPrice: data.unitPrice,
-              currency: data.currency,
-              origen: data.origen,
-              verificacion: data.verificacion,
-              availabilityStatus: data.availabilityStatus,
-              observedAt: data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-              updatedAt: new Date(),
-            })
-            .where(eq(listings.id, listingId));
-          listingsUpdated += 1;
-        } else {
-          const [insertedListing] = await this.executor
-            .insert(listings)
-            .values({
-              merchantId,
-              merchantBranchId,
-              sourceId: batch.sourceId,
-              productId,
-              externalId: data.externalId,
-              rawTitle: data.rawTitle,
-              rawDescription: data.rawDescription,
-              rawData: data.rawData,
-              sourceUrl: data.sourceUrl,
-              unitPrice: data.unitPrice,
-              currency: data.currency,
-              origen: data.origen,
-              verificacion: data.verificacion,
-              availabilityStatus: data.availabilityStatus,
-              observedAt: data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-            })
-            .returning({ id: listings.id });
-          listingId = insertedListing.id;
-          listingsInserted += 1;
+      const batchDedupKey = data.externalId
+        ? `${merchantId}::ext::${data.externalId}`
+        : data.sourceUrl
+          ? `${merchantId}::url::${data.sourceUrl}`
+          : null;
+      if (batchDedupKey) {
+        if (seenBatchListingKeys.has(batchDedupKey)) {
+          listingsSkipped += 1;
+          continue;
         }
+        seenBatchListingKeys.add(batchDedupKey);
+      }
 
-        // Registrar entrada en price_history preservando source_id, origen y verificacion
-        await recordPriceHistoryEntry(this.executor, {
-          listingId,
-          productId,
-          sourceId: batch.sourceId,
-          price: data.unitPrice,
-          currency: data.currency,
-          origen: data.origen,
-          verificacion: data.verificacion,
-          recordedAt: data.observedAt,
+      validatedEntries.push({
+        index: i,
+        rawListing,
+        data,
+        merchantId,
+      });
+    }
+
+    // 4. Vinculación determinística por GTIN/EAN-13 entre comercios (crea producto normalizado si no existe)
+    const productIdByGtin = new Map<string, string>();
+    const gtinSampleMap = new Map<string, ValidatedListingPayload>();
+    for (const entry of validatedEntries) {
+      if (entry.data.gtin && !gtinSampleMap.has(entry.data.gtin)) {
+        gtinSampleMap.set(entry.data.gtin, entry.data);
+      }
+    }
+
+    const uniqueGtins = [...gtinSampleMap.keys()];
+    if (uniqueGtins.length > 0) {
+      for (const gtinChunk of chunkArray(uniqueGtins, GTIN_QUERY_CHUNK_SIZE)) {
+        const existingGtinRows = await this.executor
+          .select({
+            id: products.id,
+            gtin: sql<string>`${products.attributes}->>'gtin'`,
+          })
+          .from(products)
+          .where(inArray(sql`${products.attributes}->>'gtin'`, gtinChunk));
+
+        for (const row of existingGtinRows) {
+          if (row.gtin) {
+            productIdByGtin.set(row.gtin, row.id);
+          }
+        }
+      }
+
+      const missingGtins = uniqueGtins.filter((g) => !productIdByGtin.has(g));
+      if (missingGtins.length > 0) {
+        const newProductPayloads = missingGtins.map((gtin) => {
+          const sample = gtinSampleMap.get(gtin)!;
+          const candidate = buildNormalizedProductCandidate({
+            rawTitle: sample.rawTitle,
+            brand: sample.brand,
+          });
+          return {
+            gtin,
+            values: {
+              name: candidate.cleanedTitle || sample.rawTitle,
+              brand: candidate.brand,
+              presentationUnit: candidate.presentationUnit,
+              quantity: candidate.quantity,
+              attributes: { gtin },
+            },
+          };
         });
-        priceHistoryRecorded += 1;
 
-        // Persistir escalas mayoristas por volumen (reemplaza escalas previas del listing si se actualizó)
-        if (rawListing.volumeTiers && rawListing.volumeTiers.length > 0) {
-          await this.executor
-            .delete(volumePriceTiers)
-            .where(eq(volumePriceTiers.listingId, listingId));
+        for (const prodChunk of chunkArray(
+          newProductPayloads,
+          LISTING_INSERT_CHUNK_SIZE
+        )) {
+          const insertedProducts = await this.executor
+            .insert(products)
+            .values(prodChunk.map((p) => p.values))
+            .returning({ id: products.id });
 
-          const seenMinQty = new Set<number>();
-          for (const tier of rawListing.volumeTiers) {
-            const parsedTierPrice = parseMoneyString(tier.unitPrice);
-            if (
-              !Number.isInteger(tier.minQuantity) ||
-              tier.minQuantity < 1 ||
-              (tier.maxQuantity !== undefined &&
-                tier.maxQuantity !== null &&
-                (!Number.isInteger(tier.maxQuantity) ||
-                  tier.maxQuantity < tier.minQuantity)) ||
-              parsedTierPrice === null
-            ) {
-              errors.push({
-                entity: "volume_tier",
-                index: i,
-                externalRef: data.externalId,
-                reason: `Escala de volumen inválida (min=${tier.minQuantity}, max=${tier.maxQuantity}, price=${tier.unitPrice}).`,
-              });
-              continue;
-            }
-            if (seenMinQty.has(tier.minQuantity)) continue;
-            seenMinQty.add(tier.minQuantity);
+          for (let j = 0; j < insertedProducts.length; j += 1) {
+            productIdByGtin.set(prodChunk[j].gtin, insertedProducts[j].id);
+          }
+        }
+      }
+    }
 
-            await this.executor.insert(volumePriceTiers).values({
-              listingId,
-              minQuantity: tier.minQuantity,
-              maxQuantity: tier.maxQuantity ?? null,
-              unitPrice: parsedTierPrice,
-            });
-            volumeTiersInserted += 1;
+    // 5. Pre-cargar publicaciones existentes de esta fuente para actualización idempotente
+    const existingByMerchantExt = new Map<string, ExistingListingRow>();
+    const existingByMerchantUrl = new Map<string, ExistingListingRow>();
+
+    if (validatedEntries.length > 0) {
+      const existingListingRows = await this.executor
+        .select({
+          id: listings.id,
+          merchantId: listings.merchantId,
+          merchantBranchId: listings.merchantBranchId,
+          productId: listings.productId,
+          externalId: listings.externalId,
+          sourceUrl: listings.sourceUrl,
+          rawTitle: listings.rawTitle,
+          unitPrice: listings.unitPrice,
+          currency: listings.currency,
+          verificacion: listings.verificacion,
+          availabilityStatus: listings.availabilityStatus,
+          observedAt: listings.observedAt,
+        })
+        .from(listings)
+        .where(eq(listings.sourceId, batch.sourceId));
+
+      for (const row of existingListingRows) {
+        if (row.externalId) {
+          existingByMerchantExt.set(`${row.merchantId}::${row.externalId}`, row);
+        }
+        if (row.sourceUrl) {
+          existingByMerchantUrl.set(`${row.merchantId}::${row.sourceUrl}`, row);
+        }
+      }
+    }
+
+    // 6. Resolver productId (GTIN directo o matching conservador para sin-GTIN) y separar inserts vs updates
+    const ftsMatchCache = new Map<string, string | null>();
+    const toInsert: PreparedListingWork[] = [];
+    const toUpdateFull: PreparedListingWork[] = [];
+    const toTouchOnlyIds: string[] = [];
+
+    for (const entry of validatedEntries) {
+      const { data, merchantId, rawListing, index } = entry;
+      try {
+        let productId: string | null = null;
+        if (data.gtin) {
+          productId = productIdByGtin.get(data.gtin) ?? null;
+        } else {
+          const candidate = buildNormalizedProductCandidate({
+            rawTitle: data.rawTitle,
+            brand: data.brand,
+          });
+          const cacheKey = `${candidate.normalizedKey}|${candidate.brand ?? ""}|${candidate.presentationUnit ?? ""}|${candidate.quantity ?? ""}`;
+          if (ftsMatchCache.has(cacheKey)) {
+            productId = ftsMatchCache.get(cacheKey) ?? null;
+          } else {
+            const productMatch = await findConfidentProductMatch(
+              this.executor,
+              candidate
+            );
+            productId = productMatch?.productId ?? null;
+            ftsMatchCache.set(cacheKey, productId);
           }
         }
 
-        // Persistir opciones de entrega explícitas (validación estricta, sin inventar tarifas)
-        if (rawListing.shippingOptions && rawListing.shippingOptions.length > 0) {
-          await this.executor
-            .delete(shippingOptions)
-            .where(eq(shippingOptions.listingId, listingId));
+        const sepaBranchId = asNonEmptyString(data.rawData.sepaIdSucursal);
+        const merchantBranchId =
+          (sepaBranchId
+            ? branchIdByMerchantAndSepaId.get(`${merchantId}::${sepaBranchId}`)
+            : undefined) ??
+          firstBranchIdByMerchantId.get(merchantId) ??
+          null;
 
-          for (const rawOpt of rawListing.shippingOptions) {
-            const normalizedOpt = normalizeShippingOption(rawOpt);
-            if (!normalizedOpt.valid) {
-              errors.push({
-                entity: "shipping_option",
-                index: i,
-                externalRef: data.externalId,
-                reason: normalizedOpt.reason,
-              });
-              continue;
-            }
+        const existing =
+          (data.externalId
+            ? existingByMerchantExt.get(`${merchantId}::${data.externalId}`)
+            : undefined) ??
+          (!data.externalId && data.sourceUrl
+            ? existingByMerchantUrl.get(`${merchantId}::${data.sourceUrl}`)
+            : undefined) ??
+          null;
 
-            await this.executor.insert(shippingOptions).values({
-              merchantId,
-              listingId,
-              merchantBranchId,
-              modality: normalizedOpt.option.modality,
-              costType: normalizedOpt.option.costType,
-              cost: normalizedOpt.option.cost,
-              currency: normalizedOpt.option.currency,
-              estimationMethod: normalizedOpt.option.estimationMethod,
-              minOrderAmount: normalizedOpt.option.minOrderAmount,
-              notes: normalizedOpt.option.notes,
-              rawData: normalizedOpt.option.rawData,
-            });
-            shippingOptionsInserted += 1;
+        const work: PreparedListingWork = {
+          index,
+          rawListing,
+          data,
+          merchantId,
+          merchantBranchId,
+          productId,
+          existing,
+        };
+
+        if (!existing) {
+          toInsert.push(work);
+        } else {
+          const hasChanged =
+            normalizePriceComparable(existing.unitPrice) !==
+              normalizePriceComparable(data.unitPrice) ||
+            existing.currency !== data.currency ||
+            existing.verificacion !== data.verificacion ||
+            existing.availabilityStatus !== data.availabilityStatus ||
+            existing.observedAt.getTime() !== data.observedAt.getTime() ||
+            existing.rawTitle !== data.rawTitle ||
+            existing.productId !== productId ||
+            existing.merchantBranchId !== merchantBranchId ||
+            existing.sourceUrl !== data.sourceUrl;
+
+          if (hasChanged) {
+            toUpdateFull.push(work);
+          } else {
+            toTouchOnlyIds.push(existing.id);
           }
         }
       } catch (error: unknown) {
         listingsFailed += 1;
         errors.push({
           entity: "listing",
-          index: i,
+          index,
           externalRef: data.externalId,
           reason: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+
+    const pendingHistoryRows: Array<typeof priceHistory.$inferInsert> = [];
+    const pendingVolumeTierRows: Array<typeof volumePriceTiers.$inferInsert> = [];
+    const pendingShippingRows: Array<typeof shippingOptions.$inferInsert> = [];
+
+    const collectAuxRows = (work: PreparedListingWork, listingId: string): void => {
+      const { rawListing, data, merchantId, merchantBranchId, index } = work;
+
+      if (rawListing.volumeTiers && rawListing.volumeTiers.length > 0) {
+        const seenMinQty = new Set<number>();
+        for (const tier of rawListing.volumeTiers) {
+          const parsedTierPrice = parseMoneyString(tier.unitPrice);
+          if (
+            !Number.isInteger(tier.minQuantity) ||
+            tier.minQuantity < 1 ||
+            (tier.maxQuantity !== undefined &&
+              tier.maxQuantity !== null &&
+              (!Number.isInteger(tier.maxQuantity) ||
+                tier.maxQuantity < tier.minQuantity)) ||
+            parsedTierPrice === null
+          ) {
+            errors.push({
+              entity: "volume_tier",
+              index,
+              externalRef: data.externalId,
+              reason: `Escala de volumen inválida (min=${tier.minQuantity}, max=${tier.maxQuantity}, price=${tier.unitPrice}).`,
+            });
+            continue;
+          }
+          if (seenMinQty.has(tier.minQuantity)) continue;
+          seenMinQty.add(tier.minQuantity);
+
+          pendingVolumeTierRows.push({
+            listingId,
+            minQuantity: tier.minQuantity,
+            maxQuantity: tier.maxQuantity ?? null,
+            unitPrice: parsedTierPrice,
+          });
+        }
+      }
+
+      if (rawListing.shippingOptions && rawListing.shippingOptions.length > 0) {
+        for (const rawOpt of rawListing.shippingOptions) {
+          const normalizedOpt = normalizeShippingOption(rawOpt);
+          if (!normalizedOpt.valid) {
+            errors.push({
+              entity: "shipping_option",
+              index,
+              externalRef: data.externalId,
+              reason: normalizedOpt.reason,
+            });
+            continue;
+          }
+
+          pendingShippingRows.push({
+            merchantId,
+            listingId,
+            merchantBranchId,
+            modality: normalizedOpt.option.modality,
+            costType: normalizedOpt.option.costType,
+            cost: normalizedOpt.option.cost,
+            currency: normalizedOpt.option.currency,
+            estimationMethod: normalizedOpt.option.estimationMethod,
+            minOrderAmount: normalizedOpt.option.minOrderAmount,
+            notes: normalizedOpt.option.notes,
+            rawData: normalizedOpt.option.rawData,
+          });
+        }
+      }
+    };
+
+    // 7A. Insertar nuevas publicaciones en bloques (con fallback fila-a-fila ante error)
+    for (const chunk of chunkArray(toInsert, LISTING_INSERT_CHUNK_SIZE)) {
+      try {
+        const insertedRows = await this.executor
+          .insert(listings)
+          .values(
+            chunk.map((w) => ({
+              merchantId: w.merchantId,
+              merchantBranchId: w.merchantBranchId,
+              sourceId: batch.sourceId,
+              productId: w.productId,
+              externalId: w.data.externalId,
+              rawTitle: w.data.rawTitle,
+              rawDescription: w.data.rawDescription,
+              rawData: w.data.rawData,
+              sourceUrl: w.data.sourceUrl,
+              unitPrice: w.data.unitPrice,
+              currency: w.data.currency,
+              origen: w.data.origen,
+              verificacion: w.data.verificacion,
+              availabilityStatus: w.data.availabilityStatus,
+              observedAt: w.data.observedAt,
+              fetchedAt: batch.fetchedAt,
+              isActive: true,
+            }))
+          )
+          .returning({ id: listings.id });
+
+        for (let j = 0; j < insertedRows.length; j += 1) {
+          const listingId = insertedRows[j].id;
+          const work = chunk[j];
+          listingsInserted += 1;
+          pendingHistoryRows.push({
+            listingId,
+            productId: work.productId,
+            sourceId: batch.sourceId,
+            price: work.data.unitPrice,
+            currency: work.data.currency,
+            origen: work.data.origen,
+            verificacion: work.data.verificacion,
+            recordedAt: work.data.observedAt,
+          });
+          collectAuxRows(work, listingId);
+        }
+      } catch {
+        // Fallback fila a fila para aislar cualquier error puntual sin abortar el bloque
+        for (const work of chunk) {
+          try {
+            const [insertedListing] = await this.executor
+              .insert(listings)
+              .values({
+                merchantId: work.merchantId,
+                merchantBranchId: work.merchantBranchId,
+                sourceId: batch.sourceId,
+                productId: work.productId,
+                externalId: work.data.externalId,
+                rawTitle: work.data.rawTitle,
+                rawDescription: work.data.rawDescription,
+                rawData: work.data.rawData,
+                sourceUrl: work.data.sourceUrl,
+                unitPrice: work.data.unitPrice,
+                currency: work.data.currency,
+                origen: work.data.origen,
+                verificacion: work.data.verificacion,
+                availabilityStatus: work.data.availabilityStatus,
+                observedAt: work.data.observedAt,
+                fetchedAt: batch.fetchedAt,
+                isActive: true,
+              })
+              .returning({ id: listings.id });
+
+            listingsInserted += 1;
+            pendingHistoryRows.push({
+              listingId: insertedListing.id,
+              productId: work.productId,
+              sourceId: batch.sourceId,
+              price: work.data.unitPrice,
+              currency: work.data.currency,
+              origen: work.data.origen,
+              verificacion: work.data.verificacion,
+              recordedAt: work.data.observedAt,
+            });
+            collectAuxRows(work, insertedListing.id);
+          } catch (rowError: unknown) {
+            listingsFailed += 1;
+            errors.push({
+              entity: "listing",
+              index: work.index,
+              externalRef: work.data.externalId,
+              reason:
+                rowError instanceof Error ? rowError.message : String(rowError),
+            });
+          }
+        }
+      }
+    }
+
+    // 7B. Actualizar publicaciones modificadas
+    const updatedWithTiersIds: string[] = [];
+    const updatedWithShippingIds: string[] = [];
+    const now = new Date();
+
+    for (const work of toUpdateFull) {
+      const existing = work.existing!;
+      try {
+        await this.executor
+          .update(listings)
+          .set({
+            merchantId: work.merchantId,
+            merchantBranchId: work.merchantBranchId,
+            productId: work.productId,
+            rawTitle: work.data.rawTitle,
+            rawDescription: work.data.rawDescription,
+            rawData: work.data.rawData,
+            sourceUrl: work.data.sourceUrl,
+            unitPrice: work.data.unitPrice,
+            currency: work.data.currency,
+            origen: work.data.origen,
+            verificacion: work.data.verificacion,
+            availabilityStatus: work.data.availabilityStatus,
+            observedAt: work.data.observedAt,
+            fetchedAt: batch.fetchedAt,
+            isActive: true,
+            updatedAt: now,
+          })
+          .where(eq(listings.id, existing.id));
+
+        listingsUpdated += 1;
+
+        const observationChanged =
+          normalizePriceComparable(existing.unitPrice) !==
+            normalizePriceComparable(work.data.unitPrice) ||
+          existing.verificacion !== work.data.verificacion ||
+          existing.availabilityStatus !== work.data.availabilityStatus ||
+          existing.observedAt.getTime() !== work.data.observedAt.getTime();
+
+        if (observationChanged) {
+          pendingHistoryRows.push({
+            listingId: existing.id,
+            productId: work.productId,
+            sourceId: batch.sourceId,
+            price: work.data.unitPrice,
+            currency: work.data.currency,
+            origen: work.data.origen,
+            verificacion: work.data.verificacion,
+            recordedAt: work.data.observedAt,
+          });
+        }
+
+        if (work.rawListing.volumeTiers && work.rawListing.volumeTiers.length > 0) {
+          updatedWithTiersIds.push(existing.id);
+        }
+        if (
+          work.rawListing.shippingOptions &&
+          work.rawListing.shippingOptions.length > 0
+        ) {
+          updatedWithShippingIds.push(existing.id);
+        }
+        collectAuxRows(work, existing.id);
+      } catch (error: unknown) {
+        listingsFailed += 1;
+        errors.push({
+          entity: "listing",
+          index: work.index,
+          externalRef: work.data.externalId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    // 7C. Actualizar fetchedAt en bloque para publicaciones sin cambios (re-ejecución idempotente rápida)
+    if (toTouchOnlyIds.length > 0) {
+      for (const idChunk of chunkArray(toTouchOnlyIds, AUX_INSERT_CHUNK_SIZE)) {
+        await this.executor
+          .update(listings)
+          .set({
+            fetchedAt: batch.fetchedAt,
+            isActive: true,
+            updatedAt: now,
+          })
+          .where(inArray(listings.id, idChunk));
+      }
+      listingsUpdated += toTouchOnlyIds.length;
+    }
+
+    // 8. Persistir price_history, volume_price_tiers y shipping_options en bloques
+    for (const histChunk of chunkArray(pendingHistoryRows, AUX_INSERT_CHUNK_SIZE)) {
+      await this.executor.insert(priceHistory).values(histChunk);
+      priceHistoryRecorded += histChunk.length;
+    }
+
+    if (updatedWithTiersIds.length > 0) {
+      for (const idChunk of chunkArray(updatedWithTiersIds, AUX_INSERT_CHUNK_SIZE)) {
+        await this.executor
+          .delete(volumePriceTiers)
+          .where(inArray(volumePriceTiers.listingId, idChunk));
+      }
+    }
+    for (const tierChunk of chunkArray(pendingVolumeTierRows, AUX_INSERT_CHUNK_SIZE)) {
+      await this.executor.insert(volumePriceTiers).values(tierChunk);
+      volumeTiersInserted += tierChunk.length;
+    }
+
+    if (updatedWithShippingIds.length > 0) {
+      for (const idChunk of chunkArray(updatedWithShippingIds, AUX_INSERT_CHUNK_SIZE)) {
+        await this.executor
+          .delete(shippingOptions)
+          .where(inArray(shippingOptions.listingId, idChunk));
+      }
+    }
+    for (const shipChunk of chunkArray(pendingShippingRows, AUX_INSERT_CHUNK_SIZE)) {
+      await this.executor.insert(shippingOptions).values(shipChunk);
+      shippingOptionsInserted += shipChunk.length;
     }
 
     return {

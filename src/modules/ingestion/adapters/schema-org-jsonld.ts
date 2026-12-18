@@ -16,10 +16,12 @@ import type {
 
 import {
   asNonEmptyString,
+  decodeHtmlEntities,
   type FetchLike,
   isPlainObject,
   isValidOrigin,
   isValidVerification,
+  normalizeGtin,
   parseAvailabilityStatus,
   parseDateOrFallback,
   parseMoneyString,
@@ -42,6 +44,7 @@ export interface SchemaOrgJsonLdConfig extends SourceConfig {
   /** Nombre fallback del comercio si el JSON-LD no declara `seller` ni `Organization`. */
   readonly merchantFallbackName?: string;
   readonly merchantFallbackExternalRef?: string;
+  readonly merchantFallbackTypeHint?: string;
   readonly sourceUrl?: string;
 }
 
@@ -112,8 +115,11 @@ function flattenJsonLdNodes(root: unknown): Record<string, unknown>[] {
 function extractMerchantFromNode(
   node: Record<string, unknown>
 ): RawMerchantRecord | null {
-  const name = asNonEmptyString(node.name ?? node.legalName);
-  if (!name) return null;
+  const rawName = asNonEmptyString(node.name ?? node.legalName);
+  if (!rawName) return null;
+  const name = decodeHtmlEntities(rawName);
+  const rawLegalName = asNonEmptyString(node.legalName);
+  const legalName = rawLegalName ? decodeHtmlEntities(rawLegalName) : null;
 
   const schemaTypes = normalizeTypes(node["@type"]).map((t) =>
     t.replace(/^https?:\/\/schema\.org\//i, "")
@@ -132,7 +138,7 @@ function extractMerchantFromNode(
   return {
     externalRef,
     name,
-    legalName: asNonEmptyString(node.legalName),
+    legalName,
     taxId: asNonEmptyString(node.taxID ?? node.vatID),
     websiteUrl: asNonEmptyString(node.url),
     establishmentTypeHint: specificHint ?? null,
@@ -331,6 +337,32 @@ export class SchemaOrgJsonLdAdapter
 
     const allNodes = rawBlocks.flatMap((block) => flattenJsonLdNodes(block));
     const merchantMap = new Map<string, RawMerchantRecord>();
+    const merchantRefByNormalizedName = new Map<string, string>();
+    const normalizeMerchantNameKey = (value: string): string =>
+      value.trim().toLowerCase().replace(/\s+/g, " ");
+
+    const registerMerchantCandidate = (merchant: RawMerchantRecord): string => {
+      const ref = merchant.externalRef ?? `schemaorg:${normalizeMerchantNameKey(merchant.name)}`;
+      const nameKey = normalizeMerchantNameKey(merchant.name);
+      const existingRefByName = merchantRefByNormalizedName.get(nameKey);
+      if (existingRefByName) {
+        const existing = merchantMap.get(existingRefByName);
+        if (existing) {
+          merchantMap.set(existingRefByName, {
+            ...existing,
+            websiteUrl: existing.websiteUrl ?? merchant.websiteUrl ?? null,
+            legalName: existing.legalName ?? merchant.legalName ?? null,
+            taxId: existing.taxId ?? merchant.taxId ?? null,
+            establishmentTypeHint:
+              existing.establishmentTypeHint ?? merchant.establishmentTypeHint ?? null,
+          });
+          return existingRefByName;
+        }
+      }
+      merchantMap.set(ref, { ...merchant, externalRef: ref });
+      merchantRefByNormalizedName.set(nameKey, ref);
+      return ref;
+    };
 
     // 1. Extraer Organization / LocalBusiness / Store declarados en el documento
     let primaryOrgRef: string | null = null;
@@ -351,17 +383,18 @@ export class SchemaOrgJsonLdAdapter
         ])
       ) {
         const merchant = extractMerchantFromNode(node);
-        if (merchant && merchant.externalRef) {
-          merchantMap.set(merchant.externalRef, merchant);
-          if (!primaryOrgRef) primaryOrgRef = merchant.externalRef;
+        if (merchant) {
+          const ref = registerMerchantCandidate(merchant);
+          if (!primaryOrgRef) primaryOrgRef = ref;
         }
       }
     }
 
     const ensureFallbackMerchant = (): string => {
       if (primaryOrgRef) return primaryOrgRef;
-      const fallbackName =
-        cfg.merchantFallbackName?.trim() || context.source.name;
+      const fallbackName = decodeHtmlEntities(
+        cfg.merchantFallbackName?.trim() || context.source.name
+      );
       const fallbackRef =
         cfg.merchantFallbackExternalRef?.trim() ||
         `source:${context.source.id}`;
@@ -369,6 +402,8 @@ export class SchemaOrgJsonLdAdapter
         merchantMap.set(fallbackRef, {
           externalRef: fallbackRef,
           name: fallbackName,
+          websiteUrl: cfg.sourceUrl ?? cfg.url ?? null,
+          establishmentTypeHint: cfg.merchantFallbackTypeHint?.trim() || null,
           rawData: {
             inferredFromSource: true,
             sourceUrl: cfg.sourceUrl ?? cfg.url ?? null,
@@ -385,14 +420,20 @@ export class SchemaOrgJsonLdAdapter
     for (const node of allNodes) {
       if (!hasAnySchemaType(node, ["Product"])) continue;
 
-      const productTitle = asNonEmptyString(node.name);
-      if (!productTitle) continue;
+      const rawProductTitle = asNonEmptyString(node.name);
+      if (!rawProductTitle) continue;
+      const productTitle = decodeHtmlEntities(rawProductTitle);
 
-      const productDesc = asNonEmptyString(node.description);
+      const rawProductDesc = asNonEmptyString(node.description);
+      const productDesc = rawProductDesc ? decodeHtmlEntities(rawProductDesc) : null;
       const productUrl = asNonEmptyString(node.url) ?? cfg.sourceUrl ?? cfg.url ?? null;
-      const brand = isPlainObject(node.brand)
+      const rawBrand = isPlainObject(node.brand)
         ? asNonEmptyString(node.brand.name)
         : asNonEmptyString(node.brand);
+      const brand = rawBrand ? decodeHtmlEntities(rawBrand) : null;
+      const gtin = normalizeGtin(
+        node.gtin13 ?? node.gtin ?? node.gtin14 ?? node.gtin8 ?? node.sku
+      );
       const sku = asNonEmptyString(node.sku ?? node.gtin13 ?? node.gtin ?? node.mpn);
       const offers = extractOfferObjects(node.offers);
 
@@ -407,9 +448,8 @@ export class SchemaOrgJsonLdAdapter
         let merchantRef: string | null = null;
         if (isPlainObject(offer.seller)) {
           const sellerMerchant = extractMerchantFromNode(offer.seller);
-          if (sellerMerchant && sellerMerchant.externalRef) {
-            merchantMap.set(sellerMerchant.externalRef, sellerMerchant);
-            merchantRef = sellerMerchant.externalRef;
+          if (sellerMerchant) {
+            merchantRef = registerMerchantCandidate(sellerMerchant);
           }
         }
         if (!merchantRef) {
@@ -420,21 +460,39 @@ export class SchemaOrgJsonLdAdapter
           asNonEmptyString(offer.priceCurrency)?.toUpperCase() ?? "ARS";
         const offerUrl = asNonEmptyString(offer.url) ?? productUrl;
         const availability = asNonEmptyString(offer.availability);
-        const shippingOptions = extractShippingOptionsFromOffer(offer);
+        const extractedShipping = extractShippingOptionsFromOffer(offer);
+        const shippingOptions: RawShippingOptionRecord[] =
+          extractedShipping.length > 0
+            ? extractedShipping
+            : [
+                {
+                  modality: "envio",
+                  costType: "no_informado",
+                  cost: null,
+                  currency,
+                },
+              ];
         const observedAt = parseDateOrFallback(
           offer.priceValidUntil ? fetchedAt : offer.validFrom ?? fetchedAt,
           fetchedAt
         );
+        const baseExternalId =
+          sku ??
+          asNonEmptyString(offer.sku ?? offer["@id"] ?? node["@id"]) ??
+          offerUrl;
+        const externalId = baseExternalId
+          ? offers.length > 1
+            ? `${baseExternalId}#${idx}`
+            : baseExternalId
+          : null;
 
         listings.push({
-          externalId: sku
-            ? offers.length > 1
-              ? `${sku}#${idx}`
-              : sku
-            : asNonEmptyString(offer.sku ?? offer["@id"] ?? node["@id"]),
+          externalId,
           merchantExternalRef: merchantRef,
           rawTitle: productTitle,
           rawDescription: productDesc,
+          brand,
+          gtin,
           sourceUrl: offerUrl,
           unitPrice,
           currency,
@@ -442,9 +500,10 @@ export class SchemaOrgJsonLdAdapter
           verificacion: cfg.defaultVerificacion,
           availabilityStatus: parseAvailabilityStatus(availability),
           observedAt,
-          shippingOptions: shippingOptions.length > 0 ? shippingOptions : undefined,
+          shippingOptions,
           rawData: {
             brand,
+            gtin,
             availability,
             schemaOrgProduct: node,
             schemaOrgOffer: offer,
@@ -462,38 +521,54 @@ export class SchemaOrgJsonLdAdapter
       const itemOffered = isPlainObject(node.itemOffered)
         ? node.itemOffered
         : null;
-      const title =
+      const rawTitle =
         asNonEmptyString(node.name) ??
         (itemOffered ? asNonEmptyString(itemOffered.name) : null);
-      if (!title || unitPrice === null) continue;
+      if (!rawTitle || unitPrice === null) continue;
+      const title = decodeHtmlEntities(rawTitle);
+      const rawDesc = asNonEmptyString(node.description);
+      const description = rawDesc ? decodeHtmlEntities(rawDesc) : null;
 
       let merchantRef: string | null = null;
       if (isPlainObject(node.seller)) {
         const sellerMerchant = extractMerchantFromNode(node.seller);
-        if (sellerMerchant && sellerMerchant.externalRef) {
-          merchantMap.set(sellerMerchant.externalRef, sellerMerchant);
-          merchantRef = sellerMerchant.externalRef;
+        if (sellerMerchant) {
+          merchantRef = registerMerchantCandidate(sellerMerchant);
         }
       }
       if (!merchantRef) {
         merchantRef = ensureFallbackMerchant();
       }
 
-      const shippingOptions = extractShippingOptionsFromOffer(node);
+      const currency =
+        asNonEmptyString(node.priceCurrency)?.toUpperCase() ?? "ARS";
+      const offerUrl = asNonEmptyString(node.url) ?? cfg.sourceUrl ?? cfg.url ?? null;
+      const extractedShipping = extractShippingOptionsFromOffer(node);
+      const shippingOptions: RawShippingOptionRecord[] =
+        extractedShipping.length > 0
+          ? extractedShipping
+          : [
+              {
+                modality: "envio",
+                costType: "no_informado",
+                cost: null,
+                currency,
+              },
+            ];
 
       listings.push({
-        externalId: asNonEmptyString(node.sku ?? node["@id"]),
+        externalId: asNonEmptyString(node.sku ?? node["@id"]) ?? offerUrl,
         merchantExternalRef: merchantRef,
         rawTitle: title,
-        rawDescription: asNonEmptyString(node.description),
-        sourceUrl: asNonEmptyString(node.url) ?? cfg.sourceUrl ?? cfg.url ?? null,
+        rawDescription: description,
+        sourceUrl: offerUrl,
         unitPrice,
-        currency: asNonEmptyString(node.priceCurrency)?.toUpperCase() ?? "ARS",
+        currency,
         origen: cfg.origen,
         verificacion: cfg.defaultVerificacion,
         availabilityStatus: parseAvailabilityStatus(node.availability),
         observedAt: fetchedAt,
-        shippingOptions: shippingOptions.length > 0 ? shippingOptions : undefined,
+        shippingOptions,
         rawData: {
           availability: asNonEmptyString(node.availability),
           schemaOrgOffer: node,
@@ -501,13 +576,25 @@ export class SchemaOrgJsonLdAdapter
       });
     }
 
+    const referencedMerchantRefs = new Set(
+      listings
+        .map((l) => l.merchantExternalRef)
+        .filter((ref): ref is string => Boolean(ref))
+    );
+    const finalMerchants =
+      referencedMerchantRefs.size > 0
+        ? [...merchantMap.values()].filter(
+            (m) => m.externalRef && referencedMerchantRefs.has(m.externalRef)
+          )
+        : [...merchantMap.values()];
+
     return {
       sourceId: context.source.id,
       connectorKey: this.metadata.key,
       origen: cfg.origen,
       defaultVerificacion: cfg.defaultVerificacion,
       fetchedAt,
-      merchants: [...merchantMap.values()],
+      merchants: finalMerchants,
       branches: [],
       listings,
       metadata: {

@@ -19,9 +19,12 @@
     "phase5:verify": "tsx src/modules/optimizer/verify-phase5.ts",
     "pricing:mark-stale": "tsx src/modules/pricing-history/mark-stale-cli.ts",
     "sources:list": "tsx src/modules/ingestion/cli.ts list",
-    "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run"
+    "sources:register": "tsx src/modules/ingestion/cli.ts register",
+    "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run",
+    "ingestion:run-all": "tsx src/modules/ingestion/cli.ts run-all"
   },
   "dependencies": {
+    "adm-zip": "^0.6.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "fast-xml-parser": "^5.12.1",
@@ -31,6 +34,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/adm-zip": "^0.5.8",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",

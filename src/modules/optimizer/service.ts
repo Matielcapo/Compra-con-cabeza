@@ -323,47 +323,190 @@ export async function optimizeShoppingList(
       )`
     : sql<number | null>`NULL`;
 
-  // 1. Cargar publicaciones elegibles bajo los filtros acumulativos AND
-  const rawRows = await executor
-    .select({
-      listingId: listings.id,
-      merchantId: merchants.id,
-      merchantName: merchants.name,
-      establishmentType: merchants.establishmentType,
-      manualEstablishmentType: merchants.manualEstablishmentType,
-      classificationStatus: merchants.classificationStatus,
-      branchId: merchantBranches.id,
-      branchName: merchantBranches.name,
-      branchLocality: merchantBranches.locality,
-      branchProvince: merchantBranches.province,
-      distanceMeters: distanceExpr,
-      sourceName: sources.name,
-      productId: listings.productId,
-      rawTitle: listings.rawTitle,
-      rawData: listings.rawData,
-      unitPrice: listings.unitPrice,
-      currency: listings.currency,
-      origen: listings.origen,
-      verificacion: listings.verificacion,
-      availabilityStatus: listings.availabilityStatus,
-      observedAt: listings.observedAt,
-      pId: products.id,
-      pName: products.name,
-      pCategory: products.category,
-      pProductType: products.productType,
-      pBrand: products.brand,
-      pUnit: products.presentationUnit,
-      pQty: products.quantity,
-      pAttrs: products.attributes,
-    })
-    .from(listings)
-    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-    .innerJoin(sources, eq(listings.sourceId, sources.id))
-    .leftJoin(products, eq(listings.productId, products.id))
-    .leftJoin(merchantBranches, eq(listings.merchantBranchId, merchantBranches.id))
-    .where(whereClause)
-    .orderBy(asc(listings.unitPrice))
-    .limit(1000);
+  // 1. Resolver coincidencias exactas por PostgreSQL FTS en español para cada línea de consulta
+  const ftsMatchedListingIdsByLineId = new Map<string, Set<string>>();
+  const candidateListingIds = new Set<string>();
+
+  for (const line of input.items) {
+    const queryText = line.query.trim();
+    if (queryText.length === 0) {
+      ftsMatchedListingIdsByLineId.set(line.lineId, new Set());
+      continue;
+    }
+
+    const matchedRows = await executor
+      .select({ id: listings.id })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(
+        and(
+          whereClause,
+          sql`(
+            ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})
+            OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText}))
+          )`
+        )
+      )
+      .limit(200);
+
+    const ids = new Set<string>();
+    for (const r of matchedRows) {
+      ids.add(r.id);
+      candidateListingIds.add(r.id);
+    }
+    ftsMatchedListingIdsByLineId.set(line.lineId, ids);
+  }
+
+  // 2. Incorporar publicaciones por productId/listingId explícitos, sustituciones aprobadas y productos relacionados
+  const explicitListingIds = dedupeStrings([
+    ...input.items.map((l) => l.listingId ?? ""),
+    ...(input.approvedSubstitutions ?? []).map((s) => s.listingId),
+  ]);
+  const explicitRequestedProductIds = dedupeStrings(
+    input.items.map((l) => l.productId ?? "")
+  );
+
+  // Resolver también productos relacionados (`product_relations`) y categorías para sustituciones
+  const candidateProductIds = new Set<string>(explicitRequestedProductIds);
+  const substitutionCategories = new Set<string>();
+  const substitutionProductTypes = new Set<string>();
+
+  if (explicitRequestedProductIds.length > 0) {
+    const rels = await executor
+      .select({
+        productId: productRelations.productId,
+        relatedProductId: productRelations.relatedProductId,
+      })
+      .from(productRelations)
+      .where(
+        or(
+          inArray(productRelations.productId, explicitRequestedProductIds),
+          inArray(productRelations.relatedProductId, explicitRequestedProductIds)
+        )
+      );
+    for (const rel of rels) {
+      candidateProductIds.add(rel.productId);
+      candidateProductIds.add(rel.relatedProductId);
+    }
+
+    const reqProdMeta = await executor
+      .select({
+        category: products.category,
+        productType: products.productType,
+      })
+      .from(products)
+      .where(inArray(products.id, explicitRequestedProductIds));
+    for (const p of reqProdMeta) {
+      if (p.category) substitutionCategories.add(p.category);
+      if (p.productType) substitutionProductTypes.add(p.productType);
+    }
+  }
+
+  const directMatchConditions: SQL[] = [];
+  if (explicitListingIds.length > 0) {
+    directMatchConditions.push(inArray(listings.id, explicitListingIds));
+  }
+  if (candidateProductIds.size > 0) {
+    directMatchConditions.push(
+      inArray(listings.productId, [...candidateProductIds])
+    );
+  }
+
+  if (directMatchConditions.length > 0) {
+    const directRows = await executor
+      .select({ id: listings.id })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(
+        and(
+          whereClause,
+          directMatchConditions.length === 1
+            ? directMatchConditions[0]
+            : or(...directMatchConditions)!
+        )
+      )
+      .limit(1500);
+    for (const r of directRows) {
+      candidateListingIds.add(r.id);
+    }
+  }
+
+  // Candidatos adicionales acotados por categoría/tipo de producto para sugerir sustituciones conservadoras
+  if (substitutionCategories.size > 0 || substitutionProductTypes.size > 0) {
+    const attrConds: SQL[] = [];
+    if (substitutionCategories.size > 0) {
+      attrConds.push(inArray(products.category, [...substitutionCategories]));
+    }
+    if (substitutionProductTypes.size > 0) {
+      attrConds.push(
+        inArray(products.productType, [...substitutionProductTypes])
+      );
+    }
+    const attrRows = await executor
+      .select({ id: listings.id })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .innerJoin(products, eq(listings.productId, products.id))
+      .where(
+        and(
+          whereClause,
+          attrConds.length === 1 ? attrConds[0] : or(...attrConds)!
+        )
+      )
+      .limit(400);
+    for (const r of attrRows) {
+      candidateListingIds.add(r.id);
+    }
+  }
+
+  // 3. Cargar publicaciones elegibles focalizadas (sin truncar catálogos reales de 10k+ filas)
+  const rawRows =
+    candidateListingIds.size > 0
+      ? await executor
+          .select({
+            listingId: listings.id,
+            merchantId: merchants.id,
+            merchantName: merchants.name,
+            establishmentType: merchants.establishmentType,
+            manualEstablishmentType: merchants.manualEstablishmentType,
+            classificationStatus: merchants.classificationStatus,
+            branchId: merchantBranches.id,
+            branchName: merchantBranches.name,
+            branchLocality: merchantBranches.locality,
+            branchProvince: merchantBranches.province,
+            distanceMeters: distanceExpr,
+            sourceName: sources.name,
+            productId: listings.productId,
+            rawTitle: listings.rawTitle,
+            rawData: listings.rawData,
+            unitPrice: listings.unitPrice,
+            currency: listings.currency,
+            origen: listings.origen,
+            verificacion: listings.verificacion,
+            availabilityStatus: listings.availabilityStatus,
+            observedAt: listings.observedAt,
+            pId: products.id,
+            pName: products.name,
+            pCategory: products.category,
+            pProductType: products.productType,
+            pBrand: products.brand,
+            pUnit: products.presentationUnit,
+            pQty: products.quantity,
+            pAttrs: products.attributes,
+          })
+          .from(listings)
+          .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+          .innerJoin(sources, eq(listings.sourceId, sources.id))
+          .leftJoin(products, eq(listings.productId, products.id))
+          .leftJoin(
+            merchantBranches,
+            eq(listings.merchantBranchId, merchantBranches.id)
+          )
+          .where(and(whereClause, inArray(listings.id, [...candidateListingIds])))
+          .orderBy(asc(listings.unitPrice))
+      : [];
 
   if (rawRows.length === 0) {
     const emptySelection = selectOptimizationWinners({
@@ -390,37 +533,6 @@ export async function optimizeShoppingList(
       comparisonWarning: null,
       blockingDiagnostics: emptySelection.blockingDiagnostics,
     };
-  }
-
-  // 2. Resolver coincidencias exactas por PostgreSQL FTS en español para cada línea de consulta
-  const ftsMatchedListingIdsByLineId = new Map<string, Set<string>>();
-  for (const line of input.items) {
-    const queryText = line.query.trim();
-    if (queryText.length === 0) {
-      ftsMatchedListingIdsByLineId.set(line.lineId, new Set());
-      continue;
-    }
-
-    const matchedRows = await executor
-      .select({ id: listings.id })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .leftJoin(products, eq(listings.productId, products.id))
-      .where(
-        and(
-          whereClause,
-          sql`(
-            ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})
-            OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText}))
-          )`
-        )
-      )
-      .limit(200);
-
-    ftsMatchedListingIdsByLineId.set(
-      line.lineId,
-      new Set(matchedRows.map((r) => r.id))
-    );
   }
 
   // 3. Cargar volume_price_tiers y shipping_options en batch

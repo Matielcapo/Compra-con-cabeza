@@ -11,7 +11,9 @@ import {
   type FetchLike,
   PublicApiAdapter,
   SchemaOrgJsonLdAdapter,
+  SepaZipAdapter,
   StructuredFeedAdapter,
+  WooCommerceStoreApiAdapter,
 } from "./adapters";
 import type {
   ConnectorAdapter,
@@ -67,7 +69,7 @@ export class InMemoryConnectorRegistry implements ConnectorRegistryContract {
 }
 
 /**
- * Crea un registro con los 3 adaptadores iniciales de Fase 2 ya cargados,
+ * Crea un registro con los adaptadores enchufables estándar cargados,
  * abierto para sumar nuevos protocolos vía `registry.register(...)`.
  */
 export function createDefaultConnectorRegistry(deps?: {
@@ -77,6 +79,8 @@ export function createDefaultConnectorRegistry(deps?: {
   registry.register(new SchemaOrgJsonLdAdapter(deps));
   registry.register(new StructuredFeedAdapter(deps));
   registry.register(new PublicApiAdapter(deps));
+  registry.register(new SepaZipAdapter(deps));
+  registry.register(new WooCommerceStoreApiAdapter(deps));
   return registry;
 }
 
@@ -211,6 +215,76 @@ export class DbSourceRegistry implements SourceRegistryContract {
       config: created.config as TConfig,
       metadata: created.metadata,
     };
+  }
+
+  /**
+   * Registra o actualiza idempotente una fuente dinámica por `(connectorKey, name)`
+   * validando `source.config` contra el adaptador registrado.
+   */
+  public async upsertSource<TConfig extends SourceConfig = SourceConfig>(
+    input: RegisterDynamicSourceInput<TConfig>
+  ): Promise<{ source: SourceDescriptor<TConfig>; action: "created" | "updated" }> {
+    const adapter = this.connectorRegistry.get(input.connectorKey);
+    if (!adapter) {
+      throw new Error(
+        `No existe un adaptador registrado en memoria para connectorKey='${input.connectorKey}'.`
+      );
+    }
+
+    const validation = adapter.validateConfig(input.config);
+    if (!validation.valid) {
+      throw new Error(
+        `Configuración inválida para la fuente '${input.name}' (${input.connectorKey}): ${validation.errors.join(" ")}`
+      );
+    }
+
+    const dbConnector = await syncConnectorMetadataToDb(
+      this.executor,
+      adapter.metadata
+    );
+    const trimmedName = input.name.trim();
+
+    const existingRows = await this.executor
+      .select()
+      .from(sources)
+      .where(
+        and(
+          eq(sources.connectorId, dbConnector.id),
+          eq(sources.name, trimmedName)
+        )
+      )
+      .limit(1);
+
+    const existing = existingRows[0];
+    if (existing) {
+      const [updated] = await this.executor
+        .update(sources)
+        .set({
+          sourceType: input.sourceType.trim(),
+          config: input.config,
+          status: input.status ?? existing.status,
+          metadata: input.metadata ?? existing.metadata,
+          updatedAt: new Date(),
+        })
+        .where(eq(sources.id, existing.id))
+        .returning();
+
+      return {
+        action: "updated",
+        source: {
+          id: updated.id,
+          connectorKey: dbConnector.key,
+          name: updated.name,
+          sourceType: updated.sourceType,
+          status: updated.status,
+          config: updated.config as TConfig,
+          metadata: updated.metadata,
+        },
+      };
+    }
+
+    const created = await this.registerSource(input);
+    return { action: "created", source: created };
   }
 
   public async getById(sourceId: string): Promise<SourceDescriptor | null> {

@@ -130,6 +130,9 @@ export interface RawShippingOptionRecord {
 export interface RawListingRecord {
   readonly externalId?: string | null;
   readonly merchantExternalRef?: string | null;
+  /** Código de barras EAN-8 / UPC-12 / EAN-13 / GTIN-14 válido si viene explícito en la fuente. */
+  readonly gtin?: string | null;
+  readonly brand?: string | null;
   readonly rawTitle: string;
   readonly rawDescription?: string | null;
   readonly sourceUrl?: string | null;

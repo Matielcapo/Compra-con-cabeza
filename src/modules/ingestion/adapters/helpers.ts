@@ -127,6 +127,58 @@ export function asNonEmptyString(value: unknown): string | null {
   return null;
 }
 
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  laquo: "«",
+  raquo: "»",
+};
+
+/**
+ * Decodifica entidades HTML comunes (numéricas decimales/hex y nombradas básicas)
+ * de forma segura como texto plano (ej. `&#8211;`, `&amp;`, `&quot;`, `&#039;`).
+ */
+export function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/&([a-z]+);/gi, (full, name: string) => {
+      return NAMED_HTML_ENTITIES[name.toLowerCase()] ?? full;
+    })
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Normaliza un código GTIN/EAN (8, 12, 13 o 14 dígitos) descartando placeholders
+ * repetitivos (ej. `0000000000000`, `11111111111111`).
+ */
+export function normalizeGtin(value: unknown): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  const digits = raw.replace(/[^0-9]/g, "");
+  if (![8, 12, 13, 14].includes(digits.length)) return null;
+  // Descartar códigos de relleno de un solo dígito repetido (ej. 11111111111111)
+  if (/^(\d)\1+$/.test(digits)) return null;
+  return digits;
+}
+
 /**
  * Parsea un precio decimal tolerando formato argentino ("1.250,50" o "1250.50" o "$ 1250").
  * Devuelve string con 2 decimales o `null` si es inválido o negativo.
