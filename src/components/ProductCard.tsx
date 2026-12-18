@@ -272,8 +272,14 @@ export function ProductCard({
                       className="freshness-label"
                       title={freshness.fullDateTitle}
                     >
-                      {freshness.isStale && <span className="stale-dot" />}
-                      {freshness.label}
+                      {offer.availabilityStatus === "no_disponible" ? (
+                        "Último precio registrado"
+                      ) : (
+                        <>
+                          {freshness.isStale && <span className="stale-dot" />}
+                          {freshness.label}
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>

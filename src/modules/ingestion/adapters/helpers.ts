@@ -176,6 +176,8 @@ export function normalizeGtin(value: unknown): string | null {
   if (![8, 12, 13, 14].includes(digits.length)) return null;
   // Descartar códigos de relleno de un solo dígito repetido (ej. 11111111111111)
   if (/^(\d)\1+$/.test(digits)) return null;
+  // Descartar SKUs internos VTEX rellenos con ceros a la izquierda de 8 dígitos (ej. 00001616, 00239124)
+  if (digits.length === 8 && digits.startsWith("00")) return null;
   return digits;
 }
 

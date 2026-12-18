@@ -339,17 +339,27 @@ export class SchemaOrgJsonLdAdapter
     const merchantMap = new Map<string, RawMerchantRecord>();
     const merchantRefByNormalizedName = new Map<string, string>();
     const normalizeMerchantNameKey = (value: string): string =>
-      value.trim().toLowerCase().replace(/\s+/g, " ");
+      value
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        // Unificar variantes de seller storefront VTEX (ej. "Jumbo Argentina IO" -> "jumbo argentina")
+        .replace(/\s+io$/i, "")
+        .trim();
 
     const registerMerchantCandidate = (merchant: RawMerchantRecord): string => {
-      const ref = merchant.externalRef ?? `schemaorg:${normalizeMerchantNameKey(merchant.name)}`;
       const nameKey = normalizeMerchantNameKey(merchant.name);
       const existingRefByName = merchantRefByNormalizedName.get(nameKey);
       if (existingRefByName) {
         const existing = merchantMap.get(existingRefByName);
         if (existing) {
+          // Preferir el nombre limpio sin sufijo " IO" cuando ambos existen en la misma página
+          const prefersNewName =
+            /\s+io$/i.test(existing.name.trim()) &&
+            !/\s+io$/i.test(merchant.name.trim());
           merchantMap.set(existingRefByName, {
             ...existing,
+            name: prefersNewName ? merchant.name : existing.name,
             websiteUrl: existing.websiteUrl ?? merchant.websiteUrl ?? null,
             legalName: existing.legalName ?? merchant.legalName ?? null,
             taxId: existing.taxId ?? merchant.taxId ?? null,
@@ -359,6 +369,7 @@ export class SchemaOrgJsonLdAdapter
           return existingRefByName;
         }
       }
+      const ref = merchant.externalRef ?? `schemaorg:${nameKey}`;
       merchantMap.set(ref, { ...merchant, externalRef: ref });
       merchantRefByNormalizedName.set(nameKey, ref);
       return ref;

@@ -56,6 +56,8 @@ export interface SearchQueryInput {
   readonly sort?: SearchSortOption;
   readonly groupBy?: SearchGroupByOption;
   readonly includeDiscontinued?: boolean;
+  /** Default `false`. Si es `true`, incluye publicaciones con `availability_status = 'no_disponible'`. */
+  readonly includeOutOfStock?: boolean;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;

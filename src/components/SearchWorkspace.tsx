@@ -234,6 +234,9 @@ export function SearchWorkspace() {
     if (filters.soloRetiroEnLocal) {
       params.set("soloRetiroEnLocal", "true");
     }
+    if (filters.includeOutOfStock) {
+      params.set("includeOutOfStock", "true");
+    }
     if (filters.maxPriceInput.trim() !== "") {
       const parsedMax = Number(filters.maxPriceInput);
       if (Number.isFinite(parsedMax) && parsedMax >= 0) {

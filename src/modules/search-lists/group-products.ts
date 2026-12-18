@@ -76,12 +76,22 @@ function pickRepresentativeTitle(offers: readonly SearchResultItem[]): string {
  */
 export function groupSearchItemsByProduct(
   items: readonly SearchResultItem[],
-  options?: { readonly includeDiscontinued?: boolean }
+  options?: {
+    readonly includeDiscontinued?: boolean;
+    readonly includeOutOfStock?: boolean;
+  }
 ): SearchProductGroup[] {
   const includeDiscontinued = Boolean(options?.includeDiscontinued);
-  const filtered = includeDiscontinued
-    ? items
-    : items.filter((item) => !hasExcludedQualityFlag(item.qualityFlags));
+  const includeOutOfStock = Boolean(options?.includeOutOfStock);
+  const filtered = items.filter((item) => {
+    if (!includeDiscontinued && hasExcludedQualityFlag(item.qualityFlags)) {
+      return false;
+    }
+    if (!includeOutOfStock && item.availabilityStatus === "no_disponible") {
+      return false;
+    }
+    return true;
+  });
 
   const buckets = new Map<string, SearchResultItem[]>();
   const keyOrder: string[] = [];

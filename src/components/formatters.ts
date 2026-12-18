@@ -22,6 +22,9 @@ const STORE_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   vital: "Vital",
   "mayorista basualdo": "Basualdo",
   "distribuidora basualdo": "Basualdo",
+  "jumbo argentina": "Jumbo",
+  "jumbo argentina io": "Jumbo",
+  "supermercados dia": "Día Online",
 };
 
 const LOWERCASE_WORDS = new Set([

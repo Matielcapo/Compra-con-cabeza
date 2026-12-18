@@ -20,6 +20,7 @@ export interface UiFiltersState {
   readonly soloEnvioGratisConfirmado: boolean;
   readonly incluirEnvioPago: boolean;
   readonly soloRetiroEnLocal: boolean;
+  readonly includeOutOfStock: boolean;
   readonly maxPriceInput: string;
 }
 
@@ -32,6 +33,7 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
   soloEnvioGratisConfirmado: false,
   incluirEnvioPago: true,
   soloRetiroEnLocal: false,
+  includeOutOfStock: false,
   maxPriceInput: "",
 };
 
@@ -107,6 +109,7 @@ export function FiltersPanel({
     filters.soloEnvioGratisConfirmado ||
     !filters.incluirEnvioPago ||
     filters.soloRetiroEnLocal ||
+    filters.includeOutOfStock ||
     filters.maxPriceInput.trim() !== "";
 
   return (
@@ -164,6 +167,16 @@ export function FiltersPanel({
             }
           />
           Retiro en local
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={filters.includeOutOfStock}
+            onChange={(e) =>
+              onChange({ ...filters, includeOutOfStock: e.target.checked })
+            }
+          />
+          Incluir sin stock
         </label>
       </div>
 

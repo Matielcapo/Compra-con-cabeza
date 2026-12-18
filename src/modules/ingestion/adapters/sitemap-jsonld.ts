@@ -587,7 +587,11 @@ export class SitemapJsonLdAdapter
       }
     );
 
-    const merchantsByRef = new Map<string, RawMerchantRecord>();
+    // Consolidar siempre a 1 único merchant canónico por fuente/tienda (evita duplicados tipo
+    // "Jumbo Argentina" vs "Jumbo Argentina IO" provenientes de dos bloques JSON-LD en el mismo host)
+    const canonicalMerchantRef =
+      cfg.merchantFallbackExternalRef?.trim() || `source:${context.source.id}`;
+    let canonicalMerchant: RawMerchantRecord | null = null;
     const listingsByKey = new Map<string, RawListingRecord>();
     let urlsFetched = 0;
     let consecutiveErrors = 0;
@@ -661,16 +665,52 @@ export class SitemapJsonLdAdapter
         });
 
         for (const m of pageBatch.merchants) {
-          const ref = m.externalRef ?? `sitemap:${m.name.toLowerCase()}`;
-          if (!merchantsByRef.has(ref)) {
-            merchantsByRef.set(ref, { ...m, externalRef: ref });
+          const cleanName = m.name.replace(/\s+io$/i, "").trim() || m.name;
+          if (!canonicalMerchant) {
+            canonicalMerchant = {
+              ...m,
+              externalRef: canonicalMerchantRef,
+              name: cleanName,
+              establishmentTypeHint:
+                m.establishmentTypeHint ?? cfg.merchantFallbackTypeHint?.trim() ?? null,
+            };
+          } else {
+            const prevMerchant: RawMerchantRecord = canonicalMerchant;
+            const prefersCleanName =
+              /\s+io$/i.test(prevMerchant.name.trim()) &&
+              !/\s+io$/i.test(m.name.trim());
+            canonicalMerchant = {
+              ...prevMerchant,
+              name: prefersCleanName ? cleanName : prevMerchant.name,
+              websiteUrl: prevMerchant.websiteUrl ?? m.websiteUrl ?? null,
+              legalName: prevMerchant.legalName ?? m.legalName ?? null,
+              taxId: prevMerchant.taxId ?? m.taxId ?? null,
+              establishmentTypeHint:
+                prevMerchant.establishmentTypeHint ?? m.establishmentTypeHint ?? null,
+            };
           }
         }
 
+        // Deduplicar múltiples ofertas JSON-LD por misma URL de producto (ej. VTEX IO + ERP),
+        // priorizando la oferta con GTIN-13 real y disponibilidad `disponible`.
+        const scoreOffer = (l: RawListingRecord): number => {
+          let score = 0;
+          if (l.gtin && l.gtin.length >= 12) score += 4;
+          else if (l.gtin) score += 1;
+          if (l.availabilityStatus === "disponible") score += 2;
+          if (l.brand) score += 1;
+          return score;
+        };
+
         for (const l of pageBatch.listings) {
-          const key = `${l.merchantExternalRef ?? ""}::${l.externalId ?? l.sourceUrl ?? l.rawTitle}`;
-          if (!listingsByKey.has(key)) {
-            listingsByKey.set(key, l);
+          const normalizedListing: RawListingRecord = {
+            ...l,
+            merchantExternalRef: canonicalMerchantRef,
+          };
+          const dedupKey = `${canonicalMerchantRef}::${normalizedListing.sourceUrl ?? normalizedListing.externalId ?? normalizedListing.rawTitle}`;
+          const prev = listingsByKey.get(dedupKey);
+          if (!prev || scoreOffer(normalizedListing) > scoreOffer(prev)) {
+            listingsByKey.set(dedupKey, normalizedListing);
           }
         }
       } catch (err: unknown) {
@@ -692,7 +732,7 @@ export class SitemapJsonLdAdapter
       origen: cfg.origen,
       defaultVerificacion: cfg.defaultVerificacion,
       fetchedAt,
-      merchants: [...merchantsByRef.values()],
+      merchants: canonicalMerchant ? [canonicalMerchant] : [],
       branches: [],
       listings: [...listingsByKey.values()],
       metadata: {

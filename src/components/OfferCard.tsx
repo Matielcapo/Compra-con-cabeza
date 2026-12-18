@@ -208,10 +208,16 @@ export function OfferCard({
           ))}
 
           <span className="freshness-label" title={freshness.fullDateTitle}>
-            {freshness.isStale && (
-              <span className="stale-dot" aria-label="Precio antiguo" />
+            {item.availabilityStatus === "no_disponible" ? (
+              "Último precio registrado"
+            ) : (
+              <>
+                {freshness.isStale && (
+                  <span className="stale-dot" aria-label="Precio antiguo" />
+                )}
+                {freshness.label}
+              </>
             )}
-            {freshness.label}
           </span>
         </div>
 

@@ -63,6 +63,7 @@ interface NormalizedSearchFilters {
   readonly sort: SearchSortOption;
   readonly groupBy: SearchGroupByOption;
   readonly includeDiscontinued: boolean;
+  readonly includeOutOfStock: boolean;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
   readonly offset: number;
@@ -115,6 +116,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const groupBy: SearchGroupByOption =
     input.groupBy === "product" ? "product" : "offer";
   const includeDiscontinued = Boolean(input.includeDiscontinued);
+  const includeOutOfStock = Boolean(input.includeOutOfStock);
 
   return {
     q,
@@ -131,6 +133,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     sort,
     groupBy,
     includeDiscontinued,
+    includeOutOfStock,
     appliedOrigin,
     limit,
     offset,
@@ -146,6 +149,11 @@ function buildWhereClause(
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
   ];
+
+  // Excluir publicaciones agotadas (`no_disponible`) por defecto, conservando `disponible` y `desconocido` (SEPA).
+  if (!filters.includeOutOfStock) {
+    conditions.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  }
 
   // En vista agrupada por producto, excluir por defecto publicaciones con anomalías confirmadas
   // (`(z)`, `precio_atipico_bajo`, `outlier_relativo_bajo/alto`, `salto_historico`, `posible_placeholder`)
@@ -839,6 +847,7 @@ export async function searchListings(
   if (filters.groupBy === "product") {
     let groups = groupSearchItemsByProduct(items, {
       includeDiscontinued: filters.includeDiscontinued,
+      includeOutOfStock: filters.includeOutOfStock,
     });
 
     if (filters.sort === "precio_unitario_asc") {
@@ -939,6 +948,7 @@ export async function getSearchSuggestions(
         eq(listings.origen, appliedOrigin),
         eq(listings.isActive, true),
         eq(merchants.isActive, true),
+        sql`${listings.availabilityStatus} <> 'no_disponible'`,
         sql`(
           ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${q})
           OR ${listings.rawTitle} ILIKE ${likePattern}
@@ -1041,7 +1051,8 @@ export async function getSearchFacets(
       and(
         eq(listings.merchantId, merchants.id),
         eq(listings.isActive, true),
-        eq(listings.origen, appliedOrigin)
+        eq(listings.origen, appliedOrigin),
+        sql`${listings.availabilityStatus} <> 'no_disponible'`
       )
     )
     .where(eq(merchants.isActive, true))

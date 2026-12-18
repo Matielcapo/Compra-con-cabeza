@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 
-import { formatArs, formatMissingReason } from "@/components/formatters";
+import { formatArs, formatMissingReason, formatStoreName } from "@/components/formatters";
 import { normalizeArgentineMeasure } from "@/modules/catalog/normalize";
 import {
   listings,
@@ -42,6 +42,7 @@ import {
   InMemoryConnectorRegistry,
   isPathAllowedByRobots,
   maybeGunzipBuffer,
+  normalizeGtin,
   parseRobotsTxt,
   parseSepaChainCsvs,
   parseSitemapXml,
@@ -617,7 +618,7 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
     assert.equal(res.branches[0].locality, "AVELLANEDA");
   });
 
-  it("formatters de Fase 6C usan 'No encontrado' y decimales consistentes con alwaysShowCents", () => {
+  it("formatters de Fase 6C usan 'No encontrado', decimales consistentes y suavizan Jumbo Argentina", () => {
     assert.equal(formatMissingReason("sin_publicacion"), "No encontrado");
     assert.equal(
       formatArs(26459, "ARS", { alwaysShowCents: true }),
@@ -627,5 +628,143 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
       formatArs(35501.91, "ARS", { alwaysShowCents: true }),
       "$ 35.501,91"
     );
+    assert.equal(formatStoreName("Jumbo Argentina"), "Jumbo");
+    assert.equal(formatStoreName("Jumbo Argentina IO"), "Jumbo");
+  });
+
+  it("excluye no_disponible por defecto en groupSearchItemsByProduct conservando disponible y desconocido (SEPA), con opt-in includeOutOfStock", () => {
+    const mk = (
+      id: string,
+      price: string,
+      availabilityStatus: "disponible" | "no_disponible" | "desconocido"
+    ): SearchResultItem => ({
+      id,
+      rawTitle: "Caldo Knorr Carne 12 un",
+      rawDescription: null,
+      sourceUrl: null,
+      unitPrice: price,
+      currency: "ARS",
+      comparableUnitPrice: null,
+      origen: "real",
+      verificacion: "verificado",
+      availabilityStatus,
+      observedAt: "2026-12-18T10:00:00Z",
+      fetchedAt: "2026-12-18T10:00:00Z",
+      source: { id: "s1", name: "Test", sourceType: "sepa" },
+      merchant: {
+        id: `m-${id}`,
+        name: `Comercio ${id}`,
+        effectiveEstablishmentType: "supermercado",
+        establishmentType: "supermercado",
+        manualEstablishmentType: null,
+        classificationStatus: "clasificado",
+      },
+      branch: null,
+      product: {
+        id: "prod-caldo",
+        name: "Caldo Knorr Carne 12 un",
+        brand: "Knorr",
+        category: null,
+        presentationUnit: "u",
+        quantity: "12",
+      },
+      brand: "Knorr",
+      volumeTiers: [],
+      shippingOptions: [],
+    });
+
+    const items = [
+      mk("jumbo-oos", "83.25", "no_disponible"),
+      mk("sepa-unk", "2400.00", "desconocido"),
+      mk("shop-ok", "2600.00", "disponible"),
+    ];
+
+    // Por defecto excluye no_disponible, conserva desconocido (SEPA) y disponible
+    const defaultGroups = groupSearchItemsByProduct(items);
+    assert.equal(defaultGroups.length, 1);
+    assert.equal(defaultGroups[0].merchantCount, 2);
+    assert.equal(defaultGroups[0].minPrice, "2400.00");
+    assert.equal(
+      defaultGroups[0].offers.some((o) => o.availabilityStatus === "no_disponible"),
+      false
+    );
+
+    // Con includeOutOfStock: true aparecen las 3
+    const withOos = groupSearchItemsByProduct(items, { includeOutOfStock: true });
+    assert.equal(withOos[0].merchantCount, 3);
+    assert.equal(withOos[0].minPrice, "83.25");
+  });
+
+  it("sitemap-jsonld consolida Jumbo Argentina / Jumbo Argentina IO en 1 solo comercio y 1 listing por URL prefiriendo GTIN-13 real", async () => {
+    assert.equal(normalizeGtin("00001616"), null);
+    assert.equal(normalizeGtin("7794000597532"), "7794000597532");
+
+    const sitemapXml = `<urlset><url><loc>https://jumbo-test.invalid/caldo-knorr/p</loc></url></urlset>`;
+    const pageHtml = `<html><head>
+      <script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Product",
+        name: "Caldo Knorr Carne",
+        sku: "00001616",
+        gtin: "00001616",
+        offers: {
+          "@type": "Offer",
+          price: 83.25,
+          priceCurrency: "ARS",
+          availability: "https://schema.org/OutOfStock",
+          seller: { "@type": "Organization", name: "Jumbo Argentina IO" },
+        },
+      })}</script>
+      <script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Product",
+        name: "Caldo Knorr Carne",
+        sku: "1616",
+        gtin13: "7794000597532",
+        offers: {
+          "@type": "Offer",
+          price: 83.25,
+          priceCurrency: "ARS",
+          availability: "https://schema.org/OutOfStock",
+          seller: { "@type": "Organization", name: "Jumbo Argentina" },
+        },
+      })}</script>
+    </head></html>`;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /", { status: 200 });
+      if (url.endsWith("/sitemap.xml")) return new Response(sitemapXml, { status: 200 });
+      return new Response(pageHtml, { status: 200 });
+    };
+
+    const adapter = new SitemapJsonLdAdapter({
+      fetchFn: mockFetch,
+      sleepFn: async () => undefined,
+    });
+    const batch = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        id: "src-jumbo-test",
+        connectorKey: "sitemap-jsonld",
+        name: "Jumbo Test",
+        sourceType: "sitemap_jsonld",
+        status: "activo",
+        metadata: {},
+        config: {
+          sitemapUrl: "https://jumbo-test.invalid/sitemap.xml",
+          origen: "prueba",
+          defaultVerificacion: "no_verificado",
+          includePatterns: ["/p$"],
+          maxUrlsPerRun: 5,
+          delayMs: 0,
+        },
+      },
+    });
+
+    assert.equal(batch.merchants.length, 1);
+    assert.equal(batch.merchants[0].name, "Jumbo Argentina");
+    assert.equal(batch.listings.length, 1);
+    assert.equal(batch.listings[0].gtin, "7794000597532");
   });
 });
