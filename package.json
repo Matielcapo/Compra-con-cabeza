@@ -1,0 +1,42 @@
+{
+  "name": "comparador-precios-ar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plataforma argentina (enfoque inicial CABA/AMBA) de comparación y optimización de precios — Fase 1: Fundación del monolito modular y base de datos.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/modules/db/migrate.ts",
+    "db:verify": "tsx src/modules/db/verify.ts",
+    "db:studio": "drizzle-kit studio",
+    "test": "tsx --test src/modules/**/__tests__/*.test.ts",
+    "phase2:verify": "tsx src/modules/ingestion/verify-phase2.ts",
+    "phase3:verify": "tsx src/modules/search-lists/verify-phase3.ts",
+    "phase4:verify": "tsx src/modules/optimizer/verify-phase4.ts",
+    "phase5:verify": "tsx src/modules/optimizer/verify-phase5.ts",
+    "pricing:mark-stale": "tsx src/modules/pricing-history/mark-stale-cli.ts",
+    "sources:list": "tsx src/modules/ingestion/cli.ts list",
+    "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "drizzle-orm": "^0.45.4",
+    "fast-xml-parser": "^5.12.1",
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

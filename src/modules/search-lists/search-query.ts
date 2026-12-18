@@ -1,0 +1,975 @@
+import { and, asc, desc, eq, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
+
+import type { Database } from "@/modules/db";
+import {
+  FTS_SPANISH_CONFIG,
+  listings,
+  merchantBranches,
+  merchants,
+  POSTGIS_SRID_WGS84,
+  products,
+  shippingOptions,
+  sources,
+  volumePriceTiers,
+  type DataOrigin,
+} from "@/modules/db";
+import {
+  validateGeoRadius,
+  type ValidatedGeoRadius,
+} from "@/modules/geo-shipping";
+
+import {
+  PENDING_CLASSIFICATION_FILTER_VALUE,
+  SEARCH_SORT_OPTIONS,
+  type EmptySearchDiagnostic,
+  type FacetMerchantOption,
+  type FacetsResponse,
+  type FacetValueOption,
+  type SearchQueryInput,
+  type SearchResponse,
+  type SearchResultItem,
+  type SearchResultShippingOption,
+  type SearchResultVolumeTier,
+  type SearchSortOption,
+  type SuggestionItem,
+  type SuggestionsResponse,
+} from "./types";
+import { computeComparableUnitPrice } from "./unit-price";
+
+export type SearchDbExecutor = Pick<Database, "select" | "selectDistinct">;
+
+interface NormalizedSearchFilters {
+  readonly q: string;
+  readonly merchantIds: readonly string[];
+  readonly excludeMerchantIds: readonly string[];
+  readonly establishmentTypes: readonly string[];
+  readonly brands: readonly string[];
+  readonly excludeBrands: readonly string[];
+  readonly soloEnvioGratisConfirmado: boolean;
+  readonly incluirEnvioPago: boolean;
+  readonly soloRetiroEnLocal: boolean;
+  readonly maxPrice: number | null;
+  readonly geo: ValidatedGeoRadius | null;
+  readonly sort: SearchSortOption;
+  readonly appliedOrigin: DataOrigin;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+const VALID_SORT_SET = new Set<string>(SEARCH_SORT_OPTIONS);
+
+function dedupeStrings(values?: readonly string[]): string[] {
+  if (!values || values.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0 && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters {
+  const q = (input.q ?? "").trim();
+  const appliedOrigin: DataOrigin = input.origen === "prueba" ? "prueba" : "real";
+  const sort: SearchSortOption =
+    input.sort && VALID_SORT_SET.has(input.sort)
+      ? input.sort
+      : q.length > 0
+        ? "relevancia"
+        : "precio_asc";
+
+  const geo = input.location
+    ? validateGeoRadius({
+        lat: input.location.lat,
+        lng: input.location.lng,
+        radiusKm: input.location.radiusKm,
+      })
+    : null;
+
+  const maxPrice =
+    typeof input.maxPrice === "number" &&
+    Number.isFinite(input.maxPrice) &&
+    input.maxPrice >= 0
+      ? input.maxPrice
+      : null;
+
+  const limit = Math.max(1, Math.min(input.limit ?? 30, 100));
+  const offset = Math.max(0, input.offset ?? 0);
+
+  return {
+    q,
+    merchantIds: dedupeStrings(input.merchantIds),
+    excludeMerchantIds: dedupeStrings(input.excludeMerchantIds),
+    establishmentTypes: dedupeStrings(input.establishmentTypes),
+    brands: dedupeStrings(input.brands),
+    excludeBrands: dedupeStrings(input.excludeBrands),
+    soloEnvioGratisConfirmado: Boolean(input.soloEnvioGratisConfirmado),
+    incluirEnvioPago: input.incluirEnvioPago !== false,
+    soloRetiroEnLocal: Boolean(input.soloRetiroEnLocal),
+    maxPrice,
+    geo,
+    sort,
+    appliedOrigin,
+    limit,
+    offset,
+  };
+}
+
+function buildWhereClause(
+  filters: NormalizedSearchFilters,
+  omitFilter?: EmptySearchDiagnostic["filterKey"]
+): SQL | undefined {
+  const conditions: SQL[] = [
+    eq(listings.origen, filters.appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+  ];
+
+  // Búsqueda abierta con PostgreSQL Full Text Search en español (listings + products)
+  if (omitFilter !== "q" && filters.q.length > 0) {
+    conditions.push(
+      sql`(
+        ${listings.searchVector} @@ websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})
+        OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q}))
+      )`
+    );
+  }
+
+  // Comercios incluidos
+  if (omitFilter !== "merchantIds" && filters.merchantIds.length > 0) {
+    conditions.push(inArray(listings.merchantId, [...filters.merchantIds]));
+  }
+
+  // Comercios excluidos
+  if (omitFilter !== "excludeMerchantIds" && filters.excludeMerchantIds.length > 0) {
+    conditions.push(notInArray(listings.merchantId, [...filters.excludeMerchantIds]));
+  }
+
+  // Tipo de establecimiento (incluye soporte explícito para `pendiente_clasificacion`)
+  if (omitFilter !== "establishmentTypes" && filters.establishmentTypes.length > 0) {
+    const includePending = filters.establishmentTypes.includes(
+      PENDING_CLASSIFICATION_FILTER_VALUE
+    );
+    const concreteTypes = filters.establishmentTypes.filter(
+      (t) => t !== PENDING_CLASSIFICATION_FILTER_VALUE
+    );
+
+    const typeBranches: SQL[] = [];
+    if (includePending) {
+      typeBranches.push(
+        sql`(${merchants.classificationStatus} = 'pendiente_clasificacion' AND ${merchants.manualEstablishmentType} IS NULL)`
+      );
+    }
+    if (concreteTypes.length > 0) {
+      const normalizedConcrete = concreteTypes.map((t) => t.toLowerCase());
+      typeBranches.push(
+        sql`LOWER(COALESCE(${merchants.manualEstablishmentType}, ${merchants.establishmentType}, '')) IN (${sql.join(
+          normalizedConcrete.map((val) => sql`${val}`),
+          sql`, `
+        )})`
+      );
+    }
+    if (typeBranches.length === 1) {
+      conditions.push(typeBranches[0]);
+    } else if (typeBranches.length > 1) {
+      conditions.push(or(...typeBranches)!);
+    }
+  }
+
+  // Marcas preferidas / incluidas
+  if (omitFilter !== "brands" && filters.brands.length > 0) {
+    const lowered = filters.brands.map((b) => b.toLowerCase());
+    conditions.push(
+      sql`LOWER(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) IN (${sql.join(
+        lowered.map((val) => sql`${val}`),
+        sql`, `
+      )})`
+    );
+  }
+
+  // Marcas excluidas
+  if (omitFilter !== "excludeBrands" && filters.excludeBrands.length > 0) {
+    const lowered = filters.excludeBrands.map((b) => b.toLowerCase());
+    conditions.push(
+      sql`LOWER(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) NOT IN (${sql.join(
+        lowered.map((val) => sql`${val}`),
+        sql`, `
+      )})`
+    );
+  }
+
+  // Solo envío gratis confirmado
+  if (omitFilter !== "soloEnvioGratisConfirmado" && filters.soloEnvioGratisConfirmado) {
+    conditions.push(
+      sql`EXISTS (
+        SELECT 1 FROM ${shippingOptions} so
+        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
+          AND so.modality = 'envio'
+          AND so.cost_type = 'envio_gratis_confirmado'
+      )`
+    );
+  }
+
+  // Excluir envío pago cuando incluirEnvioPago = false
+  if (omitFilter !== "incluirEnvioPago" && !filters.incluirEnvioPago) {
+    conditions.push(
+      sql`NOT EXISTS (
+        SELECT 1 FROM ${shippingOptions} so
+        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
+          AND so.modality = 'envio'
+          AND so.cost_type = 'tarifa_publicada'
+          AND so.cost > 0
+      )`
+    );
+  }
+
+  // Solo retiro en local
+  if (omitFilter !== "soloRetiroEnLocal" && filters.soloRetiroEnLocal) {
+    conditions.push(
+      sql`EXISTS (
+        SELECT 1 FROM ${shippingOptions} so
+        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
+          AND so.modality = 'retiro_en_local'
+      )`
+    );
+  }
+
+  // Presupuesto máximo por publicación (opcional)
+  if (omitFilter !== "maxPrice" && filters.maxPrice !== null) {
+    conditions.push(sql`${listings.unitPrice} <= ${filters.maxPrice.toFixed(2)}`);
+  }
+
+  // Radio PostGIS 5-50 km SOLO sobre sucursales presenciales (nunca infiere envío)
+  if (omitFilter !== "location" && filters.geo !== null) {
+    const { lng, lat, radiusMeters } = filters.geo;
+    conditions.push(
+      sql`EXISTS (
+        SELECT 1 FROM ${merchantBranches} mb
+        WHERE mb.is_active = true
+          AND (
+            (${listings.merchantBranchId} IS NOT NULL AND mb.id = ${listings.merchantBranchId})
+            OR (${listings.merchantBranchId} IS NULL AND mb.merchant_id = ${listings.merchantId})
+          )
+          AND mb.location IS NOT NULL
+          AND ST_DWithin(
+            mb.location::geography,
+            ST_SetSRID(ST_MakePoint(${lng}, ${lat}), ${POSTGIS_SRID_WGS84})::geography,
+            ${radiusMeters}
+          )
+      )`
+    );
+  }
+
+  return and(...conditions);
+}
+
+async function countMatching(
+  executor: SearchDbExecutor,
+  filters: NormalizedSearchFilters,
+  omitFilter?: EmptySearchDiagnostic["filterKey"]
+): Promise<number> {
+  const [row] = await executor
+    .select({ count: sql<string>`COUNT(*)::text` })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .where(buildWhereClause(filters, omitFilter));
+
+  return Number.parseInt(row?.count ?? "0", 10);
+}
+
+async function diagnoseEmptyResults(
+  executor: SearchDbExecutor,
+  filters: NormalizedSearchFilters
+): Promise<EmptySearchDiagnostic[]> {
+  const activeChecks: Array<{
+    readonly filterKey: EmptySearchDiagnostic["filterKey"];
+    readonly label: string;
+    readonly reason: string;
+  }> = [];
+
+  if (filters.merchantIds.length > 0) {
+    activeChecks.push({
+      filterKey: "merchantIds",
+      label: "Comercios incluidos",
+      reason: "La selección de comercios incluidos restringe los resultados.",
+    });
+  }
+  if (filters.excludeMerchantIds.length > 0) {
+    activeChecks.push({
+      filterKey: "excludeMerchantIds",
+      label: "Comercios excluidos",
+      reason: "Al menos un comercio con ofertas fue excluido manualmente.",
+    });
+  }
+  if (filters.establishmentTypes.length > 0) {
+    activeChecks.push({
+      filterKey: "establishmentTypes",
+      label: "Tipo de establecimiento",
+      reason: "El filtro de tipo de establecimiento excluyó las publicaciones coincidentes.",
+    });
+  }
+  if (filters.brands.length > 0) {
+    activeChecks.push({
+      filterKey: "brands",
+      label: "Marcas preferidas",
+      reason: "No hay publicaciones con las marcas seleccionadas bajo los demás filtros.",
+    });
+  }
+  if (filters.excludeBrands.length > 0) {
+    activeChecks.push({
+      filterKey: "excludeBrands",
+      label: "Marcas excluidas",
+      reason: "Las marcas excluidas dejaron sin ofertas el resultado.",
+    });
+  }
+  if (filters.soloEnvioGratisConfirmado) {
+    activeChecks.push({
+      filterKey: "soloEnvioGratisConfirmado",
+      label: "Solo envío gratis confirmado",
+      reason: "Ninguna publicación coincidente tiene envío gratis confirmado.",
+    });
+  }
+  if (!filters.incluirEnvioPago) {
+    activeChecks.push({
+      filterKey: "incluirEnvioPago",
+      label: "Excluir envío pago",
+      reason: "Todas las coincidencias tienen tarifa de envío paga publicada.",
+    });
+  }
+  if (filters.soloRetiroEnLocal) {
+    activeChecks.push({
+      filterKey: "soloRetiroEnLocal",
+      label: "Solo retiro en local",
+      reason: "Ninguna publicación coincidente declara opción de retiro en local.",
+    });
+  }
+  if (filters.maxPrice !== null) {
+    activeChecks.push({
+      filterKey: "maxPrice",
+      label: `Presupuesto máximo ($ ${filters.maxPrice.toLocaleString("es-AR")})`,
+      reason: "El tope de precio configurado es menor que el precio de las ofertas coincidentes.",
+    });
+  }
+  if (filters.geo !== null) {
+    activeChecks.push({
+      filterKey: "location",
+      label: `Radio presencial (${filters.geo.radiusKm} km)`,
+      reason: `No hay sucursales físicas con ofertas coincidentes dentro de ${filters.geo.radiusKm} km.`,
+    });
+  }
+
+  const diagnostics: EmptySearchDiagnostic[] = [];
+
+  for (const check of activeChecks) {
+    const countWithout = await countMatching(executor, filters, check.filterKey);
+    if (countWithout > 0) {
+      diagnostics.push({
+        filterKey: check.filterKey,
+        label: check.label,
+        matchingWithoutThisFilter: countWithout,
+        reason: check.reason,
+      });
+    }
+  }
+
+  // Si hay texto de búsqueda y quitar cada filtro por separado igual da 0, verificar texto vs combinación de filtros
+  if (diagnostics.length === 0) {
+    if (filters.q.length > 0) {
+      const onlyTextFilters: NormalizedSearchFilters = {
+        ...filters,
+        merchantIds: [],
+        excludeMerchantIds: [],
+        establishmentTypes: [],
+        brands: [],
+        excludeBrands: [],
+        soloEnvioGratisConfirmado: false,
+        incluirEnvioPago: true,
+        soloRetiroEnLocal: false,
+        maxPrice: null,
+        geo: null,
+      };
+      const textOnlyCount = await countMatching(executor, onlyTextFilters);
+      if (textOnlyCount === 0) {
+        diagnostics.push({
+          filterKey: "q",
+          label: `Búsqueda "${filters.q}"`,
+          matchingWithoutThisFilter: await countMatching(executor, filters, "q"),
+          reason: `No se encontraron publicaciones activas (origen='${filters.appliedOrigin}') que coincidan con "${filters.q}".`,
+        });
+      } else {
+        // Más de un filtro activo en simultáneo bloqueó el resultado: listarlos todos
+        for (const check of activeChecks) {
+          diagnostics.push({
+            filterKey: check.filterKey,
+            label: check.label,
+            matchingWithoutThisFilter: 0,
+            reason: `Combinación acumulativa de filtros activos (${check.label}).`,
+          });
+        }
+      }
+    } else if (activeChecks.length > 0) {
+      for (const check of activeChecks) {
+        diagnostics.push({
+          filterKey: check.filterKey,
+          label: check.label,
+          matchingWithoutThisFilter: 0,
+          reason: `Combinación acumulativa de filtros activos (${check.label}).`,
+        });
+      }
+    }
+  }
+
+  return diagnostics;
+}
+
+/**
+ * Búsqueda abierta principal (`GET /api/search`).
+ * - Usa PostgreSQL Full Text Search en español (`search_vector` + índice `GIN`).
+ * - Filtra `origen = 'real'` por defecto.
+ * - Incluye comercios `clasificado` y `pendiente_clasificacion`.
+ * - Aplica filtros acumulativos AND sin relajarlos nunca en silencio.
+ */
+export async function searchListings(
+  executor: SearchDbExecutor,
+  input: SearchQueryInput
+): Promise<SearchResponse> {
+  const filters = normalizeSearchInput(input);
+  const whereClause = buildWhereClause(filters);
+
+  const total = await countMatching(executor, filters);
+
+  if (total === 0) {
+    const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
+    return {
+      items: [],
+      total: 0,
+      limit: filters.limit,
+      offset: filters.offset,
+      appliedOrigin: filters.appliedOrigin,
+      sort: filters.sort,
+      emptyDiagnostics,
+    };
+  }
+
+  const rankExpr =
+    filters.q.length > 0
+      ? sql<number>`GREATEST(
+          ts_rank_cd(${listings.searchVector}, websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})),
+          COALESCE(ts_rank_cd(${products.searchVector}, websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})), 0)
+        )`
+      : sql<number>`0`;
+
+  const distanceExpr = filters.geo
+    ? sql<number | null>`(
+        SELECT MIN(
+          ST_Distance(
+            mb.location::geography,
+            ST_SetSRID(ST_MakePoint(${filters.geo.lng}, ${filters.geo.lat}), ${POSTGIS_SRID_WGS84})::geography
+          )
+        )
+        FROM ${merchantBranches} mb
+        WHERE mb.is_active = true
+          AND mb.location IS NOT NULL
+          AND (
+            (${listings.merchantBranchId} IS NOT NULL AND mb.id = ${listings.merchantBranchId})
+            OR (${listings.merchantBranchId} IS NULL AND mb.merchant_id = ${listings.merchantId})
+          )
+      )`
+    : sql<number | null>`NULL`;
+
+  const orderByClauses =
+    filters.sort === "precio_asc"
+      ? [asc(listings.unitPrice), desc(listings.observedAt)]
+      : filters.sort === "reciente"
+        ? [desc(listings.observedAt), asc(listings.unitPrice)]
+        : filters.sort === "relevancia" && filters.q.length > 0
+          ? [desc(rankExpr), asc(listings.unitPrice)]
+          : [asc(listings.unitPrice), desc(listings.observedAt)];
+
+  // Para ordenamiento por precio unitario comparable traemos el conjunto acotado y ordenamos exactamente
+  const fetchLimit =
+    filters.sort === "precio_unitario_asc"
+      ? Math.min(Math.max(filters.offset + filters.limit, 100), 300)
+      : filters.limit;
+  const fetchOffset = filters.sort === "precio_unitario_asc" ? 0 : filters.offset;
+
+  const rows = await executor
+    .select({
+      listingId: listings.id,
+      rawTitle: listings.rawTitle,
+      rawDescription: listings.rawDescription,
+      rawData: listings.rawData,
+      sourceUrl: listings.sourceUrl,
+      unitPrice: listings.unitPrice,
+      currency: listings.currency,
+      origen: listings.origen,
+      verificacion: listings.verificacion,
+      availabilityStatus: listings.availabilityStatus,
+      observedAt: listings.observedAt,
+      fetchedAt: listings.fetchedAt,
+      sourceId: sources.id,
+      sourceName: sources.name,
+      sourceType: sources.sourceType,
+      merchantId: merchants.id,
+      merchantName: merchants.name,
+      establishmentType: merchants.establishmentType,
+      manualEstablishmentType: merchants.manualEstablishmentType,
+      classificationStatus: merchants.classificationStatus,
+      branchId: merchantBranches.id,
+      branchName: merchantBranches.name,
+      branchAddressLine: merchantBranches.addressLine,
+      branchLocality: merchantBranches.locality,
+      branchProvince: merchantBranches.province,
+      productId: products.id,
+      productName: products.name,
+      productBrand: products.brand,
+      productCategory: products.category,
+      productPresentationUnit: products.presentationUnit,
+      productQuantity: products.quantity,
+      distanceMeters: distanceExpr,
+    })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .innerJoin(sources, eq(listings.sourceId, sources.id))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .leftJoin(merchantBranches, eq(listings.merchantBranchId, merchantBranches.id))
+    .where(whereClause)
+    .orderBy(...orderByClauses)
+    .limit(fetchLimit)
+    .offset(fetchOffset);
+
+  const listingIds = rows.map((r) => r.listingId);
+  const merchantIdsInPage = [...new Set(rows.map((r) => r.merchantId))];
+
+  // Cargar volume_price_tiers y shipping_options en batch
+  const tierRows =
+    listingIds.length > 0
+      ? await executor
+          .select()
+          .from(volumePriceTiers)
+          .where(inArray(volumePriceTiers.listingId, listingIds))
+          .orderBy(asc(volumePriceTiers.minQuantity))
+      : [];
+
+  const shippingRows =
+    listingIds.length > 0 && merchantIdsInPage.length > 0
+      ? await executor
+          .select()
+          .from(shippingOptions)
+          .where(
+            or(
+              inArray(shippingOptions.listingId, listingIds),
+              and(
+                sql`${shippingOptions.listingId} IS NULL`,
+                inArray(shippingOptions.merchantId, merchantIdsInPage)
+              )
+            )
+          )
+      : [];
+
+  const tiersByListingId = new Map<string, typeof tierRows>();
+  for (const tier of tierRows) {
+    const arr = tiersByListingId.get(tier.listingId) ?? [];
+    arr.push(tier);
+    tiersByListingId.set(tier.listingId, arr);
+  }
+
+  const shippingByListingId = new Map<string, typeof shippingRows>();
+  const shippingByMerchantWide = new Map<string, typeof shippingRows>();
+  for (const opt of shippingRows) {
+    if (opt.listingId) {
+      const arr = shippingByListingId.get(opt.listingId) ?? [];
+      arr.push(opt);
+      shippingByListingId.set(opt.listingId, arr);
+    } else {
+      const arr = shippingByMerchantWide.get(opt.merchantId) ?? [];
+      arr.push(opt);
+      shippingByMerchantWide.set(opt.merchantId, arr);
+    }
+  }
+
+  let items: SearchResultItem[] = rows.map((row) => {
+    const rawBrand =
+      typeof row.rawData?.brand === "string" && row.rawData.brand.trim().length > 0
+        ? row.rawData.brand.trim()
+        : null;
+    const brand = row.productBrand ?? rawBrand;
+
+    const comparableUnitPrice = computeComparableUnitPrice({
+      price: row.unitPrice,
+      presentationUnit: row.productPresentationUnit,
+      quantity: row.productQuantity,
+      rawTitle: row.rawTitle,
+    });
+
+    const rawTiers = tiersByListingId.get(row.listingId) ?? [];
+    const mappedTiers: SearchResultVolumeTier[] = rawTiers.map((t) => ({
+      id: t.id,
+      minQuantity: t.minQuantity,
+      maxQuantity: t.maxQuantity,
+      unitPrice: t.unitPrice,
+      comparableUnitPrice: computeComparableUnitPrice({
+        price: t.unitPrice,
+        presentationUnit: row.productPresentationUnit,
+        quantity: row.productQuantity,
+        rawTitle: row.rawTitle,
+      }),
+    }));
+
+    const combinedShipping = [
+      ...(shippingByListingId.get(row.listingId) ?? []),
+      ...(shippingByMerchantWide.get(row.merchantId) ?? []),
+    ];
+    const mappedShipping: SearchResultShippingOption[] = combinedShipping.map(
+      (s) => ({
+        id: s.id,
+        modality: s.modality,
+        costType: s.costType,
+        cost: s.cost,
+        currency: s.currency,
+        estimationMethod: s.estimationMethod,
+        minOrderAmount: s.minOrderAmount,
+        notes: s.notes,
+      })
+    );
+
+    const parsedDistance =
+      row.distanceMeters !== null && row.distanceMeters !== undefined
+        ? Number(row.distanceMeters)
+        : null;
+
+    return {
+      id: row.listingId,
+      rawTitle: row.rawTitle,
+      rawDescription: row.rawDescription,
+      sourceUrl: row.sourceUrl,
+      unitPrice: row.unitPrice,
+      currency: row.currency,
+      comparableUnitPrice,
+      origen: row.origen,
+      verificacion: row.verificacion,
+      availabilityStatus: row.availabilityStatus,
+      observedAt: row.observedAt.toISOString(),
+      fetchedAt: row.fetchedAt.toISOString(),
+      source: {
+        id: row.sourceId,
+        name: row.sourceName,
+        sourceType: row.sourceType,
+      },
+      merchant: {
+        id: row.merchantId,
+        name: row.merchantName,
+        effectiveEstablishmentType:
+          row.manualEstablishmentType ?? row.establishmentType ?? null,
+        establishmentType: row.establishmentType,
+        manualEstablishmentType: row.manualEstablishmentType,
+        classificationStatus: row.classificationStatus,
+      },
+      branch: row.branchId
+        ? {
+            id: row.branchId,
+            name: row.branchName,
+            addressLine: row.branchAddressLine,
+            locality: row.branchLocality,
+            province: row.branchProvince,
+            distanceMeters:
+              parsedDistance !== null && Number.isFinite(parsedDistance)
+                ? Math.round(parsedDistance)
+                : null,
+          }
+        : parsedDistance !== null && Number.isFinite(parsedDistance)
+          ? {
+              id: "",
+              name: null,
+              addressLine: null,
+              locality: null,
+              province: null,
+              distanceMeters: Math.round(parsedDistance),
+            }
+          : null,
+      product: row.productId
+        ? {
+            id: row.productId,
+            name: row.productName ?? "",
+            brand: row.productBrand,
+            category: row.productCategory,
+            presentationUnit: row.productPresentationUnit,
+            quantity: row.productQuantity,
+          }
+        : null,
+      brand,
+      volumeTiers: mappedTiers,
+      shippingOptions: mappedShipping,
+    };
+  });
+
+  if (filters.sort === "precio_unitario_asc") {
+    items.sort((a, b) => {
+      const pa = a.comparableUnitPrice?.price ?? Number.POSITIVE_INFINITY;
+      const pb = b.comparableUnitPrice?.price ?? Number.POSITIVE_INFINITY;
+      if (pa !== pb) return pa - pb;
+      return Number(a.unitPrice) - Number(b.unitPrice);
+    });
+    items = items.slice(filters.offset, filters.offset + filters.limit);
+  }
+
+  return {
+    items,
+    total,
+    limit: filters.limit,
+    offset: filters.offset,
+    appliedOrigin: filters.appliedOrigin,
+    sort: filters.sort,
+    emptyDiagnostics: [],
+  };
+}
+
+/**
+ * Sugerencias livianas de autocompletado (`GET /api/search/suggestions`),
+ * acotadas estrictamente a un máximo de 8 ítems para no disparar consultas pesadas por tecla.
+ */
+export async function getSearchSuggestions(
+  executor: SearchDbExecutor,
+  input: {
+    readonly q: string;
+    readonly limit?: number;
+    readonly origen?: DataOrigin;
+  }
+): Promise<SuggestionsResponse> {
+  const q = input.q.trim();
+  const appliedOrigin: DataOrigin = input.origen === "prueba" ? "prueba" : "real";
+  const maxItems = Math.max(1, Math.min(input.limit ?? 8, 8));
+
+  if (q.length < 2) {
+    return { query: q, items: [], appliedOrigin };
+  }
+
+  const likePattern = `%${q}%`;
+  const suggestions: SuggestionItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (item: SuggestionItem): void => {
+    if (suggestions.length >= maxItems) return;
+    const key = `${item.type}:${item.text.toLowerCase()}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    suggestions.push(item);
+  };
+
+  // 1. Títulos de publicaciones activas del origen solicitado (FTS español + ILIKE)
+  const listingMatches = await executor
+    .selectDistinct({
+      title: listings.rawTitle,
+      brand: sql<string | null>`COALESCE(${products.brand}, ${listings.rawData}->>'brand')`,
+    })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .where(
+      and(
+        eq(listings.origen, appliedOrigin),
+        eq(listings.isActive, true),
+        eq(merchants.isActive, true),
+        sql`(
+          ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${q})
+          OR ${listings.rawTitle} ILIKE ${likePattern}
+        )`
+      )
+    )
+    .limit(maxItems);
+
+  for (const row of listingMatches) {
+    pushUnique({
+      type: "publicacion",
+      text: row.title,
+      subtitle: row.brand,
+    });
+  }
+
+  // 2. Productos normalizados, marcas y categorías
+  if (suggestions.length < maxItems) {
+    const productMatches = await executor
+      .selectDistinct({
+        name: products.name,
+        brand: products.brand,
+        category: products.category,
+      })
+      .from(products)
+      .where(
+        sql`(
+          ${products.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${q})
+          OR ${products.name} ILIKE ${likePattern}
+          OR ${products.brand} ILIKE ${likePattern}
+          OR ${products.category} ILIKE ${likePattern}
+        )`
+      )
+      .limit(maxItems);
+
+    for (const row of productMatches) {
+      if (row.name.toLowerCase().includes(q.toLowerCase())) {
+        pushUnique({
+          type: "producto",
+          text: row.name,
+          subtitle: row.brand ?? row.category,
+        });
+      }
+      if (row.brand && row.brand.toLowerCase().includes(q.toLowerCase())) {
+        pushUnique({
+          type: "marca",
+          text: row.brand,
+          subtitle: "Marca",
+        });
+      }
+      if (row.category && row.category.toLowerCase().includes(q.toLowerCase())) {
+        pushUnique({
+          type: "categoria",
+          text: row.category,
+          subtitle: "Categoría",
+        });
+      }
+    }
+  }
+
+  return {
+    query: q,
+    items: suggestions.slice(0, maxItems),
+    appliedOrigin,
+  };
+}
+
+function formatEstablishmentTypeLabel(value: string): string {
+  if (value === PENDING_CLASSIFICATION_FILTER_VALUE) {
+    return "Pendiente de clasificación";
+  }
+  return value
+    .replace(/^especializado_/, "Especializado: ")
+    .replace(/_/g, " ")
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/**
+ * Facetas dinámicas (`GET /api/facets`) basadas en los datos activos de PostgreSQL
+ * (sin listas cerradas ni comercios hardcodeados).
+ */
+export async function getSearchFacets(
+  executor: SearchDbExecutor,
+  input?: { readonly origen?: DataOrigin }
+): Promise<FacetsResponse> {
+  const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
+
+  const merchantRows = await executor
+    .select({
+      id: merchants.id,
+      name: merchants.name,
+      establishmentType: merchants.establishmentType,
+      manualEstablishmentType: merchants.manualEstablishmentType,
+      classificationStatus: merchants.classificationStatus,
+      listingCount: sql<string>`COUNT(${listings.id})::text`,
+    })
+    .from(merchants)
+    .innerJoin(
+      listings,
+      and(
+        eq(listings.merchantId, merchants.id),
+        eq(listings.isActive, true),
+        eq(listings.origen, appliedOrigin)
+      )
+    )
+    .where(eq(merchants.isActive, true))
+    .groupBy(
+      merchants.id,
+      merchants.name,
+      merchants.establishmentType,
+      merchants.manualEstablishmentType,
+      merchants.classificationStatus
+    )
+    .orderBy(asc(merchants.name));
+
+  const facetMerchants: FacetMerchantOption[] = [];
+  const typeCounts = new Map<string, number>();
+  let hasPending = false;
+
+  for (const row of merchantRows) {
+    const count = Number.parseInt(row.listingCount ?? "0", 10);
+    const effectiveType =
+      row.manualEstablishmentType ?? row.establishmentType ?? null;
+
+    facetMerchants.push({
+      id: row.id,
+      name: row.name,
+      effectiveEstablishmentType: effectiveType,
+      classificationStatus: row.classificationStatus,
+      listingCount: count,
+    });
+
+    if (
+      row.classificationStatus === "pendiente_clasificacion" &&
+      !row.manualEstablishmentType
+    ) {
+      hasPending = true;
+      typeCounts.set(
+        PENDING_CLASSIFICATION_FILTER_VALUE,
+        (typeCounts.get(PENDING_CLASSIFICATION_FILTER_VALUE) ?? 0) + count
+      );
+    } else if (effectiveType) {
+      const normalized = effectiveType.toLowerCase();
+      typeCounts.set(normalized, (typeCounts.get(normalized) ?? 0) + count);
+    }
+  }
+
+  const establishmentTypes: FacetValueOption[] = [...typeCounts.entries()]
+    .map(([value, count]) => ({
+      value,
+      label: formatEstablishmentTypeLabel(value),
+      count,
+    }))
+    .sort((a, b) => {
+      if (a.value === PENDING_CLASSIFICATION_FILTER_VALUE) return 1;
+      if (b.value === PENDING_CLASSIFICATION_FILTER_VALUE) return -1;
+      return a.label.localeCompare(b.label, "es-AR");
+    });
+
+  const brandRows = await executor
+    .select({
+      brand: sql<string>`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`,
+      count: sql<string>`COUNT(*)::text`,
+    })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .where(
+      and(
+        eq(listings.origen, appliedOrigin),
+        eq(listings.isActive, true),
+        eq(merchants.isActive, true),
+        sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`
+      )
+    )
+    .groupBy(
+      sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
+    )
+    .orderBy(
+      asc(
+        sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
+      )
+    );
+
+  const brands: FacetValueOption[] = brandRows.map((row) => ({
+    value: row.brand,
+    label: row.brand,
+    count: Number.parseInt(row.count ?? "0", 10),
+  }));
+
+  return {
+    merchants: facetMerchants,
+    establishmentTypes,
+    brands,
+    hasPendingClassificationMerchants: hasPending,
+    appliedOrigin,
+  };
+}

@@ -1,0 +1,378 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { parseAvailabilityStatus } from "@/modules/ingestion/adapters/helpers";
+
+import {
+  areEssentialAttributesCompatible,
+  buildSubstitutionCandidates,
+  calculateLineCoveragePct,
+  evaluateBudgetForStore,
+  evaluateStoreShipping,
+  selectOptimizationWinners,
+  selectVolumeTierForQuantity,
+  type EvaluatedStoreOption,
+} from "../index";
+
+function makeStoreOption(
+  overrides: Partial<EvaluatedStoreOption> & {
+    readonly merchantId: string;
+    readonly merchantName: string;
+  }
+): EvaluatedStoreOption {
+  return {
+    effectiveEstablishmentType: "supermercado",
+    classificationStatus: "clasificado",
+    branch: null,
+    coveredLinesCount: 10,
+    totalLinesCount: 10,
+    lineCoveragePct: 100,
+    economicCoveragePct: 100,
+    meetsMinCoverage: true,
+    productsSubtotal: 10_000,
+    knownExtraFees: 0,
+    shipping: {
+      modality: "envio",
+      costType: "tarifa_publicada",
+      shippingCostKnown: 1000,
+      hasUnknownShippingCost: false,
+      isEstimated: false,
+      estimationMethod: null,
+      minOrderAmount: null,
+      notes: null,
+      label: "Envío — tarifa publicada ($ 1.000,00)",
+    },
+    confirmedTotalCost: 11_000,
+    knownTotalCost: 11_000,
+    hasUnknownShippingCost: false,
+    hasUnknownAvailability: false,
+    comparisonWarning: null,
+    budgetCompliant: true,
+    budgetDifferenceArs: null,
+    coveredLines: [],
+    missingLines: [],
+    ...overrides,
+  };
+}
+
+describe("Fase 4 — Motor determinístico de optimización, envíos y sustituciones", () => {
+  it("mide la cobertura estrictamente por líneas solicitadas (5 arroz + 1 leche + 2 aceites = 3 líneas)", () => {
+    // Cubrir 5 paquetes de arroz = 1 línea de 3 (33.33%), NO 5 de 8 (62.5%)
+    assert.equal(calculateLineCoveragePct(1, 3), 33.33);
+    // Cubrir 5 arroces + 1 leche = 2 líneas de 3 (66.67%)
+    assert.equal(calculateLineCoveragePct(2, 3), 66.67);
+    // 9 de 10 líneas = 90% exacto
+    assert.equal(calculateLineCoveragePct(9, 10), 90);
+  });
+
+  it("selecciona la escala mayorista por volumen vigente para quantity = 5", () => {
+    const tiers = [
+      { id: "t1", minQuantity: 3, maxQuantity: 6, unitPrice: "900.00" },
+      { id: "t2", minQuantity: 7, maxQuantity: null, unitPrice: "820.00" },
+    ];
+    const priced5 = selectVolumeTierForQuantity("1000.00", 5, tiers);
+    assert.equal(priced5.appliedUnitPrice, 900);
+    assert.equal(priced5.lineSubtotal, 4500);
+    assert.equal(priced5.appliedVolumeTier?.tierId, "t1");
+    assert.equal(priced5.appliedVolumeTier?.savingsTotalArs, 500);
+
+    // Cantidad 2 no alcanza ninguna escala -> precio regular
+    const priced2 = selectVolumeTierForQuantity("1000.00", 2, tiers);
+    assert.equal(priced2.appliedUnitPrice, 1000);
+    assert.equal(priced2.appliedVolumeTier, null);
+  });
+
+  it("evalúa envíos estrictamente: no_informado nunca suma $0 y estimacion_fundamentada conserva método", () => {
+    const uninformed = evaluateStoreShipping("envio", 10_000, [
+      {
+        modality: "envio",
+        costType: "no_informado",
+        cost: null,
+        estimationMethod: null,
+        minOrderAmount: null,
+        notes: null,
+      },
+    ]);
+    assert.equal(uninformed.shippingCostKnown, null);
+    assert.equal(uninformed.hasUnknownShippingCost, true);
+
+    const free = evaluateStoreShipping("envio", 10_000, [
+      {
+        modality: "envio",
+        costType: "envio_gratis_confirmado",
+        cost: "0.00",
+        estimationMethod: null,
+        minOrderAmount: null,
+        notes: null,
+      },
+    ]);
+    assert.equal(free.shippingCostKnown, 0);
+    assert.equal(free.hasUnknownShippingCost, false);
+
+    const estimated = evaluateStoreShipping("envio", 10_000, [
+      {
+        modality: "envio",
+        costType: "estimacion_fundamentada",
+        cost: "1850.00",
+        estimationMethod: "tarifa_zonas_amba_2026",
+        minOrderAmount: null,
+        notes: null,
+      },
+    ]);
+    assert.equal(estimated.shippingCostKnown, 1850);
+    assert.equal(estimated.isEstimated, true);
+    assert.equal(estimated.estimationMethod, "tarifa_zonas_amba_2026");
+
+    // Sin opción para retiro_en_local cuando solo hay envío -> no_informado
+    const missingPickup = evaluateStoreShipping("retiro_en_local", 10_000, [
+      {
+        modality: "envio",
+        costType: "tarifa_publicada",
+        cost: "1500.00",
+        estimationMethod: null,
+        minOrderAmount: null,
+        notes: null,
+      },
+    ]);
+    assert.equal(missingPickup.costType, "no_informado");
+    assert.equal(missingPickup.shippingCostKnown, null);
+  });
+
+  it("distingue bestCostOption (9/10 barato) vs highestCoverageOption (10/10 caro) y avisa si un comercio más barato tiene envío no_informado", () => {
+    const store10Expensive = makeStoreOption({
+      merchantId: "m-10",
+      merchantName: "Comercio Completo 10/10",
+      coveredLinesCount: 10,
+      totalLinesCount: 10,
+      lineCoveragePct: 100,
+      productsSubtotal: 15_000,
+      confirmedTotalCost: 16_000,
+      knownTotalCost: 16_000,
+    });
+
+    const store9Cheap = makeStoreOption({
+      merchantId: "m-9",
+      merchantName: "Comercio Barato 9/10",
+      coveredLinesCount: 9,
+      totalLinesCount: 10,
+      lineCoveragePct: 90,
+      productsSubtotal: 11_000,
+      confirmedTotalCost: 12_000,
+      knownTotalCost: 12_000,
+    });
+
+    const store9UnknownShipping = makeStoreOption({
+      merchantId: "m-unk",
+      merchantName: "Comercio Envío No Informado",
+      coveredLinesCount: 9,
+      totalLinesCount: 10,
+      lineCoveragePct: 90,
+      productsSubtotal: 9_500,
+      shipping: {
+        modality: "envio",
+        costType: "no_informado",
+        shippingCostKnown: null,
+        hasUnknownShippingCost: true,
+        isEstimated: false,
+        estimationMethod: null,
+        minOrderAmount: null,
+        notes: null,
+        label: "Envío: No informado",
+      },
+      confirmedTotalCost: null,
+      knownTotalCost: 9_500,
+      hasUnknownShippingCost: true,
+    });
+
+    const winners = selectOptimizationWinners({
+      evaluatedStores: [store10Expensive, store9Cheap, store9UnknownShipping],
+      minCoveragePct: 90,
+      budget: { mode: "minimizar_gasto", amountArs: null },
+      hasActiveFilters: false,
+    });
+
+    assert.equal(winners.bestCostOption?.merchantId, "m-9");
+    assert.equal(winners.highestCoverageOption?.merchantId, "m-10");
+    assert.ok(
+      winners.comparisonWarning?.includes("No informado"),
+      "Debe advertir que existe un comercio con menor subtotal pero envío no_informado."
+    );
+  });
+
+  it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {
+    assert.deepEqual(
+      evaluateBudgetForStore({ mode: "minimizar_gasto", amountArs: null }, 12_000, 11_000),
+      { budgetCompliant: true, budgetDifferenceArs: null }
+    );
+    assert.deepEqual(
+      evaluateBudgetForStore({ mode: "presupuesto_maximo", amountArs: 10_000 }, 12_000, 11_000),
+      { budgetCompliant: false, budgetDifferenceArs: 2000 }
+    );
+    assert.deepEqual(
+      evaluateBudgetForStore({ mode: "presupuesto_objetivo", amountArs: 10_000 }, 10_500, 9_500),
+      { budgetCompliant: true, budgetDifferenceArs: 500 }
+    );
+
+    const overBudget = makeStoreOption({
+      merchantId: "m-over",
+      merchantName: "Comercio Caro",
+      knownTotalCost: 25_000,
+      confirmedTotalCost: 25_000,
+      budgetCompliant: false,
+      budgetDifferenceArs: 5000,
+    });
+    const blocked = selectOptimizationWinners({
+      evaluatedStores: [overBudget],
+      minCoveragePct: 90,
+      budget: { mode: "presupuesto_maximo", amountArs: 20_000 },
+      hasActiveFilters: false,
+    });
+    assert.equal(blocked.bestCostOption, null);
+    assert.equal(blocked.blockingDiagnostics[0]?.code, "budget_exceeded");
+  });
+
+  it("trata los 3 estados de disponibilidad por separado sin asumir desconocido como disponible", () => {
+    assert.equal(parseAvailabilityStatus("https://schema.org/InStock"), "disponible");
+    assert.equal(parseAvailabilityStatus("OutOfStock"), "no_disponible");
+    assert.equal(parseAvailabilityStatus(undefined), "desconocido");
+    assert.equal(parseAvailabilityStatus(""), "desconocido");
+  });
+
+  it("separa sustituciones en equivalentes y alternativas y rechaza atributos imprescindibles desconocidos", () => {
+    // Atributo imprescindible sin_tacc=true: candidato con null o ausente NO coincide
+    assert.equal(
+      areEssentialAttributesCompatible({ sin_tacc: true }, {}),
+      false
+    );
+    assert.equal(
+      areEssentialAttributesCompatible({ sin_tacc: true }, { sin_tacc: null }),
+      false
+    );
+    assert.equal(
+      areEssentialAttributesCompatible({ sin_tacc: true }, { sin_tacc: false }),
+      false
+    );
+    assert.equal(
+      areEssentialAttributesCompatible({ sin_tacc: true }, { sin_tacc: true }),
+      true
+    );
+
+    const originalProduct = {
+      id: "p-orig",
+      name: "Fideos Tirabuzón Sin TACC",
+      category: "Pastas",
+      productType: "Fideos",
+      brand: "Marca A",
+      presentationUnit: "g",
+      quantity: "500",
+      attributes: { sin_tacc: true },
+    };
+
+    const groups = buildSubstitutionCandidates({
+      targetLines: [
+        {
+          line: { lineId: "l1", query: "Fideos Sin TACC 500g", quantity: 2 },
+          originalProduct,
+          referenceUnitPrice: 2000,
+          referenceComparableUnitPrice: {
+            price: 4000,
+            baseUnit: "kg",
+            formatted: "$ 4.000,00 / kg",
+          },
+          excludedListingIds: new Set(),
+        },
+      ],
+      productRelations: [],
+      storeListings: [
+        // Equivalente válido (mismo sin_tacc=true y 500g)
+        {
+          listingId: "list-eq",
+          merchantId: "m1",
+          merchantName: "Comercio 1",
+          productId: "p-eq",
+          rawTitle: "Fideos Tirabuzón Sin TACC Marca B 500 g",
+          brand: "Marca B",
+          unitPrice: "1900.00",
+          currency: "ARS",
+          availabilityStatus: "disponible",
+          sourceName: "Fuente Test",
+          observedAt: new Date().toISOString(),
+          origen: "prueba",
+          verificacion: "verificado",
+          product: {
+            id: "p-eq",
+            name: "Fideos Tirabuzón Sin TACC",
+            category: "Pastas",
+            productType: "Fideos",
+            brand: "Marca B",
+            presentationUnit: "g",
+            quantity: "500",
+            attributes: { sin_tacc: true },
+          },
+          volumeTiers: [],
+        },
+        // Alternativa válida (mismo sin_tacc=true pero 250g -> tamaño distinto)
+        {
+          listingId: "list-alt",
+          merchantId: "m1",
+          merchantName: "Comercio 1",
+          productId: "p-alt",
+          rawTitle: "Fideos Tirabuzón Sin TACC Marca C 250 g",
+          brand: "Marca C",
+          unitPrice: "1100.00",
+          currency: "ARS",
+          availabilityStatus: "desconocido",
+          sourceName: "Fuente Test",
+          observedAt: new Date().toISOString(),
+          origen: "prueba",
+          verificacion: "no_verificado",
+          product: {
+            id: "p-alt",
+            name: "Fideos Tirabuzón Sin TACC",
+            category: "Pastas",
+            productType: "Fideos",
+            brand: "Marca C",
+            presentationUnit: "g",
+            quantity: "250",
+            attributes: { sin_tacc: true },
+          },
+          volumeTiers: [],
+        },
+        // Candidato con sin_tacc ausente -> DEBE SER RECHAZADO
+        {
+          listingId: "list-missing-attr",
+          merchantId: "m1",
+          merchantName: "Comercio 1",
+          productId: "p-missing",
+          rawTitle: "Fideos Tirabuzón Comunes 500 g",
+          brand: "Marca D",
+          unitPrice: "1200.00",
+          currency: "ARS",
+          availabilityStatus: "disponible",
+          sourceName: "Fuente Test",
+          observedAt: new Date().toISOString(),
+          origen: "prueba",
+          verificacion: "verificado",
+          product: {
+            id: "p-missing",
+            name: "Fideos Tirabuzón",
+            category: "Pastas",
+            productType: "Fideos",
+            brand: "Marca D",
+            presentationUnit: "g",
+            quantity: "500",
+            attributes: {},
+          },
+          volumeTiers: [],
+        },
+      ],
+    });
+
+    assert.equal(groups.equivalentes.length, 1);
+    assert.equal(groups.equivalentes[0].candidateListingId, "list-eq");
+    assert.equal(groups.equivalentes[0].priceDelta.lineTotalDiffArs, -200);
+
+    assert.equal(groups.alternativas.length, 1);
+    assert.equal(groups.alternativas[0].candidateListingId, "list-alt");
+  });
+});
