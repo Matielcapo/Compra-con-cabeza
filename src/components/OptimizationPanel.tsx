@@ -10,10 +10,16 @@ import type {
 
 import {
   formatArs,
-  formatDateTimeAr,
+  formatAvailabilityLabel,
+  formatBlockingDiagnostic,
+  formatBrandName,
   formatDistanceKm,
-  formatEstablishmentLabel,
-  formatRelativeAge,
+  formatEstablishmentType,
+  formatFreshness,
+  formatMissingReason,
+  formatProductTitle,
+  formatShippingBadge,
+  formatStoreName,
 } from "./formatters";
 
 interface OptimizationPanelProps {
@@ -32,379 +38,265 @@ interface OptimizationPanelProps {
   readonly onClose: () => void;
 }
 
-function renderMatchKindBadge(kind: "exacto" | "equivalente" | "alternativa") {
-  if (kind === "exacto") {
-    return <span className="badge badge-ok">exacto</span>;
-  }
-  if (kind === "equivalente") {
-    return <span className="badge badge-info">equivalente autorizado</span>;
-  }
-  return <span className="badge badge-warn">alternativa autorizada</span>;
+function formatSignedDelta(amount: number): string {
+  const sign = amount > 0 ? "+" : amount < 0 ? "-" : "";
+  return `${sign}${formatArs(Math.abs(amount))}`;
 }
 
-function renderAvailabilityBadge(status: "disponible" | "no_disponible" | "desconocido") {
-  if (status === "disponible") {
-    return <span className="badge badge-ok">stock: disponible</span>;
-  }
-  if (status === "no_disponible") {
-    return <span className="badge badge-danger">stock: no disponible</span>;
-  }
-  return <span className="badge">stock: desconocido</span>;
-}
-
-function StoreOptionCard({
-  title,
-  accentLabel,
+function StoreWinnerCard({
+  badgeTitle,
+  extraNote,
   option,
 }: {
-  readonly title: string;
-  readonly accentLabel?: string;
+  readonly badgeTitle: string;
+  readonly extraNote?: string;
   readonly option: EvaluatedStoreOption;
 }) {
+  const displayStore = formatStoreName(option.merchantName);
+  const rubro = formatEstablishmentType(option.effectiveEstablishmentType);
   const distLabel = formatDistanceKm(option.branch?.distanceMeters);
-  const estLabel = formatEstablishmentLabel(
-    option.effectiveEstablishmentType,
-    option.classificationStatus
-  );
+  const shippingBadge = formatShippingBadge({
+    modality: option.shipping.modality,
+    costType: option.shipping.costType,
+    cost: option.shipping.shippingCostKnown,
+    estimationMethod: option.shipping.estimationMethod,
+  });
+
+  const displayTotal = option.hasUnknownShippingCost
+    ? formatArs(option.productsSubtotal)
+    : formatArs(option.confirmedTotalCost);
 
   return (
     <div className="opt-store-card">
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: "0.75rem",
-        }}
-      >
+      <div className="opt-card-top">
         <div>
-          <div className="badge-row" style={{ marginTop: 0 }}>
-            <span className="badge badge-info">{title}</span>
-            {accentLabel && <span className="badge badge-ok">{accentLabel}</span>}
+          <div className="badge-row" style={{ margin: 0 }}>
+            <span className="badge badge-ok">{badgeTitle}</span>
+            {extraNote && <span className="badge badge-info">{extraNote}</span>}
           </div>
-          <h3 style={{ margin: "0.25rem 0 0.15rem", fontSize: "1.05rem" }}>
-            {option.merchantName}
-          </h3>
-          <div className="badge-row" style={{ marginTop: "0.2rem" }}>
-            <span
-              className={
-                option.classificationStatus === "pendiente_clasificacion" &&
-                !option.effectiveEstablishmentType
-                  ? "badge badge-warn"
-                  : "badge"
-              }
-            >
-              {estLabel}
+          <h3 className="opt-store-name">{displayStore}</h3>
+          <div className="opt-store-sub">
+            <span>
+              <strong>
+                {option.coveredLinesCount} de {option.totalLinesCount}
+              </strong>{" "}
+              productos
             </span>
-            {distLabel && (
-              <span className="badge">Sucursal a {distLabel} (presencial)</span>
-            )}
+            {rubro && <span>· {rubro}</span>}
+            {distLabel && <span>· A {distLabel}</span>}
           </div>
         </div>
 
         <div style={{ textAlign: "right" }}>
-          <div style={{ fontSize: "1.2rem", fontWeight: 800 }}>
-            {option.hasUnknownShippingCost
-              ? formatArs(option.productsSubtotal)
-              : formatArs(option.confirmedTotalCost)}
-          </div>
-          <div className="muted-note" style={{ fontSize: "0.75rem" }}>
-            {option.hasUnknownShippingCost
-              ? "Subtotal sin envío confirmado"
-              : option.shipping.isEstimated
-                ? "Total con envío estimado"
-                : "Costo total confirmado"}
+          <div className="opt-total-price">{displayTotal}</div>
+          <div style={{ marginTop: "0.2rem" }}>
+            <span
+              className={`shipping-chip ${
+                shippingBadge.tone === "ok"
+                  ? "shipping-chip-ok"
+                  : shippingBadge.tone === "warn"
+                    ? "shipping-chip-warn"
+                    : ""
+              }`}
+              title={shippingBadge.tooltip}
+            >
+              {shippingBadge.label}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Cobertura principal por líneas + complementaria económica */}
-      <div className="opt-metrics-row">
-        <div>
-          <div className="muted-note">Cobertura principal (líneas)</div>
-          <strong>
-            {option.coveredLinesCount}/{option.totalLinesCount} líneas (
-            {option.lineCoveragePct.toLocaleString("es-AR", {
-              maximumFractionDigits: 2,
-            })}
-            %)
-          </strong>
-        </div>
-        {option.economicCoveragePct !== null && (
-          <div>
-            <div className="muted-note">
-              Cobertura económica (complementaria)
-            </div>
-            <strong>
-              {option.economicCoveragePct.toLocaleString("es-AR", {
-                maximumFractionDigits: 2,
-              })}
-              %
-            </strong>
-          </div>
-        )}
-        <div>
-          <div className="muted-note">Subtotal productos</div>
-          <strong>{formatArs(option.productsSubtotal)}</strong>
-        </div>
-        <div>
-          <div className="muted-note">
-            {option.shipping.modality === "retiro_en_local"
-              ? "Retiro en local"
-              : "Envío"}
-          </div>
-          <strong>
-            {option.shipping.costType === "no_informado"
-              ? "No informado"
-              : option.shipping.costType === "envio_gratis_confirmado"
-                ? "Envío gratis confirmado ($ 0,00)"
-                : option.shipping.costType === "estimacion_fundamentada"
-                  ? `Estimación: ${formatArs(option.shipping.shippingCostKnown)}`
-                  : formatArs(option.shipping.shippingCostKnown)}
-          </strong>
-          {option.shipping.estimationMethod && (
-            <div className="muted-note" style={{ fontSize: "0.72rem" }}>
-              Método: {option.shipping.estimationMethod}
-            </div>
-          )}
-        </div>
-      </div>
+      {option.hasUnknownShippingCost && (
+        <p className="opt-shipping-note">
+          El total no incluye envío (a consultar con el comercio).
+        </p>
+      )}
 
       {option.budgetDifferenceArs !== null && (
-        <div className="muted-note" style={{ marginTop: "0.45rem" }}>
-          Diferencia vs. presupuesto:{" "}
-          <strong>
-            {option.budgetDifferenceArs >= 0 ? "+" : ""}
-            {formatArs(option.budgetDifferenceArs)}
-          </strong>
-        </div>
+        <p className="muted-note" style={{ margin: "0.45rem 0 0" }}>
+          Diferencia con tu presupuesto:{" "}
+          <strong>{formatSignedDelta(option.budgetDifferenceArs)}</strong>
+        </p>
       )}
 
-      {option.comparisonWarning && (
-        <div className="diagnostic-box" style={{ marginTop: "0.6rem", padding: "0.6rem 0.75rem", fontSize: "0.8rem" }}>
-          {option.comparisonWarning}
-        </div>
-      )}
+      {/* Desglose plegable por producto */}
+      <details className="opt-details">
+        <summary>
+          Ver detalle ({option.coveredLines.length} incluidos
+          {option.missingLines.length > 0
+            ? `, ${option.missingLines.length} faltantes`
+            : ""}
+          )
+        </summary>
 
-      {/* Líneas cubiertas */}
-      <div style={{ marginTop: "0.75rem" }}>
-        <strong style={{ fontSize: "0.84rem" }}>
-          Líneas cubiertas ({option.coveredLines.length})
-        </strong>
-        {option.coveredLines.length === 0 ? (
-          <p className="muted-note" style={{ margin: "0.25rem 0" }}>
-            Sin líneas cubiertas en este establecimiento.
-          </p>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginTop: "0.35rem" }}>
-            {option.coveredLines.map((line) => (
+        <div className="opt-lines-list">
+          {option.coveredLines.map((line) => {
+            const freshness = formatFreshness(
+              line.observedAt,
+              line.sourceName,
+              line.verificacion
+            );
+            const stock = formatAvailabilityLabel(
+              line.availabilityStatus,
+              "optimizer"
+            );
+            return (
               <div
                 key={`${option.merchantId}-${line.lineId}`}
-                style={{
-                  padding: "0.5rem 0.65rem",
-                  borderRadius: 8,
-                  background: "var(--surface-muted)",
-                  fontSize: "0.8rem",
-                }}
+                className="opt-line-item"
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "0.5rem",
-                  }}
-                >
-                  <div>
-                    <strong>{line.matchedTitle}</strong> × {line.quantity}
-                    {line.brand ? ` (${line.brand})` : ""}
+                <div style={{ minWidth: 0 }}>
+                  <div className="opt-line-title">
+                    {formatProductTitle(line.matchedTitle)}{" "}
+                    <span className="muted-note">× {line.quantity}</span>
                   </div>
-                  <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <strong>{formatArs(line.lineSubtotal, line.currency)}</strong>
-                    <div className="muted-note" style={{ fontSize: "0.72rem" }}>
-                      {formatArs(line.appliedUnitPrice, line.currency)} c/u
-                      {line.comparableUnitPrice
-                        ? ` · ${line.comparableUnitPrice.formatted}`
-                        : ""}
+                  <div className="opt-line-meta">
+                    {line.matchKind === "equivalente" && (
+                      <span className="badge badge-info">Similar</span>
+                    )}
+                    {line.matchKind === "alternativa" && (
+                      <span className="badge badge-warn">Alternativa</span>
+                    )}
+                    {stock && stock.tone === "muted" && (
+                      <span>{stock.label} ·</span>
+                    )}
+                    <span title={freshness.fullDateTitle}>
+                      {freshness.isStale && <span className="stale-dot" />}
+                      {freshness.label}
+                    </span>
+                  </div>
+                  {line.appliedVolumeTier && (
+                    <div className="opt-tier-savings">
+                      Precio por bulto ({line.appliedVolumeTier.minQuantity}+ u.):
+                      ahorrás{" "}
+                      {formatArs(
+                        line.appliedVolumeTier.savingsTotalArs,
+                        line.currency
+                      )}
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                {line.appliedVolumeTier && (
-                  <div style={{ color: "var(--ok-text)", fontSize: "0.75rem", marginTop: "0.2rem" }}>
-                    Escala mayorista aplicada (desde{" "}
-                    {line.appliedVolumeTier.minQuantity} u:{" "}
-                    {formatArs(line.appliedVolumeTier.tierUnitPrice, line.currency)}{" "}
-                    c/u · ahorro{" "}
-                    {formatArs(line.appliedVolumeTier.savingsTotalArs, line.currency)})
+                <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <strong>{formatArs(line.lineSubtotal, line.currency)}</strong>
+                  <div className="muted-note" style={{ fontSize: "0.73rem" }}>
+                    {formatArs(line.appliedUnitPrice, line.currency)} c/u
                   </div>
-                )}
-
-                <div className="badge-row" style={{ marginBottom: 0 }}>
-                  {renderMatchKindBadge(line.matchKind)}
-                  {renderAvailabilityBadge(line.availabilityStatus)}
-                  <span className="badge badge-info">origen: {line.origen}</span>
-                  <span className="badge">verificación: {line.verificacion}</span>
-                  <span className="muted-note" style={{ fontSize: "0.72rem" }}>
-                    Fuente: {line.sourceName} · {formatDateTimeAr(line.observedAt)} (
-                    {formatRelativeAge(line.observedAt)})
-                  </span>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            );
+          })}
 
-      {/* Líneas faltantes */}
-      {option.missingLines.length > 0 && (
-        <div style={{ marginTop: "0.7rem" }}>
-          <strong style={{ fontSize: "0.84rem", color: "var(--danger-text)" }}>
-            Líneas faltantes ({option.missingLines.length})
-          </strong>
-          <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem", fontSize: "0.8rem" }}>
-            {option.missingLines.map((m) => (
-              <li key={m.lineId}>
-                <strong>{m.requestedQuery}</strong> (×{m.quantity}) —{" "}
-                <span className="badge badge-danger">{m.reason}</span>{" "}
-                <span className="muted-note">{m.detail}</span>
-              </li>
-            ))}
-          </ul>
+          {option.missingLines.map((m) => (
+            <div key={m.lineId} className="opt-line-item opt-line-missing">
+              <div>
+                <div className="opt-line-title">
+                  {formatProductTitle(m.requestedQuery)}{" "}
+                  <span className="muted-note">× {m.quantity}</span>
+                </div>
+              </div>
+              <span className="badge badge-danger">
+                {formatMissingReason(m.reason)}
+              </span>
+            </div>
+          ))}
         </div>
-      )}
+      </details>
     </div>
   );
 }
 
 function SubstitutionGroupSection({
   title,
-  subtitle,
   candidates,
   approvedSubstitutions,
   onToggleApprove,
 }: {
   readonly title: string;
-  readonly subtitle: string;
   readonly candidates: readonly SubstitutionCandidate[];
   readonly approvedSubstitutions: readonly ApprovedSubstitution[];
   readonly onToggleApprove: (candidate: SubstitutionCandidate) => void;
 }) {
+  if (candidates.length === 0) return null;
+
   return (
-    <div style={{ marginTop: "0.85rem" }}>
-      <h4 style={{ margin: "0 0 0.2rem", fontSize: "0.9rem" }}>{title}</h4>
-      <p className="muted-note" style={{ margin: "0 0 0.5rem" }}>
-        {subtitle}
-      </p>
+    <div style={{ marginTop: "0.75rem" }}>
+      <h4 className="opt-sub-group-title">{title}</h4>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+        {candidates.map((cand) => {
+          const isApproved = approvedSubstitutions.some(
+            (a) =>
+              a.lineId === cand.lineId &&
+              a.listingId === cand.candidateListingId &&
+              a.matchKind === cand.matchKind
+          );
+          const origBrand = formatBrandName(cand.original.brand);
+          const propBrand = formatBrandName(cand.proposed.brand);
+          const origSize =
+            cand.original.unitQuantity && cand.original.presentationUnit
+              ? `${cand.original.unitQuantity} ${cand.original.presentationUnit}`
+              : null;
+          const propSize =
+            cand.proposed.unitQuantity && cand.proposed.presentationUnit
+              ? `${cand.proposed.unitQuantity} ${cand.proposed.presentationUnit}`
+              : null;
 
-      {candidates.length === 0 ? (
-        <p className="muted-note" style={{ margin: 0 }}>
-          Sin sugerencias disponibles en este grupo.
-        </p>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          {candidates.map((cand) => {
-            const isApproved = approvedSubstitutions.some(
-              (a) =>
-                a.lineId === cand.lineId &&
-                a.listingId === cand.candidateListingId &&
-                a.matchKind === cand.matchKind
-            );
-            return (
-              <div
-                key={`${cand.lineId}-${cand.candidateListingId}-${cand.matchKind}`}
-                style={{
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: 8,
-                  padding: "0.65rem 0.75rem",
-                  background: isApproved ? "var(--accent-soft)" : "var(--surface)",
-                  fontSize: "0.82rem",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
-                    gap: "0.75rem",
-                  }}
-                >
-                  <div>
-                    <div className="muted-note">
-                      Para línea: <strong>{cand.original.query}</strong> (×
-                      {cand.original.quantity}) en <strong>{cand.merchantName}</strong>
-                    </div>
-                    <div style={{ fontWeight: 700, marginTop: "0.15rem" }}>
-                      Propuesta: {cand.proposed.title}
-                    </div>
-                    <div className="muted-note" style={{ marginTop: "0.2rem" }}>
-                      Marca: {cand.original.brand ?? "sin dato"} →{" "}
-                      <strong>{cand.proposed.brand ?? "sin dato"}</strong> ·
-                      Presentación:{" "}
-                      {cand.original.unitQuantity && cand.original.presentationUnit
-                        ? `${cand.original.unitQuantity} ${cand.original.presentationUnit}`
-                        : "sin dato"}{" "}
-                      →{" "}
-                      <strong>
-                        {cand.proposed.unitQuantity && cand.proposed.presentationUnit
-                          ? `${cand.proposed.unitQuantity} ${cand.proposed.presentationUnit}`
-                          : "sin dato"}
-                      </strong>
-                    </div>
-                    <div className="muted-note" style={{ marginTop: "0.15rem" }}>
-                      Motivo: {cand.reason} ({cand.relationSource})
-                    </div>
-                  </div>
-
-                  <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <strong>{formatArs(cand.proposed.lineTotal)}</strong>
-                    {cand.priceDelta.lineTotalDiffArs !== null && (
-                      <div className="muted-note" style={{ fontSize: "0.75rem" }}>
-                        Dif. línea:{" "}
-                        <strong>
-                          {cand.priceDelta.lineTotalDiffArs >= 0 ? "+" : ""}
-                          {formatArs(cand.priceDelta.lineTotalDiffArs)}
-                        </strong>
-                      </div>
-                    )}
-                    {cand.priceDelta.comparableUnitDiffArs !== null &&
-                      cand.priceDelta.comparableBaseUnit && (
-                        <div className="muted-note" style={{ fontSize: "0.74rem" }}>
-                          Dif. unitaria:{" "}
-                          {cand.priceDelta.comparableUnitDiffArs >= 0 ? "+" : ""}
-                          {formatArs(cand.priceDelta.comparableUnitDiffArs)} /{" "}
-                          {cand.priceDelta.comparableBaseUnit}
-                        </div>
-                      )}
-                  </div>
+          return (
+            <div
+              key={`${cand.lineId}-${cand.candidateListingId}-${cand.matchKind}`}
+              className={`opt-sub-card ${isApproved ? "opt-sub-card-active" : ""}`}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div className="muted-note" style={{ fontSize: "0.76rem" }}>
+                  En lugar de {formatProductTitle(cand.original.query)} ·{" "}
+                  {formatStoreName(cand.merchantName)}
                 </div>
-
-                <div className="transparency-footer" style={{ marginTop: "0.5rem", paddingTop: "0.45rem" }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", alignItems: "center" }}>
-                    {renderAvailabilityBadge(cand.proposed.availabilityStatus)}
-                    <span className="badge badge-info">
-                      origen: {cand.proposed.origen}
-                    </span>
-                    <span className="badge">
-                      verificación: {cand.proposed.verificacion}
-                    </span>
-                    <span className="muted-note">
-                      {cand.proposed.sourceName} ·{" "}
-                      {formatRelativeAge(cand.proposed.observedAt)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${isApproved ? "btn-danger" : "btn-primary"}`}
-                    onClick={() => onToggleApprove(cand)}
-                  >
-                    {isApproved ? "Quitar autorización" : "Autorizar sustitución"}
-                  </button>
+                <div style={{ fontWeight: 600, marginTop: "0.15rem" }}>
+                  {formatProductTitle(cand.proposed.title)}
                 </div>
+                {(origBrand || propBrand || origSize || propSize) && (
+                  <div className="muted-note" style={{ fontSize: "0.76rem", marginTop: "0.15rem" }}>
+                    {propBrand && propBrand !== origBrand
+                      ? `Marca: ${propBrand}`
+                      : ""}
+                    {propBrand && propBrand !== origBrand && propSize ? " · " : ""}
+                    {propSize && propSize !== origSize
+                      ? `Tamaño: ${propSize}`
+                      : ""}
+                  </div>
+                )}
               </div>
-            );
-          })}
-        </div>
-      )}
+
+              <div className="opt-sub-right">
+                <div style={{ textAlign: "right" }}>
+                  <strong>{formatArs(cand.proposed.lineTotal)}</strong>
+                  {cand.priceDelta.lineTotalDiffArs !== null && (
+                    <div
+                      style={{
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        color:
+                          cand.priceDelta.lineTotalDiffArs <= 0
+                            ? "var(--ok-text)"
+                            : "var(--text-muted)",
+                      }}
+                    >
+                      {formatSignedDelta(cand.priceDelta.lineTotalDiffArs)}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isApproved ? "" : "btn-primary"}`}
+                  onClick={() => onToggleApprove(cand)}
+                >
+                  {isApproved ? "Quitar" : "Usar"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -429,50 +321,27 @@ export function OptimizationPanel({
     result?.highestCoverageOption &&
     result.bestCostOption.merchantId === result.highestCoverageOption.merchantId;
 
+  const hasSubstitutions =
+    result &&
+    (result.substitutionCandidates.equivalentes.length > 0 ||
+      result.substitutionCandidates.alternativas.length > 0);
+
   return (
     <section
       className="card opt-panel"
-      aria-label="Resultados de optimización de compras"
+      aria-label="Comparativa de compra para tu lista"
     >
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: "0.75rem",
-        }}
-      >
+      <div className="opt-header-bar">
         <div>
-          <h2 className="section-title" style={{ marginBottom: "0.2rem" }}>
-            Optimización de lista: {listName}
+          <h2 className="section-title" style={{ marginBottom: "0.15rem" }}>
+            Dónde te conviene comprar
           </h2>
-          <div className="badge-row" style={{ marginTop: "0.25rem" }}>
-            <span className="badge badge-info">
-              Cobertura mín.: {minCoveragePct}% por líneas
-            </span>
-            <span className="badge badge-info">Máx. 1 establecimiento</span>
-            <span className="badge">
-              Modalidad:{" "}
-              {deliveryMode === "retiro_en_local" ? "Retiro en local" : "Envío"}
-            </span>
-            {result && (
-              <span className="badge">
-                Presupuesto: {result.config.budgetMode}
-                {result.config.budgetAmountArs !== null
-                  ? ` (${formatArs(result.config.budgetAmountArs)})`
-                  : ""}
-              </span>
-            )}
-            <span className="badge badge-info">
-              origen: {result?.appliedOrigin ?? "real"}
-            </span>
-          </div>
+          <span className="muted-note">Lista: {listName}</span>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", alignItems: "center" }}>
+        <div className="opt-controls">
           <select
-            aria-label="Modalidad de entrega para optimizar"
+            aria-label="Forma de entrega"
             className="select"
             style={{ width: "auto" }}
             value={deliveryMode}
@@ -480,33 +349,26 @@ export function OptimizationPanel({
               onChangeDeliveryMode(e.target.value as DeliveryModality)
             }
           >
-            <option value="envio">Evaluar con envío</option>
-            <option value="retiro_en_local">Evaluar retiro en local</option>
+            <option value="envio">Con envío</option>
+            <option value="retiro_en_local">Retiro en local</option>
           </select>
 
-          <label
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.3rem",
-              fontSize: "0.8rem",
-            }}
-          >
-            <span>Cob. mín.%</span>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={5}
-              className="input"
-              style={{ width: 66 }}
+          <label className="opt-cov-control">
+            <span>Cobertura mín.</span>
+            <select
+              className="select"
+              style={{ width: "auto" }}
               value={minCoveragePct}
-              onChange={(e) =>
-                onChangeMinCoveragePct(
-                  Math.max(0, Math.min(100, Number(e.target.value) || 0))
-                )
-              }
-            />
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                onChangeMinCoveragePct(next);
+              }}
+            >
+              <option value={100}>100%</option>
+              <option value={90}>90%</option>
+              <option value={75}>75%</option>
+              <option value={50}>50%</option>
+            </select>
           </label>
 
           <button
@@ -515,7 +377,7 @@ export function OptimizationPanel({
             onClick={onReoptimize}
             disabled={loading}
           >
-            {loading ? "Optimizando..." : "Recalcular"}
+            {loading ? "Comparando..." : "Actualizar"}
           </button>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Cerrar
@@ -524,26 +386,18 @@ export function OptimizationPanel({
       </div>
 
       {approvedSubstitutions.length > 0 && (
-        <div
-          className="success-box"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
-        >
+        <div className="opt-subs-banner">
           <span>
-            Hay <strong>{approvedSubstitutions.length}</strong> sustitución(es)
-            autorizada(s) solo para esta simulación (tu lista original en
-            IndexedDB permanece intacta).
+            Usando {approvedSubstitutions.length}{" "}
+            {approvedSubstitutions.length === 1 ? "reemplazo" : "reemplazos"} en
+            esta comparación.
           </span>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn-link"
             onClick={onClearApprovedSubstitutions}
           >
-            Quitar todas
+            Restablecer
           </button>
         </div>
       )}
@@ -551,50 +405,39 @@ export function OptimizationPanel({
       {error && <div className="error-box">{error}</div>}
       {loading && (
         <p className="muted-note" style={{ marginTop: "0.75rem" }}>
-          Evaluando establecimientos, escalas por volumen, envíos y
-          sustituciones...
+          Comparando comercios para tu lista...
         </p>
       )}
 
       {!loading && result && (
         <>
-          {result.comparisonWarning && (
-            <div className="diagnostic-box" style={{ marginTop: "0.75rem" }}>
-              <strong>Aviso de comparación de envíos:</strong>{" "}
-              {result.comparisonWarning}
-            </div>
-          )}
-
-          {/* Diagnósticos bloqueantes cuando no hay bestCostOption */}
+          {/* Mensajes cuando ningún comercio cumple todo */}
           {result.blockingDiagnostics.length > 0 && (
             <div className="diagnostic-box" style={{ marginTop: "0.75rem" }}>
-              <strong>
-                Ningún establecimiento cumplió todas las restricciones activas.
-              </strong>
-              <p style={{ margin: "0.25rem 0 0.5rem", fontSize: "0.84rem" }}>
-                El motor nunca relaja filtros, umbral de cobertura ni el tope de
-                1 establecimiento en silencio:
-              </p>
               {result.blockingDiagnostics.map((diag, idx) => (
-                <div key={`${diag.code}-${idx}`} className="diagnostic-item">
-                  <div>
-                    <strong>{diag.label}</strong>
-                    <div style={{ fontSize: "0.82rem" }}>{diag.detail}</div>
-                  </div>
+                <div
+                  key={`${diag.code}-${idx}`}
+                  style={{ fontSize: "0.86rem", fontWeight: 500 }}
+                >
+                  {formatBlockingDiagnostic(
+                    diag,
+                    result.config.minCoveragePct,
+                    result.config.budgetAmountArs
+                  )}
                 </div>
               ))}
             </div>
           )}
 
-          {/* Comparación dual obligatoria: Menor costo total vs Mayor cobertura */}
+          {/* Tarjeta(s) destacadas */}
           {(result.bestCostOption || result.highestCoverageOption) && (
             <div className="opt-dual-grid">
               {result.bestCostOption && (
-                <StoreOptionCard
-                  title="Opción de menor costo total"
-                  accentLabel={
+                <StoreWinnerCard
+                  badgeTitle="Mejor precio"
+                  extraNote={
                     bestAndHighestSame
-                      ? "Coincide con la de mayor cobertura"
+                      ? "También es la que cubre más productos"
                       : undefined
                   }
                   option={result.bestCostOption}
@@ -602,36 +445,89 @@ export function OptimizationPanel({
               )}
 
               {result.highestCoverageOption && !bestAndHighestSame && (
-                <StoreOptionCard
-                  title="Alternativa de mayor cobertura"
+                <StoreWinnerCard
+                  badgeTitle="Más completo"
                   option={result.highestCoverageOption}
                 />
               )}
             </div>
           )}
 
-          {/* Sustituciones sugeridas (estrictamente separadas y no aplicadas sin autorización) */}
-          {(result.substitutionCandidates.equivalentes.length > 0 ||
-            result.substitutionCandidates.alternativas.length > 0) && (
-            <div
-              style={{
-                marginTop: "1rem",
-                paddingTop: "0.85rem",
-                borderTop: "1px solid var(--border)",
-              }}
-            >
+          {/* Tabla comparativa de todos los comercios evaluados */}
+          {result.evaluatedStores.length > 1 && (
+            <div className="opt-compare-wrap">
+              <h3 className="opt-sub-group-title" style={{ marginTop: "0.95rem" }}>
+                Todos los comercios comparados
+              </h3>
+              <table className="opt-compare-table">
+                <thead>
+                  <tr>
+                    <th>Comercio</th>
+                    <th>Productos</th>
+                    <th>Entrega</th>
+                    <th style={{ textAlign: "right" }}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.evaluatedStores.map((st) => {
+                    const ship = formatShippingBadge({
+                      modality: st.shipping.modality,
+                      costType: st.shipping.costType,
+                      cost: st.shipping.shippingCostKnown,
+                      estimationMethod: st.shipping.estimationMethod,
+                    });
+                    const isWinner =
+                      result.bestCostOption?.merchantId === st.merchantId;
+                    return (
+                      <tr
+                        key={st.merchantId}
+                        className={isWinner ? "opt-row-winner" : undefined}
+                      >
+                        <td>
+                          <strong>{formatStoreName(st.merchantName)}</strong>
+                        </td>
+                        <td>
+                          {st.coveredLinesCount} de {st.totalLinesCount}
+                        </td>
+                        <td>
+                          <span className="muted-note">{ship.label}</span>
+                        </td>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                          <strong>
+                            {st.hasUnknownShippingCost
+                              ? formatArs(st.productsSubtotal)
+                              : formatArs(st.confirmedTotalCost)}
+                          </strong>
+                          {st.hasUnknownShippingCost && (
+                            <span
+                              className="muted-note"
+                              style={{ display: "block", fontSize: "0.7rem" }}
+                            >
+                              Sin envío
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Reemplazos para los productos faltantes */}
+          {hasSubstitutions && (
+            <div className="opt-subs-section">
               <h3 className="section-title" style={{ marginBottom: "0.2rem" }}>
-                Sustituciones sugeridas (requieren tu autorización explícita)
+                Reemplazos para los que faltan
               </h3>
               <p className="muted-note" style={{ marginTop: 0 }}>
-                Ninguna sugerencia se suma a la cobertura ni al costo total
-                hasta que la autorices. Autorizar sustituciones no modifica tu
-                lista guardada en IndexedDB.
+                Elegí cuáles querés probar para completar tu compra sin cambiar
+                tu lista.
               </p>
 
               <SubstitutionGroupSection
-                title="Equivalentes"
-                subtitle="Mismos atributos imprescindibles y presentación equivalente."
+                title="Muy similares"
                 candidates={result.substitutionCandidates.equivalentes}
                 approvedSubstitutions={approvedSubstitutions}
                 onToggleApprove={onToggleApproveSubstitution}
@@ -639,7 +535,6 @@ export function OptimizationPanel({
 
               <SubstitutionGroupSection
                 title="Alternativas"
-                subtitle="Opciones compatibles con diferencia de marca o tamaño/presentación."
                 candidates={result.substitutionCandidates.alternativas}
                 approvedSubstitutions={approvedSubstitutions}
                 onToggleApprove={onToggleApproveSubstitution}

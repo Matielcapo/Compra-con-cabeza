@@ -1,15 +1,231 @@
+import type {
+  AvailabilityStatus,
+  DeliveryModality,
+  ShippingCostType,
+  VerificationStatus,
+} from "@/modules/db/schema/enums";
+import type { BlockingDiagnostic } from "@/modules/optimizer/types";
+import type { BudgetMode, EmptySearchDiagnostic } from "@/modules/search-lists";
+
+const STORE_NAME_OVERRIDES: Readonly<Record<string, string>> = {
+  "hipermayorista makro": "Makro",
+  "mayorista makro": "Makro",
+  makro: "Makro",
+  "mayorista yaguar": "Yaguar",
+  yaguar: "Yaguar",
+  maxiconsumo: "Maxiconsumo",
+  "nini centro de compras mayoristas": "Nini Mayorista",
+  nini: "Nini Mayorista",
+  diarco: "Diarco",
+  "mayorista vital": "Vital",
+  "supermercado mayorista vital": "Vital",
+  vital: "Vital",
+  "mayorista basualdo": "Basualdo",
+  "distribuidora basualdo": "Basualdo",
+};
+
+const LOWERCASE_WORDS = new Set([
+  "de",
+  "del",
+  "la",
+  "las",
+  "el",
+  "los",
+  "y",
+  "e",
+  "en",
+  "con",
+  "sin",
+  "para",
+  "por",
+  "al",
+  "a",
+  "o",
+  "u",
+  "x",
+]);
+
+const PRESERVED_ACRONYMS = new Set([
+  "TACC",
+  "AFA",
+  "SPF",
+  "UV",
+  "UVA",
+  "UVB",
+  "PH",
+  "XL",
+  "XXL",
+  "XS",
+  "LED",
+  "USB",
+  "BB",
+  "CC",
+  "SEPA",
+  "CABA",
+  "AMBA",
+  "PET",
+]);
+
+const ESTABLISHMENT_LABELS: Readonly<Record<string, string>> = {
+  mayorista: "Mayorista",
+  supermercado: "Supermercado",
+  autoservicio: "Autoservicio",
+  almacen: "Almacén",
+  kiosco: "Kiosco",
+  minimercado: "Minimercado",
+  distribuidora: "Distribuidora",
+  minorista: "Minorista",
+  especializado: "Especializado",
+  especializado_dietetica: "Dietética",
+  dietetica: "Dietética",
+  vinoteca: "Vinoteca",
+  farmacia: "Farmacia",
+  panaderia: "Panadería",
+  petshop: "Pet shop",
+};
+
+function decodeBasicEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#8211;|&ndash;/gi, "–")
+    .replace(/&#8212;|&mdash;/gi, "—")
+    .replace(/&nbsp;/gi, " ");
+}
+
+function isPredominantlyUppercase(text: string): boolean {
+  const letters = text.match(/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g);
+  if (!letters || letters.length < 4) return false;
+  const upperCount = letters.filter((ch) => ch === ch.toUpperCase()).length;
+  return upperCount / letters.length >= 0.78;
+}
+
+function capitalizeWord(word: string): string {
+  if (!word) return word;
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+/**
+ * Formatea precios en formato argentino limpio:
+ * omite `,00` cuando es entero (`$ 2.900`) y conserva centavos cuando existen (`$ 748,02`).
+ */
 export function formatArs(
   value: string | number | null | undefined,
   currency = "ARS"
 ): string {
-  if (value === null || value === undefined) return "No informado";
+  if (value === null || value === undefined) return "A consultar";
   const num = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(num)) return "No informado";
-  const prefix = currency === "ARS" ? "$" : `${currency} `;
+  if (!Number.isFinite(num)) return "A consultar";
+  const hasCents = Math.abs(Math.round(num * 100) % 100) > 0;
+  const prefix = currency === "ARS" ? "$" : currency;
   return `${prefix} ${num.toLocaleString("es-AR", {
-    minimumFractionDigits: 2,
+    minimumFractionDigits: hasCents ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
+}
+
+/**
+ * Suaviza nombres de comercios que llegan en mayúsculas desde fuentes oficiales
+ * sin alterar los datos originales almacenados en la base.
+ */
+export function formatStoreName(name: string): string {
+  const cleaned = decodeBasicEntities(name).replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+
+  const override = STORE_NAME_OVERRIDES[cleaned.toLowerCase()];
+  if (override) return override;
+
+  if (!isPredominantlyUppercase(cleaned)) {
+    return cleaned;
+  }
+
+  return cleaned
+    .split(" ")
+    .map((token, idx) => {
+      const upper = token.toUpperCase();
+      if (PRESERVED_ACRONYMS.has(upper)) return upper;
+      const lower = token.toLowerCase();
+      if (idx > 0 && LOWERCASE_WORDS.has(lower)) return lower;
+      return capitalizeWord(token);
+    })
+    .join(" ");
+}
+
+/**
+ * Limpieza visual suave para títulos de productos (ej. descripciones SEPA en MAYÚSCULAS),
+ * preservando unidades de medida y sin perder información clave.
+ */
+export function formatProductTitle(title: string): string {
+  const cleaned = decodeBasicEntities(title).replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+
+  if (!isPredominantlyUppercase(cleaned)) {
+    return cleaned;
+  }
+
+  // Separar formatos pegados frecuentes en listados mayoristas (ej. PQX500G, X12U, ROLX50ML)
+  const spaced = cleaned
+    .replace(/\bPQX\s*(\d+)/gi, "Paq. x $1")
+    .replace(/\bX(\d+(?:[.,]\d+)?)\s*(KG|GRS?|G|ML|CC|LTS?|L|UNID?|U)\b/gi, "x $1 $2")
+    .replace(/\b(\d+(?:[.,]\d+)?)(KG|GRS?|G|ML|CC|LTS?|L|UNID?|U)\b/gi, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const words = spaced.split(" ");
+  return words
+    .map((word, idx) => {
+      const bare = word.replace(/[.,()]/g, "");
+      const upper = bare.toUpperCase();
+
+      if (PRESERVED_ACRONYMS.has(upper)) {
+        return word.toUpperCase();
+      }
+      if (/^(KG|KGS)$/i.test(bare)) return word.toLowerCase().replace("kgs", "kg");
+      if (/^(GR|GRS|G)$/i.test(bare)) return "g";
+      if (/^(ML)$/i.test(bare)) return "ml";
+      if (/^(CC)$/i.test(bare)) return "cc";
+      if (/^(LT|LTS|L)$/i.test(bare)) return "L";
+      if (/^(UN|UNID|U)$/i.test(bare)) return "u.";
+      if (/^x$/i.test(bare)) return "x";
+      if (/^\d/.test(word)) return word.toLowerCase();
+
+      const lower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_WORDS.has(lower)) {
+        return lower;
+      }
+      return capitalizeWord(word);
+    })
+    .join(" ");
+}
+
+/**
+ * Formatea una marca para pantalla suavizando mayúsculas gritonas.
+ */
+export function formatBrandName(brand: string | null | undefined): string | null {
+  if (!brand) return null;
+  const cleaned = decodeBasicEntities(brand).replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  if (!isPredominantlyUppercase(cleaned)) return cleaned;
+  return cleaned
+    .split(" ")
+    .map((w, idx) => {
+      if (PRESERVED_ACRONYMS.has(w.toUpperCase())) return w.toUpperCase();
+      if (idx > 0 && LOWERCASE_WORDS.has(w.toLowerCase())) return w.toLowerCase();
+      return capitalizeWord(w);
+    })
+    .join(" ");
+}
+
+/**
+ * Devuelve el nombre corto de la fuente para la línea discreta de frescura.
+ */
+export function formatSourceShortName(sourceName: string): string {
+  const cleaned = decodeBasicEntities(sourceName).trim();
+  if (!cleaned) return "";
+  if (/^sepa\b/i.test(cleaned)) return "SEPA";
+  const withoutParens = cleaned.replace(/\s*\([^)]*\)\s*$/g, "").trim();
+  return formatStoreName(withoutParens || cleaned);
 }
 
 export function formatDateTimeAr(isoString: string): string {
@@ -24,42 +240,255 @@ export function formatDateTimeAr(isoString: string): string {
   });
 }
 
-export function formatRelativeAge(isoString: string, nowMs = Date.now()): string {
+export function formatDateShortAr(isoString: string): string {
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "antigüedad desconocida";
-  const diffSec = Math.max(0, Math.floor((nowMs - date.getTime()) / 1000));
-  if (diffSec < 60) return "hace menos de 1 min";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `hace ${diffMin} min`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `hace ${diffHours} h`;
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleDateString("es-AR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+export interface FreshnessDisplay {
+  readonly label: string;
+  readonly ageOnly: string;
+  readonly isStale: boolean;
+  readonly fullDateTitle: string;
+}
+
+/**
+ * Texto tranquilo y breve de actualización (ej. "Hoy · SEPA", "Hace 2 días · Dietética Mari").
+ */
+export function formatFreshness(
+  observedAt: string,
+  sourceName: string,
+  verificacion?: VerificationStatus,
+  nowMs = Date.now()
+): FreshnessDisplay {
+  const date = new Date(observedAt);
+  const shortSource = formatSourceShortName(sourceName);
+
+  if (Number.isNaN(date.getTime())) {
+    return {
+      label: shortSource || "Actualizado recientemente",
+      ageOnly: "Reciente",
+      isStale: verificacion === "desactualizado",
+      fullDateTitle: observedAt,
+    };
+  }
+
+  const diffMs = Math.max(0, nowMs - date.getTime());
+  const diffHours = diffMs / (1000 * 60 * 60);
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays === 1) return "hace 1 día";
-  if (diffDays < 30) return `hace ${diffDays} días`;
-  const diffMonths = Math.floor(diffDays / 30);
-  return diffMonths === 1 ? "hace 1 mes" : `hace ${diffMonths} meses`;
+
+  let ageOnly: string;
+  if (diffHours < 24) {
+    ageOnly = "Hoy";
+  } else if (diffDays === 1) {
+    ageOnly = "Ayer";
+  } else if (diffDays < 30) {
+    ageOnly = `Hace ${diffDays} días`;
+  } else {
+    const months = Math.floor(diffDays / 30);
+    ageOnly = months === 1 ? "Hace 1 mes" : `Hace ${months} meses`;
+  }
+
+  const isStale = verificacion === "desactualizado" || diffHours > 72;
+  const label = shortSource ? `${ageOnly} · ${shortSource}` : ageOnly;
+
+  return {
+    label,
+    ageOnly,
+    isStale,
+    fullDateTitle: `Actualizado el ${formatDateTimeAr(observedAt)}`,
+  };
 }
 
-export function formatEstablishmentLabel(
-  effectiveType: string | null,
-  classificationStatus: string
+export interface ShippingBadgeDisplay {
+  readonly label: string;
+  readonly tone: "ok" | "neutral" | "warn";
+  readonly tooltip?: string;
+}
+
+/**
+ * Etiqueta humana y clara para cada modalidad de entrega sin tecnicismos.
+ */
+export function formatShippingBadge(shipping: {
+  readonly modality: DeliveryModality;
+  readonly costType: ShippingCostType;
+  readonly cost: string | number | null;
+  readonly currency?: string;
+  readonly estimationMethod?: string | null;
+}): ShippingBadgeDisplay {
+  const currency = shipping.currency ?? "ARS";
+  const isPickup = shipping.modality === "retiro_en_local";
+
+  if (shipping.costType === "envio_gratis_confirmado") {
+    return {
+      label: isPickup ? "Retiro gratis" : "Envío gratis",
+      tone: "ok",
+    };
+  }
+
+  if (shipping.costType === "tarifa_publicada") {
+    const num = shipping.cost !== null ? Number(shipping.cost) : NaN;
+    if (Number.isFinite(num) && num === 0) {
+      return {
+        label: isPickup ? "Retiro gratis" : "Envío gratis",
+        tone: "ok",
+      };
+    }
+    const amount = formatArs(shipping.cost, currency);
+    return {
+      label: isPickup ? `Retiro ${amount}` : `Envío ${amount}`,
+      tone: "neutral",
+    };
+  }
+
+  if (shipping.costType === "estimacion_fundamentada") {
+    const amount =
+      shipping.cost !== null ? formatArs(shipping.cost, currency) : "a consultar";
+    return {
+      label: isPickup ? `Retiro aprox. ${amount}` : `Envío aprox. ${amount}`,
+      tone: "warn",
+      tooltip: shipping.estimationMethod
+        ? `Cálculo estimado: ${shipping.estimationMethod}`
+        : "Costo estimado",
+    };
+  }
+
+  return {
+    label: isPickup ? "Retiro a consultar" : "Envío a consultar",
+    tone: "neutral",
+  };
+}
+
+export interface AvailabilityDisplay {
+  readonly label: string;
+  readonly tone: "ok" | "muted";
+}
+
+/**
+ * Traduce el estado de stock. En tarjetas de búsqueda omite el estado incierto
+ * para evitar ruido visual; en el desglose del optimizador muestra "Consultar stock".
+ */
+export function formatAvailabilityLabel(
+  status: AvailabilityStatus,
+  context: "card" | "optimizer" = "card"
+): AvailabilityDisplay | null {
+  if (status === "disponible") {
+    return { label: "En stock", tone: "ok" };
+  }
+  if (status === "no_disponible") {
+    return { label: "Sin stock", tone: "muted" };
+  }
+  if (context === "optimizer") {
+    return { label: "Consultar stock", tone: "muted" };
+  }
+  return null;
+}
+
+/**
+ * Devuelve el nombre del rubro del comercio o `null` cuando no está definido
+ * (en cuyo caso la UI no renderiza ningún badge).
+ */
+export function formatEstablishmentType(
+  effectiveType: string | null | undefined
+): string | null {
+  if (!effectiveType) return null;
+  const trimmed = effectiveType.trim();
+  if (!trimmed || trimmed.startsWith("__")) return null;
+  const normalized = trimmed.toLowerCase();
+  if (ESTABLISHMENT_LABELS[normalized]) {
+    return ESTABLISHMENT_LABELS[normalized];
+  }
+  return trimmed
+    .replace(/^especializado_/i, "")
+    .replace(/_/g, " ")
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+
+export function formatBudgetModeLabel(mode: BudgetMode): string {
+  switch (mode) {
+    case "minimizar_gasto":
+      return "Más barato";
+    case "presupuesto_maximo":
+      return "Tope máximo";
+    case "presupuesto_objetivo":
+      return "Gasto aproximado";
+  }
+}
+
+export function formatFilterKeyLabel(
+  filterKey: EmptySearchDiagnostic["filterKey"]
 ): string {
-  if (effectiveType) {
-    return effectiveType
-      .replace(/^especializado_/, "Especializado: ")
-      .replace(/_/g, " ")
-      .replace(/^\w/, (c) => c.toUpperCase());
+  switch (filterKey) {
+    case "q":
+      return "Texto buscado";
+    case "merchantIds":
+      return "Comercios elegidos";
+    case "excludeMerchantIds":
+      return "Comercios excluidos";
+    case "establishmentTypes":
+      return "Rubro";
+    case "brands":
+      return "Marcas";
+    case "excludeBrands":
+      return "Marcas excluidas";
+    case "soloEnvioGratisConfirmado":
+      return "Solo envío gratis";
+    case "incluirEnvioPago":
+      return "Sin envío pago";
+    case "soloRetiroEnLocal":
+      return "Solo retiro en local";
+    case "maxPrice":
+      return "Precio máximo";
+    case "location":
+      return "Zona / distancia";
   }
-  if (classificationStatus === "pendiente_clasificacion") {
-    return "Pendiente de clasificación";
-  }
-  return "Sin categoría";
 }
 
-export function formatDistanceKm(meters: number | null | undefined): string | null {
+export function formatMissingReason(
+  reason: "sin_publicacion" | "no_disponible" | "fuera_de_filtro"
+): string {
+  switch (reason) {
+    case "no_disponible":
+      return "Sin stock";
+    case "fuera_de_filtro":
+      return "Fuera de tus filtros";
+    case "sin_publicacion":
+      return "No lo vende";
+  }
+}
+
+export function formatBlockingDiagnostic(
+  diag: BlockingDiagnostic,
+  minCoveragePct: number,
+  budgetAmountArs: number | null
+): string {
+  switch (diag.code) {
+    case "min_coverage_not_met":
+      return `Ningún comercio cubre el ${minCoveragePct}% de los productos de tu lista.`;
+    case "budget_exceeded":
+      return budgetAmountArs !== null
+        ? `Las opciones disponibles superan tu tope de ${formatArs(budgetAmountArs)}.`
+        : "Las opciones disponibles superan tu tope máximo.";
+    case "no_available_stock":
+      return "Los comercios encontrados no tienen stock para los productos de tu lista.";
+    case "filters_too_restrictive":
+      return "Tus filtros actuales dejaron afuera a todos los comercios.";
+    case "no_matching_stores":
+      return "No encontramos comercios que tengan los productos de tu lista.";
+  }
+}
+
+export function formatDistanceKm(
+  meters: number | null | undefined
+): string | null {
   if (meters === null || meters === undefined || !Number.isFinite(meters)) {
     return null;
   }
   if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+  return `${(meters / 1000).toFixed(1).replace(".", ",")} km`;
 }

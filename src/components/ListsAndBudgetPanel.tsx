@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import type { BudgetConfig, BudgetMode, ShoppingList } from "@/modules/search-lists";
 import {
@@ -9,7 +9,7 @@ import {
   validateBudgetConfig,
 } from "@/modules/search-lists/client";
 
-import { formatDateTimeAr } from "./formatters";
+import { formatProductTitle } from "./formatters";
 
 interface ListsAndBudgetPanelProps {
   readonly lists: readonly ShoppingList[];
@@ -28,7 +28,7 @@ interface ListsAndBudgetPanelProps {
   readonly optimizing?: boolean;
 }
 
-function downloadJsonFile(filename: string, content: string): void {
+function downloadBackupFile(filename: string, content: string): void {
   const blob = new Blob([content], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -56,23 +56,38 @@ export function ListsAndBudgetPanel({
   onOptimizeActiveList,
   optimizing = false,
 }: ListsAndBudgetPanelProps) {
-  const activeList = lists.find((l) => l.id === activeListId) ?? lists[0] ?? null;
+  const activeList =
+    lists.find((l) => l.id === activeListId) ?? lists[0] ?? null;
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [creatingList, setCreatingList] = useState(false);
   const [newListName, setNewListName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [manualQuery, setManualQuery] = useState("");
-  const [manualQty, setManualQty] = useState("1");
 
   const [budgetAmountInput, setBudgetAmountInput] = useState(
     budget.amountArs !== null ? String(budget.amountArs) : ""
   );
   const [budgetError, setBudgetError] = useState<string | null>(null);
-
-  const [importFeedback, setImportFeedback] = useState<{
+  const [backupFeedback, setBackupFeedback] = useState<{
     readonly type: "ok" | "error";
     readonly message: string;
   } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [menuOpen]);
 
   const handleBudgetModeChange = (mode: BudgetMode) => {
     setBudgetError(null);
@@ -90,7 +105,7 @@ export function ListsAndBudgetPanel({
       setBudgetAmountInput(String(res.config.amountArs ?? ""));
       onChangeBudget(res.config);
     } else {
-      setBudgetError(res.error);
+      setBudgetError("Ingresá un monto mayor a 0.");
     }
   };
 
@@ -101,14 +116,14 @@ export function ListsAndBudgetPanel({
       amountArs: budgetAmountInput,
     });
     if (!res.valid) {
-      setBudgetError(res.error);
+      setBudgetError("Ingresá un monto mayor a 0.");
       return;
     }
     onChangeBudget(res.config);
   };
 
   const handleFileImport = async (e: ChangeEvent<HTMLInputElement>) => {
-    setImportFeedback(null);
+    setBackupFeedback(null);
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -116,28 +131,376 @@ export function ListsAndBudgetPanel({
     const text = await file.text();
     const parsed = parseAndValidateImportedListsJson(text);
     if (!parsed.ok) {
-      setImportFeedback({
+      setBackupFeedback({
         type: "error",
-        message: `Importación rechazada: ${parsed.errors.join(" ")}`,
+        message: "No pudimos leer ese archivo. Probá con una copia guardada desde acá.",
       });
       return;
     }
 
     onImportLists(parsed.lists);
-    setImportFeedback({
+    setBackupFeedback({
       type: "ok",
-      message: `Se importaron ${parsed.lists.length} lista(s) correctamente sin alterar tus listas previas.`,
+      message:
+        parsed.lists.length === 1
+          ? "Cargamos 1 lista desde tu copia."
+          : `Cargamos ${parsed.lists.length} listas desde tu copia.`,
     });
   };
 
+  const handleAddItemSubmit = () => {
+    if (!activeList || !manualQuery.trim()) return;
+    onAddManualItem(activeList.id, manualQuery.trim(), 1);
+    setManualQuery("");
+  };
+
   return (
-    <aside className="lists-column" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-      {/* Presupuesto configurable (independiente de las listas) */}
-      <section className="card" aria-label="Presupuesto configurable">
+    <aside
+      className="lists-column"
+      style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+    >
+      {/* Lista de compras */}
+      <section className="card" aria-label="Mi lista de compras">
+        <div className="list-header-row">
+          <div>
+            <h2 className="section-title" style={{ margin: 0 }}>
+              Mi lista
+            </h2>
+            {activeList && (
+              <span className="muted-note" style={{ fontSize: "0.78rem" }}>
+                {activeList.items.length === 0
+                  ? "Vacía"
+                  : activeList.items.length === 1
+                    ? "1 producto"
+                    : `${activeList.items.length} productos`}
+              </span>
+            )}
+          </div>
+
+          {/* Menú discreto ⋯ */}
+          <div className="menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className="btn btn-sm menu-trigger"
+              aria-label="Opciones de lista"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((prev) => !prev)}
+            >
+              ⋯
+            </button>
+
+            {menuOpen && (
+              <div className="menu-dropdown" role="menu">
+                <button
+                  type="button"
+                  className="menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreatingList(true);
+                    setRenaming(false);
+                    setMenuOpen(false);
+                  }}
+                >
+                  Nueva lista
+                </button>
+                {activeList && (
+                  <>
+                    <button
+                      type="button"
+                      className="menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setRenameValue(activeList.name);
+                        setRenaming(true);
+                        setCreatingList(false);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      Renombrar lista
+                    </button>
+                    <div className="menu-divider" />
+                    <button
+                      type="button"
+                      className="menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        downloadBackupFile(
+                          `lista-${activeList.name
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, "-")}.json`,
+                          exportShoppingListsToJson([activeList])
+                        );
+                        setMenuOpen(false);
+                      }}
+                    >
+                      Guardar copia
+                    </button>
+                    {lists.length > 1 && (
+                      <button
+                        type="button"
+                        className="menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          downloadBackupFile(
+                            "mis-listas-compras.json",
+                            exportShoppingListsToJson(lists)
+                          );
+                          setMenuOpen(false);
+                        }}
+                      >
+                        Guardar todas las listas
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  Cargar copia
+                </button>
+                {activeList && (
+                  <>
+                    <div className="menu-divider" />
+                    <button
+                      type="button"
+                      className="menu-item menu-item-danger"
+                      role="menuitem"
+                      onClick={() => {
+                        onDeleteList(activeList.id);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      Eliminar lista
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleFileImport}
+            style={{ display: "none" }}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        </div>
+
+        {/* Selector de lista si hay más de una o lista activa */}
+        {lists.length > 0 && activeList && (
+          <div style={{ marginTop: "0.65rem", marginBottom: "0.65rem" }}>
+            <select
+              className="select"
+              aria-label="Elegir lista"
+              value={activeList.id}
+              onChange={(e) => {
+                onSelectList(e.target.value);
+                setRenaming(false);
+              }}
+            >
+              {lists.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} ({l.items.length})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Formulario inline para crear nueva lista */}
+        {creatingList && (
+          <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.65rem" }}>
+            <input
+              className="input"
+              placeholder="Nombre de la nueva lista"
+              value={newListName}
+              onChange={(e) => setNewListName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  onCreateList(newListName || `Lista ${lists.length + 1}`);
+                  setNewListName("");
+                  setCreatingList(false);
+                }
+              }}
+              autoFocus
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                onCreateList(newListName || `Lista ${lists.length + 1}`);
+                setNewListName("");
+                setCreatingList(false);
+              }}
+            >
+              Crear
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setCreatingList(false)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* Formulario inline para renombrar lista */}
+        {renaming && activeList && (
+          <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.65rem" }}>
+            <input
+              className="input"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  onRenameList(activeList.id, renameValue);
+                  setRenaming(false);
+                }
+              }}
+              autoFocus
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                onRenameList(activeList.id, renameValue);
+                setRenaming(false);
+              }}
+            >
+              Guardar
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setRenaming(false)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {activeList && (
+          <>
+            {/* Agregar producto rápido */}
+            <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.7rem" }}>
+              <input
+                className="input"
+                placeholder="Agregar producto a la lista..."
+                value={manualQuery}
+                onChange={(e) => setManualQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddItemSubmit();
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleAddItemSubmit}
+                aria-label="Agregar a la lista"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Ítems de la lista */}
+            {activeList.items.length === 0 ? (
+              <p className="muted-note" style={{ margin: "0.35rem 0 0.8rem" }}>
+                Sumá productos desde la búsqueda o escribí arriba para armar tu
+                compra.
+              </p>
+            ) : (
+              <ul className="shopping-list-items">
+                {activeList.items.map((item) => (
+                  <li key={item.id} className="shopping-list-row">
+                    <span className="shopping-list-label">
+                      {formatProductTitle(item.query)}
+                    </span>
+                    <div className="qty-stepper">
+                      <button
+                        type="button"
+                        className="qty-btn"
+                        aria-label={`Restar cantidad de ${item.query}`}
+                        onClick={() =>
+                          item.quantity <= 1
+                            ? onRemoveItem(activeList.id, item.id)
+                            : onUpdateItemQty(
+                                activeList.id,
+                                item.id,
+                                item.quantity - 1
+                              )
+                        }
+                      >
+                        −
+                      </button>
+                      <span className="qty-value">{item.quantity}</span>
+                      <button
+                        type="button"
+                        className="qty-btn"
+                        aria-label={`Sumar cantidad de ${item.query}`}
+                        onClick={() =>
+                          onUpdateItemQty(
+                            activeList.id,
+                            item.id,
+                            item.quantity + 1
+                          )
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="remove-item-btn"
+                      onClick={() => onRemoveItem(activeList.id, item.id)}
+                      title="Quitar"
+                      aria-label={`Quitar ${item.query}`}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* CTA principal */}
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: "100%", padding: "0.62rem 0.9rem" }}
+              disabled={activeList.items.length === 0 || optimizing}
+              onClick={onOptimizeActiveList}
+            >
+              {optimizing
+                ? "Comparando precios..."
+                : activeList.items.length > 0
+                  ? `Comparar dónde comprar (${activeList.items.length})`
+                  : "Comparar dónde comprar"}
+            </button>
+          </>
+        )}
+
+        {backupFeedback && (
+          <div
+            className={backupFeedback.type === "ok" ? "success-box" : "error-box"}
+          >
+            {backupFeedback.message}
+          </div>
+        )}
+      </section>
+
+      {/* Presupuesto */}
+      <section className="card" aria-label="Presupuesto">
         <h2 className="section-title">Presupuesto</h2>
-        <p className="muted-note" style={{ marginTop: 0, marginBottom: "0.6rem" }}>
-          Guardado localmente en IndexedDB, independiente de las listas.
-        </p>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
           <label className="checkbox-row">
@@ -147,9 +510,7 @@ export function ListsAndBudgetPanel({
               checked={budget.mode === "minimizar_gasto"}
               onChange={() => handleBudgetModeChange("minimizar_gasto")}
             />
-            <span>
-              <strong>Minimizar gasto</strong> (predeterminado)
-            </span>
+            <span>Más barato</span>
           </label>
           <label className="checkbox-row">
             <input
@@ -158,7 +519,7 @@ export function ListsAndBudgetPanel({
               checked={budget.mode === "presupuesto_maximo"}
               onChange={() => handleBudgetModeChange("presupuesto_maximo")}
             />
-            <span>Presupuesto máximo (ARS)</span>
+            <span>Tope máximo</span>
           </label>
           <label className="checkbox-row">
             <input
@@ -167,18 +528,19 @@ export function ListsAndBudgetPanel({
               checked={budget.mode === "presupuesto_objetivo"}
               onChange={() => handleBudgetModeChange("presupuesto_objetivo")}
             />
-            <span>Presupuesto objetivo (ARS)</span>
+            <span>Gasto aproximado</span>
           </label>
         </div>
 
         {budget.mode !== "minimizar_gasto" && (
-          <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.5rem" }}>
+          <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.55rem" }}>
             <input
               type="number"
               min={1}
               step="500"
               className="input"
-              placeholder="Monto en ARS"
+              placeholder="Ej. 50000"
+              aria-label="Monto del presupuesto"
               value={budgetAmountInput}
               onChange={(e) => setBudgetAmountInput(e.target.value)}
             />
@@ -187,268 +549,12 @@ export function ListsAndBudgetPanel({
               className="btn btn-sm btn-primary"
               onClick={handleApplyBudgetAmount}
             >
-              Guardar
+              Aplicar
             </button>
           </div>
         )}
 
         {budgetError && <div className="error-box">{budgetError}</div>}
-      </section>
-
-      {/* Listas guardadas en IndexedDB */}
-      <section className="card" aria-label="Listas de compras en IndexedDB">
-        <h2 className="section-title">Mis listas (IndexedDB local)</h2>
-        <p className="muted-note" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
-          Sin cuenta ni registro. Cambiar filtros de búsqueda nunca altera tus listas.
-        </p>
-
-        {/* Crear nueva lista */}
-        <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.7rem" }}>
-          <input
-            className="input"
-            placeholder="Nueva lista (ej. Compra mensual)"
-            value={newListName}
-            onChange={(e) => setNewListName(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              onCreateList(newListName || `Lista ${lists.length + 1}`);
-              setNewListName("");
-            }}
-          >
-            Crear
-          </button>
-        </div>
-
-        {/* Selector de lista activa */}
-        {lists.length > 0 && activeList && (
-          <>
-            <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.5rem" }}>
-              <select
-                className="select"
-                aria-label="Lista activa"
-                value={activeList.id}
-                onChange={(e) => {
-                  onSelectList(e.target.value);
-                  setRenaming(false);
-                }}
-              >
-                {lists.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name} ({l.items.length})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setRenameValue(activeList.name);
-                  setRenaming((prev) => !prev);
-                }}
-              >
-                Renombrar
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                onClick={() => onDeleteList(activeList.id)}
-              >
-                Eliminar
-              </button>
-            </div>
-
-            {renaming && (
-              <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.6rem" }}>
-                <input
-                  className="input"
-                  value={renameValue}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => {
-                    onRenameList(activeList.id, renameValue);
-                    setRenaming(false);
-                  }}
-                >
-                  OK
-                </button>
-              </div>
-            )}
-
-            <div className="muted-note" style={{ fontSize: "0.72rem", marginBottom: "0.6rem" }}>
-              ID estable: <code>{activeList.id.slice(0, 8)}…</code> · Actualizada:{" "}
-              {formatDateTimeAr(activeList.updatedAt)}
-            </div>
-
-            {/* Agregar línea manual a la lista activa */}
-            <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.7rem" }}>
-              <input
-                className="input"
-                placeholder="Agregar producto a la lista..."
-                value={manualQuery}
-                onChange={(e) => setManualQuery(e.target.value)}
-              />
-              <input
-                type="number"
-                min={1}
-                className="input"
-                style={{ width: 64 }}
-                value={manualQty}
-                onChange={(e) => setManualQty(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  if (!manualQuery.trim()) return;
-                  onAddManualItem(
-                    activeList.id,
-                    manualQuery,
-                    Math.max(1, Number(manualQty) || 1)
-                  );
-                  setManualQuery("");
-                  setManualQty("1");
-                }}
-              >
-                +
-              </button>
-            </div>
-
-            {/* Líneas de la lista activa */}
-            {activeList.items.length === 0 ? (
-              <p className="muted-note" style={{ margin: "0.4rem 0" }}>
-                Esta lista está vacía. Agregá ítems desde los resultados o arriba.
-              </p>
-            ) : (
-              <ul
-                style={{
-                  listStyle: "none",
-                  padding: 0,
-                  margin: "0 0 0.75rem",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "0.4rem",
-                }}
-              >
-                {activeList.items.map((item) => (
-                  <li
-                    key={item.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "0.4rem",
-                      padding: "0.4rem 0.55rem",
-                      borderRadius: 8,
-                      background: "var(--surface-muted)",
-                      fontSize: "0.82rem",
-                    }}
-                  >
-                    <span style={{ flex: 1, minWidth: 0 }}>{item.query}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label={`Cantidad para ${item.query}`}
-                      className="input"
-                      style={{ width: 56, padding: "0.2rem 0.35rem" }}
-                      value={item.quantity}
-                      onChange={(e) =>
-                        onUpdateItemQty(
-                          activeList.id,
-                          item.id,
-                          Math.max(1, Number(e.target.value) || 1)
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => onRemoveItem(activeList.id, item.id)}
-                      title="Quitar línea"
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {/* Botón Fase 4: Optimizar lista activa (1 establecimiento, cobertura >= 90% por líneas) */}
-            <div style={{ marginBottom: "0.75rem" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ width: "100%" }}
-                disabled={activeList.items.length === 0 || optimizing}
-                onClick={onOptimizeActiveList}
-              >
-                {optimizing
-                  ? "Optimizando lista..."
-                  : `Optimizar lista activa (${activeList.items.length} línea${activeList.items.length === 1 ? "" : "s"})`}
-              </button>
-            </div>
-
-            {/* Exportación / Importación JSON versionada */}
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                paddingTop: "0.65rem",
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "0.4rem",
-              }}
-            >
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  downloadJsonFile(
-                    `lista-${activeList.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.json`,
-                    exportShoppingListsToJson([activeList])
-                  )
-                }
-              >
-                Exportar lista (JSON)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  downloadJsonFile(
-                    "comparador-listas-todas.json",
-                    exportShoppingListsToJson(lists)
-                  )
-                }
-              >
-                Exportar todas
-              </button>
-              <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                Importar JSON
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleFileImport}
-                  style={{ display: "none" }}
-                />
-              </label>
-            </div>
-          </>
-        )}
-
-        {importFeedback && (
-          <div
-            className={
-              importFeedback.type === "ok" ? "success-box" : "error-box"
-            }
-          >
-            {importFeedback.message}
-          </div>
-        )}
       </section>
     </aside>
   );

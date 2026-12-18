@@ -40,6 +40,7 @@ import {
   INITIAL_UI_FILTERS,
   type UiFiltersState,
 } from "./FiltersPanel";
+import { formatFilterKeyLabel, formatProductTitle } from "./formatters";
 import { ListsAndBudgetPanel } from "./ListsAndBudgetPanel";
 import { LocationSelector } from "./LocationSelector";
 import { OfferCard } from "./OfferCard";
@@ -49,8 +50,18 @@ import { PriceHistoryModal } from "./PriceHistoryModal";
 const SEARCH_DEBOUNCE_MS = 320;
 const SUGGESTIONS_DEBOUNCE_MS = 160;
 
+function formatSuggestionType(type: SuggestionItem["type"]): string {
+  switch (type) {
+    case "marca":
+      return "Marca";
+    case "categoria":
+      return "Categoría";
+    default:
+      return "Producto";
+  }
+}
+
 export function SearchWorkspace() {
-  // Búsqueda, sugerencias y ordenamiento (independientes de las listas)
   const [queryInput, setQueryInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [suggestions, setSuggestions] = useState<readonly SuggestionItem[]>([]);
@@ -68,7 +79,6 @@ export function SearchWorkspace() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [historyItem, setHistoryItem] = useState<SearchResultItem | null>(null);
 
-  // Listas y presupuesto en IndexedDB (desacoplados de filtros)
   const [lists, setLists] = useState<ShoppingList[]>([]);
   const [activeListId, setActiveListId] = useState<string | null>(null);
   const [budget, setBudget] = useState<BudgetConfig>(() =>
@@ -76,17 +86,15 @@ export function SearchWorkspace() {
   );
   const [hydratedLocal, setHydratedLocal] = useState(false);
 
-  // Secuencia monotónica para descartar respuestas tardías fuera de orden
   const searchSeqRef = useRef(0);
   const suggestionsSeqRef = useRef(0);
 
-  // Estado efímero de optimización (Fase 4 — nunca muta la lista guardada en IndexedDB)
   const [optOpen, setOptOpen] = useState(false);
   const [optLoading, setOptLoading] = useState(false);
   const [optError, setOptError] = useState<string | null>(null);
   const [optResult, setOptResult] = useState<OptimizeResponse | null>(null);
   const [optDeliveryMode, setOptDeliveryMode] =
-    useState<DeliveryModality>("envio");
+    useState<DeliveryModality>("retiro_en_local");
   const [optMinCoveragePct, setOptMinCoveragePct] = useState<number>(
     OPTIMIZER_PRIMARY_COVERAGE_RULE.defaultMinCoveragePct
   );
@@ -95,7 +103,7 @@ export function SearchWorkspace() {
   >([]);
   const optControllerRef = useRef<AbortController | null>(null);
 
-  // 1. Hidratación inicial de IndexedDB (listas + presupuesto)
+  // 1. Carga inicial de listas y presupuesto locales
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -105,7 +113,7 @@ export function SearchWorkspace() {
       .then(([loadedLists, loadedBudget]) => {
         if (!active) return;
         if (loadedLists.length === 0) {
-          const initial = createShoppingList("Mi lista principal");
+          const initial = createShoppingList("Mi lista");
           setLists([initial]);
           setActiveListId(initial.id);
           void saveShoppingListsToIndexedDb([initial]);
@@ -118,7 +126,7 @@ export function SearchWorkspace() {
       })
       .catch(() => {
         if (!active) return;
-        const fallback = createShoppingList("Mi lista principal");
+        const fallback = createShoppingList("Mi lista");
         setLists([fallback]);
         setActiveListId(fallback.id);
         setHydratedLocal(true);
@@ -129,7 +137,6 @@ export function SearchWorkspace() {
     };
   }, []);
 
-  // Persistir listas en IndexedDB ante cambios
   const commitLists = useCallback((nextLists: ShoppingList[]) => {
     setLists(nextLists);
     void saveShoppingListsToIndexedDb(nextLists);
@@ -140,7 +147,7 @@ export function SearchWorkspace() {
     void saveBudgetConfigToIndexedDb(nextBudget);
   }, []);
 
-  // 2. Cargar facetas dinámicas iniciales (origen = 'real' por defecto)
+  // 2. Cargar comercios, rubros y marcas disponibles
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/facets", { signal: controller.signal })
@@ -153,7 +160,7 @@ export function SearchWorkspace() {
     return () => controller.abort();
   }, []);
 
-  // 3. Debounce del texto para la búsqueda comercial principal
+  // 3. Debounce del texto buscado
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(queryInput.trim());
@@ -161,7 +168,7 @@ export function SearchWorkspace() {
     return () => clearTimeout(timer);
   }, [queryInput]);
 
-  // 4. Sugerencias instantáneas livianas con AbortController y debounce corto
+  // 4. Sugerencias instantáneas con AbortController
   useEffect(() => {
     const trimmed = queryInput.trim();
     if (trimmed.length < 2) {
@@ -192,7 +199,7 @@ export function SearchWorkspace() {
     };
   }, [queryInput]);
 
-  // 5. Consulta principal `/api/search` con AbortController + descarte de respuestas tardías
+  // 5. Consulta principal `/api/search` con AbortController
   useEffect(() => {
     const controller = new AbortController();
     const seq = ++searchSeqRef.current;
@@ -243,7 +250,7 @@ export function SearchWorkspace() {
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) {
-          throw new Error(json?.error ?? `Error HTTP ${res.status}`);
+          throw new Error("No pudimos completar la búsqueda.");
         }
         return json as SearchResponse;
       })
@@ -254,11 +261,7 @@ export function SearchWorkspace() {
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === "AbortError") return;
         if (seq !== searchSeqRef.current) return;
-        setSearchError(
-          err instanceof Error
-            ? err.message
-            : "Error al ejecutar la búsqueda."
-        );
+        setSearchError("Hubo un problema al buscar. Intentá nuevamente.");
       })
       .finally(() => {
         if (seq === searchSeqRef.current) {
@@ -269,7 +272,6 @@ export function SearchWorkspace() {
     return () => controller.abort();
   }, [debouncedQuery, filters, sort, location]);
 
-  // Quitar un filtro específico manualmente desde el diagnóstico de 0 resultados
   const handleClearDiagnosticFilter = (
     filterKey: EmptySearchDiagnostic["filterKey"]
   ) => {
@@ -375,16 +377,12 @@ export function SearchWorkspace() {
 
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data?.error ?? `Error HTTP ${res.status}`);
+          throw new Error("No pudimos calcular la comparación.");
         }
         setOptResult(data as OptimizeResponse);
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") return;
-        setOptError(
-          err instanceof Error
-            ? err.message
-            : "Error al ejecutar la optimización."
-        );
+        setOptError("No pudimos comparar los comercios. Intentá nuevamente.");
       } finally {
         if (!controller.signal.aborted) {
           setOptLoading(false);
@@ -438,7 +436,7 @@ export function SearchWorkspace() {
     let targetId = activeListId;
     let baseLists = lists;
     if (!targetId || !lists.some((l) => l.id === targetId)) {
-      const created = createShoppingList("Mi lista principal");
+      const created = createShoppingList("Mi lista");
       baseLists = [created, ...lists];
       targetId = created.id;
       setActiveListId(created.id);
@@ -454,27 +452,28 @@ export function SearchWorkspace() {
     commitLists(next);
   };
 
+  const totalResults = searchResponse?.total ?? 0;
+
   return (
     <div className="app-shell">
       <header className="top-header">
         <div>
-          <h1 className="brand-title">Comparador Abierto de Precios AR</h1>
+          <h1 className="brand-title">Comparador de Precios</h1>
           <p className="brand-subtitle">
-            Búsqueda multi-fuente en español · Sin cuenta obligatoria · Solo
-            datos reales por defecto
+            Compará precios en mayoristas y comercios de CABA y AMBA
           </p>
         </div>
         <LocationSelector location={location} onChange={setLocation} />
       </header>
 
-      {/* Barra de búsqueda inteligente con sugerencias y debounce */}
-      <section className="search-bar-container" aria-label="Buscador abierto">
+      {/* Buscador principal */}
+      <section className="search-bar-container" aria-label="Buscador de productos">
         <div className="search-bar-row">
           <div className="search-input-wrap">
             <input
               type="search"
               className="search-input"
-              placeholder="Buscá productos, marcas o categorías (ej. yerba mate 1kg, arroz, aceite)..."
+              placeholder="Buscá un producto o marca (ej. arroz, yerba, fideos, aceite)..."
               value={queryInput}
               onFocus={() => setShowSuggestions(true)}
               onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
@@ -506,8 +505,10 @@ export function SearchWorkspace() {
                         setShowSuggestions(false);
                       }}
                     >
-                      <span>{sug.text}</span>
-                      <span className="badge">{sug.subtitle ?? sug.type}</span>
+                      <span>{formatProductTitle(sug.text)}</span>
+                      <span className="badge">
+                        {formatSuggestionType(sug.type)}
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -517,7 +518,7 @@ export function SearchWorkspace() {
 
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-primary search-submit-btn"
             onClick={() => {
               setShowSuggestions(false);
               setDebouncedQuery(queryInput.trim());
@@ -528,7 +529,7 @@ export function SearchWorkspace() {
         </div>
       </section>
 
-      {/* Panel de optimización (Fase 4) */}
+      {/* Comparativa de la lista activa */}
       {optOpen && activeList && (
         <OptimizationPanel
           listName={activeList.name}
@@ -544,6 +545,7 @@ export function SearchWorkspace() {
           }}
           onChangeMinCoveragePct={(pct) => {
             setOptMinCoveragePct(pct);
+            void runOptimize({ minCoveragePct: pct });
           }}
           onToggleApproveSubstitution={handleToggleApproveSubstitution}
           onClearApprovedSubstitutions={() => {
@@ -558,7 +560,6 @@ export function SearchWorkspace() {
       )}
 
       <div className="workspace-grid">
-        {/* Columna izquierda: Filtros acumulativos independientes */}
         <FiltersPanel
           filters={filters}
           facets={facets}
@@ -569,27 +570,28 @@ export function SearchWorkspace() {
           }}
         />
 
-        {/* Columna central: Ordenamiento independiente y resultados transparentes */}
-        <main aria-label="Resultados de búsqueda">
+        <main aria-label="Resultados">
           <div className="results-toolbar">
-            <div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <strong>
                 {loadingSearch
-                  ? "Buscando publicaciones..."
-                  : `${searchResponse?.total ?? 0} resultado(s)`}
-              </strong>{" "}
-              <span className="muted-note">
-                · origen: <code>{searchResponse?.appliedOrigin ?? "real"}</code>
-              </span>
+                  ? "Buscando..."
+                  : `${totalResults.toLocaleString("es-AR")} ${
+                      totalResults === 1 ? "producto" : "productos"
+                    }`}
+              </strong>
+              {searchResponse?.appliedOrigin === "prueba" && (
+                <span className="badge badge-warn">Demo</span>
+              )}
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <label
                 htmlFor="sort-select"
                 className="muted-note"
-                style={{ fontWeight: 600 }}
+                style={{ fontWeight: 500 }}
               >
-                Ordenar por:
+                Ordenar:
               </label>
               <select
                 id="sort-select"
@@ -598,76 +600,62 @@ export function SearchWorkspace() {
                 value={sort}
                 onChange={(e) => setSort(e.target.value as SearchSortOption)}
               >
+                <option value="relevancia">Relevancia</option>
                 <option value="precio_asc">Menor precio</option>
                 <option value="precio_unitario_asc">
-                  Menor precio por unidad / kg / l
+                  Menor precio por kg / L
                 </option>
                 <option value="reciente">Más reciente</option>
-                <option value="relevancia">Relevancia</option>
               </select>
             </div>
           </div>
 
           {searchError && <div className="error-box">{searchError}</div>}
 
-          {/* Estado vacío honesto (sin ofertas reales cargadas aún) vs. diagnóstico de filtros activos */}
+          {/* Estado vacío / sin coincidencias */}
           {!loadingSearch &&
             !searchError &&
             searchResponse &&
             searchResponse.total === 0 &&
             (searchResponse.emptyDiagnostics.length === 0 ? (
-              <div className="card" role="status">
-                <h2 className="section-title" style={{ marginBottom: "0.35rem" }}>
-                  Todavía no hay publicaciones reales sincronizadas
-                </h2>
-                <p className="muted-note" style={{ margin: "0 0 0.5rem" }}>
-                  Esta instancia está operativa y configurada para mostrar
-                  exclusivamente datos reales (
-                  <code>origen = &apos;{searchResponse.appliedOrigin}&apos;</code>
-                  ). Nunca mostramos precios simulados ni inventados.
+              <div className="card empty-state-card" role="status">
+                <p style={{ margin: 0, fontWeight: 600 }}>
+                  Todavía no hay precios cargados.
                 </p>
-                <p className="muted-note" style={{ margin: 0 }}>
-                  Mientras se incorporan fuentes reales de comercios en CABA /
-                  AMBA, ya podés crear, editar, exportar o importar tus listas
-                  locales en IndexedDB, definir tu presupuesto y configurar tu
-                  ubicación opcional.
+                <p className="muted-note" style={{ margin: "0.35rem 0 0" }}>
+                  Mientras tanto podés armar tu lista de compras y elegir tu zona.
                 </p>
               </div>
             ) : (
-              <div className="diagnostic-box" role="status">
-                <strong>No se encontraron resultados con los filtros activos.</strong>
-                <p style={{ margin: "0.35rem 0 0.65rem", fontSize: "0.86rem" }}>
-                  Los filtros nunca se relajan automáticamente. Revisá qué
-                  restricciones están bloqueando la búsqueda:
+              <div className="card empty-state-card" role="status">
+                <p style={{ margin: "0 0 0.65rem", fontWeight: 600 }}>
+                  No encontramos productos con esos filtros.
                 </p>
-
-                {searchResponse.emptyDiagnostics.map((diag) => (
-                  <div key={diag.filterKey} className="diagnostic-item">
-                    <div>
-                      <div>
-                        <strong>{diag.label}</strong>
-                        {diag.matchingWithoutThisFilter > 0 && (
-                          <span>
-                            {" "}
-                            — sin este filtro habría{" "}
-                            <strong>{diag.matchingWithoutThisFilter}</strong>{" "}
-                            resultado(s)
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: "0.8rem" }}>{diag.reason}</div>
-                    </div>
+                <div className="empty-chips-row">
+                  {searchResponse.emptyDiagnostics.map((diag) => (
                     <button
+                      key={diag.filterKey}
                       type="button"
-                      className="btn btn-sm"
-                      onClick={() =>
-                        handleClearDiagnosticFilter(diag.filterKey)
-                      }
+                      className="filter-remove-chip"
+                      onClick={() => handleClearDiagnosticFilter(diag.filterKey)}
                     >
-                      Quitar filtro
+                      <span>{formatFilterKeyLabel(diag.filterKey)}</span>
+                      <span aria-hidden="true">×</span>
                     </button>
-                  </div>
-                ))}
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => {
+                      setQueryInput("");
+                      setDebouncedQuery("");
+                      setFilters(INITIAL_UI_FILTERS);
+                      setLocation(null);
+                    }}
+                  >
+                    Limpiar todo
+                  </button>
+                </div>
               </div>
             ))}
 
@@ -685,7 +673,6 @@ export function SearchWorkspace() {
           )}
         </main>
 
-        {/* Columna derecha: Presupuesto + Listas locales en IndexedDB */}
         {hydratedLocal && (
           <ListsAndBudgetPanel
             lists={lists}

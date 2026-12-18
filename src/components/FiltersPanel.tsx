@@ -1,8 +1,15 @@
 "use client";
 
-import type { FacetsResponse } from "@/modules/search-lists";
+import {
+  PENDING_CLASSIFICATION_FILTER_VALUE,
+  type FacetsResponse,
+} from "@/modules/search-lists/types";
 
-import { formatEstablishmentLabel } from "./formatters";
+import {
+  formatBrandName,
+  formatEstablishmentType,
+  formatStoreName,
+} from "./formatters";
 
 export interface UiFiltersState {
   readonly merchantIds: readonly string[];
@@ -87,30 +94,44 @@ export function FiltersPanel({
     });
   };
 
+  const visibleEstablishmentTypes = (facets?.establishmentTypes ?? []).filter(
+    (opt) => opt.value !== PENDING_CLASSIFICATION_FILTER_VALUE
+  );
+
+  const hasAnyFilter =
+    filters.merchantIds.length > 0 ||
+    filters.excludeMerchantIds.length > 0 ||
+    filters.establishmentTypes.length > 0 ||
+    filters.brands.length > 0 ||
+    filters.excludeBrands.length > 0 ||
+    filters.soloEnvioGratisConfirmado ||
+    !filters.incluirEnvioPago ||
+    filters.soloRetiroEnLocal ||
+    filters.maxPriceInput.trim() !== "";
+
   return (
-    <aside className="card" aria-label="Filtros acumulativos">
+    <aside className="card" aria-label="Filtros de búsqueda">
       <div
         style={{
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          marginBottom: "0.5rem",
+          marginBottom: "0.75rem",
         }}
       >
         <h2 className="section-title" style={{ margin: 0 }}>
-          Filtros (AND)
+          Filtros
         </h2>
-        <button type="button" className="btn btn-sm" onClick={onResetAll}>
-          Limpiar
-        </button>
+        {hasAnyFilter && (
+          <button type="button" className="btn-link" onClick={onResetAll}>
+            Limpiar filtros
+          </button>
+        )}
       </div>
-      <p className="muted-note" style={{ marginTop: 0, marginBottom: "0.6rem" }}>
-        Los filtros son acumulativos e independientes de tus listas guardadas.
-      </p>
 
-      {/* Modalidad y envío */}
+      {/* Entrega */}
       <div className="filter-group">
-        <span className="field-label">Modalidad y envío</span>
+        <span className="field-label">Entrega</span>
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -122,7 +143,7 @@ export function FiltersPanel({
               })
             }
           />
-          Solo envío gratis confirmado
+          Envío gratis
         </label>
         <label className="checkbox-row">
           <input
@@ -142,14 +163,14 @@ export function FiltersPanel({
               onChange({ ...filters, soloRetiroEnLocal: e.target.checked })
             }
           />
-          Solo retiro en local
+          Retiro en local
         </label>
       </div>
 
-      {/* Tope de precio por publicación */}
+      {/* Precio máximo */}
       <div className="filter-group">
         <label className="field-label" htmlFor="filter-max-price">
-          Precio máximo por unidad (ARS)
+          Precio máximo
         </label>
         <input
           id="filter-max-price"
@@ -165,50 +186,52 @@ export function FiltersPanel({
         />
       </div>
 
-      {/* Tipo de establecimiento (dinámico, incluye Pendiente de clasificación) */}
-      <div className="filter-group">
-        <span className="field-label">Tipo de establecimiento</span>
-        {!facets || facets.establishmentTypes.length === 0 ? (
-          <p className="muted-note" style={{ margin: 0 }}>
-            Sin tipos registrados para el origen activo.
-          </p>
-        ) : (
-          facets.establishmentTypes.map((opt) => (
-            <label key={opt.value} className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={filters.establishmentTypes.includes(opt.value)}
-                onChange={() =>
-                  onChange({
-                    ...filters,
-                    establishmentTypes: toggleInList(
-                      filters.establishmentTypes,
-                      opt.value
-                    ),
-                  })
-                }
-              />
-              <span>
-                {opt.label}{" "}
-                <span className="muted-note">({opt.count})</span>
-              </span>
-            </label>
-          ))
-        )}
-      </div>
+      {/* Rubro */}
+      {visibleEstablishmentTypes.length > 0 && (
+        <div className="filter-group">
+          <span className="field-label">Rubro</span>
+          {visibleEstablishmentTypes.map((opt) => {
+            const label = formatEstablishmentType(opt.value) ?? opt.label;
+            return (
+              <label key={opt.value} className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={filters.establishmentTypes.includes(opt.value)}
+                  onChange={() =>
+                    onChange({
+                      ...filters,
+                      establishmentTypes: toggleInList(
+                        filters.establishmentTypes,
+                        opt.value
+                      ),
+                    })
+                  }
+                />
+                <span>
+                  {label} <span className="muted-note">({opt.count})</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Comercios dinámicos (Incluir / Excluir) */}
+      {/* Comercios */}
       <div className="filter-group">
-        <span className="field-label">Comercios (Incluir / Excluir)</span>
+        <span className="field-label">Comercios</span>
         {!facets || facets.merchants.length === 0 ? (
           <p className="muted-note" style={{ margin: 0 }}>
-            Sin comercios activos registrados.
+            Sin comercios disponibles.
           </p>
         ) : (
-          <div style={{ maxHeight: 210, overflowY: "auto" }}>
+          <div style={{ maxHeight: 230, overflowY: "auto" }}>
             {facets.merchants.map((merchant) => {
               const inc = filters.merchantIds.includes(merchant.id);
               const exc = filters.excludeMerchantIds.includes(merchant.id);
+              const displayName = formatStoreName(merchant.name);
+              const rubro = formatEstablishmentType(
+                merchant.effectiveEstablishmentType
+              );
               return (
                 <div key={merchant.id} className="merchant-filter-row">
                   <div style={{ minWidth: 0 }}>
@@ -219,16 +242,13 @@ export function FiltersPanel({
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
                       }}
-                      title={merchant.name}
+                      title={displayName}
                     >
-                      {merchant.name}
+                      {displayName}
                     </div>
                     <div className="muted-note" style={{ fontSize: "0.72rem" }}>
-                      {formatEstablishmentLabel(
-                        merchant.effectiveEstablishmentType,
-                        merchant.classificationStatus
-                      )}{" "}
-                      · {merchant.listingCount}
+                      {rubro ? `${rubro} · ` : ""}
+                      {merchant.listingCount}
                     </div>
                   </div>
                   <div className="pill-toggle-group">
@@ -237,6 +257,7 @@ export function FiltersPanel({
                       className={`pill-btn ${inc ? "active-inc" : ""}`}
                       onClick={() => toggleIncludeMerchant(merchant.id)}
                       title="Incluir comercio"
+                      aria-label={`Incluir ${displayName}`}
                     >
                       +
                     </button>
@@ -245,6 +266,7 @@ export function FiltersPanel({
                       className={`pill-btn ${exc ? "active-exc" : ""}`}
                       onClick={() => toggleExcludeMerchant(merchant.id)}
                       title="Excluir comercio"
+                      aria-label={`Excluir ${displayName}`}
                     >
                       −
                     </button>
@@ -256,22 +278,27 @@ export function FiltersPanel({
         )}
       </div>
 
-      {/* Marcas dinámicas (Preferir / Excluir) */}
-      <div className="filter-group">
-        <span className="field-label">Marcas (Preferir / Excluir)</span>
-        {!facets || facets.brands.length === 0 ? (
-          <p className="muted-note" style={{ margin: 0 }}>
-            Sin marcas informadas.
-          </p>
-        ) : (
-          <div style={{ maxHeight: 170, overflowY: "auto" }}>
+      {/* Marca */}
+      {facets && facets.brands.length > 0 && (
+        <div className="filter-group">
+          <span className="field-label">Marca</span>
+          <div style={{ maxHeight: 175, overflowY: "auto" }}>
             {facets.brands.map((b) => {
               const inc = filters.brands.includes(b.value);
               const exc = filters.excludeBrands.includes(b.value);
+              const displayBrand = formatBrandName(b.label) ?? b.label;
               return (
                 <div key={b.value} className="merchant-filter-row">
-                  <span>
-                    {b.label} <span className="muted-note">({b.count})</span>
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={displayBrand}
+                  >
+                    {displayBrand}{" "}
+                    <span className="muted-note">({b.count})</span>
                   </span>
                   <div className="pill-toggle-group">
                     <button
@@ -279,6 +306,7 @@ export function FiltersPanel({
                       className={`pill-btn ${inc ? "active-inc" : ""}`}
                       onClick={() => toggleIncludeBrand(b.value)}
                       title="Preferir marca"
+                      aria-label={`Preferir ${displayBrand}`}
                     >
                       +
                     </button>
@@ -287,6 +315,7 @@ export function FiltersPanel({
                       className={`pill-btn ${exc ? "active-exc" : ""}`}
                       onClick={() => toggleExcludeBrand(b.value)}
                       title="Excluir marca"
+                      aria-label={`Excluir ${displayBrand}`}
                     >
                       −
                     </button>
@@ -295,8 +324,8 @@ export function FiltersPanel({
               );
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </aside>
   );
 }

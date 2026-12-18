@@ -5,7 +5,6 @@ import { useState } from "react";
 import {
   CABA_AMBA_REFERENCE_ZONES,
   clampRadiusKm,
-  DEFAULT_AREA_LABEL,
   DEFAULT_RADIUS_KM,
   MAX_RADIUS_KM,
   MIN_RADIUS_KM,
@@ -23,6 +22,7 @@ export function LocationSelector({
   onChange,
 }: LocationSelectorProps) {
   const [open, setOpen] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [coordsInput, setCoordsInput] = useState(
     location ? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}` : ""
   );
@@ -35,7 +35,7 @@ export function LocationSelector({
   const handleUseGps = () => {
     setGeoError(null);
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGeoError("Tu navegador no soporta geolocalización.");
+      setGeoError("Tu navegador no permite detectar tu ubicación.");
       return;
     }
     setLoadingGps(true);
@@ -49,14 +49,12 @@ export function LocationSelector({
           lat,
           lng,
           radiusKm: clampRadiusKm(radiusKm),
-          label: "Mi ubicación (GPS)",
+          label: "Mi ubicación",
         });
       },
       () => {
         setLoadingGps(false);
-        setGeoError(
-          "No se obtuvo permiso de GPS. Podés elegir una zona o ingresar coordenadas manualmente."
-        );
+        setGeoError("No pudimos acceder a tu ubicación. Elegí una zona del listado.");
       },
       { enableHighAccuracy: false, timeout: 8000 }
     );
@@ -84,16 +82,14 @@ export function LocationSelector({
     setGeoError(null);
     const parsed = parseCoordinatesInput(coordsInput);
     if (!parsed) {
-      setGeoError(
-        'Ingresá coordenadas válidas en formato "lat, lng" (ej. -34.6037, -58.3816).'
-      );
+      setGeoError("Ingresá un punto válido (ej. -34.6037, -58.3816).");
       return;
     }
     onChange({
       lat: parsed.lat,
       lng: parsed.lng,
       radiusKm: clampRadiusKm(radiusKm),
-      label: `Manual (${parsed.lat.toFixed(3)}, ${parsed.lng.toFixed(3)})`,
+      label: "Punto elegido",
     });
   };
 
@@ -109,60 +105,52 @@ export function LocationSelector({
   };
 
   const summaryText = location
-    ? `${location.label ?? "Ubicación activa"} · Radio presencial ${location.radiusKm} km`
-    : `${DEFAULT_AREA_LABEL} (sin filtro de radio)`;
+    ? `${location.label ?? "Mi zona"} · ${location.radiusKm} km`
+    : "CABA y AMBA";
 
   return (
-    <div>
+    <div style={{ position: "relative" }}>
       <button
         type="button"
         className="location-trigger"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
       >
-        <span>Ubicación:</span>
+        <span aria-hidden="true">📍</span>
         <strong>{summaryText}</strong>
-        <span>{open ? "▲" : "▼"}</span>
+        <span className="muted-note" style={{ fontSize: "0.7rem" }}>
+          {open ? "▲" : "▼"}
+        </span>
       </button>
 
       {open && (
-        <div className="location-panel" role="region" aria-label="Ubicación opcional">
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              justifyContent: "space-between",
-              gap: "0.5rem",
-              alignItems: "center",
-            }}
-          >
+        <div className="location-panel location-popover" role="region" aria-label="Elegir zona">
+          <div className="location-popover-head">
             <div>
-              <strong>Ubicación opcional (enfoque CABA / AMBA)</strong>
-              <p className="muted-note" style={{ margin: "0.2rem 0 0" }}>
-                El radio ({MIN_RADIUS_KM}–{MAX_RADIUS_KM} km) filtra únicamente{" "}
-                <strong>sucursales físicas / compra presencial</strong>. Nunca
-                infiere cobertura ni tarifas de envío.
+              <strong>Elegí tu zona</strong>
+              <p className="muted-note" style={{ margin: "0.15rem 0 0" }}>
+                Para retirar en sucursal
               </p>
             </div>
             {location && (
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn-link"
                 onClick={() => {
                   onChange(null);
                   setCoordsInput("");
                   setGeoError(null);
                 }}
               >
-                Volver a CABA / AMBA general
+                Todo CABA y AMBA
               </button>
             )}
           </div>
 
-          <div className="location-grid">
+          <div className="location-stack">
             <div>
               <label className="field-label" htmlFor="zone-select">
-                Zona de referencia (CABA / AMBA)
+                Barrio o zona
               </label>
               <select
                 id="zone-select"
@@ -177,7 +165,7 @@ export function LocationSelector({
                 }
                 onChange={(e) => handleZoneChange(e.target.value)}
               >
-                <option value="">Sin radio específico (todo CABA / AMBA)</option>
+                <option value="">Todo CABA y AMBA</option>
                 {CABA_AMBA_REFERENCE_ZONES.map((zone) => (
                   <option key={zone.id} value={zone.id}>
                     {zone.label}
@@ -186,39 +174,19 @@ export function LocationSelector({
               </select>
             </div>
 
-            <div>
-              <label className="field-label" htmlFor="coords-manual">
-                Coordenadas manuales (lat, lng) o GPS
-              </label>
-              <div style={{ display: "flex", gap: "0.35rem" }}>
-                <input
-                  id="coords-manual"
-                  className="input"
-                  placeholder="-34.6037, -58.3816"
-                  value={coordsInput}
-                  onChange={(e) => setCoordsInput(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={handleApplyCoords}
-                >
-                  Aplicar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={handleUseGps}
-                  disabled={loadingGps}
-                >
-                  {loadingGps ? "..." : "GPS"}
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ width: "100%" }}
+              onClick={handleUseGps}
+              disabled={loadingGps}
+            >
+              {loadingGps ? "Buscando tu ubicación..." : "Usar mi ubicación"}
+            </button>
 
             <div>
               <label className="field-label" htmlFor="radius-range">
-                Radio presencial: <strong>{radiusKm} km</strong> ({MIN_RADIUS_KM}–
+                Radio de búsqueda: <strong>{radiusKm} km</strong> ({MIN_RADIUS_KM} a{" "}
                 {MAX_RADIUS_KM} km)
               </label>
               <input
@@ -231,6 +199,37 @@ export function LocationSelector({
                 onChange={(e) => handleRadiusChange(Number(e.target.value))}
                 style={{ width: "100%" }}
               />
+            </div>
+
+            <div>
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => setShowAdvanced((prev) => !prev)}
+                aria-expanded={showAdvanced}
+              >
+                {showAdvanced ? "Ocultar opciones avanzadas" : "Avanzado"}
+              </button>
+
+              {showAdvanced && (
+                <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.45rem" }}>
+                  <input
+                    id="coords-manual"
+                    className="input"
+                    aria-label="Punto geográfico manual"
+                    placeholder="-34.6037, -58.3816"
+                    value={coordsInput}
+                    onChange={(e) => setCoordsInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleApplyCoords}
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

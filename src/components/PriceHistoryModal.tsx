@@ -4,14 +4,18 @@ import { useEffect, useState } from "react";
 
 import type { SearchResultItem } from "@/modules/search-lists";
 
-import { formatArs, formatDateTimeAr, formatRelativeAge } from "./formatters";
+import {
+  formatArs,
+  formatDateShortAr,
+  formatDateTimeAr,
+  formatProductTitle,
+  formatStoreName,
+} from "./formatters";
 
 interface HistoryPointDto {
   readonly id?: string;
   readonly price: string;
   readonly currency: string;
-  readonly origen: string;
-  readonly verificacion: string;
   readonly recordedAt: string;
 }
 
@@ -19,6 +23,78 @@ interface PriceHistoryModalProps {
   readonly item: SearchResultItem | null;
   readonly demoMode: boolean;
   readonly onClose: () => void;
+}
+
+function PriceTrendChart({
+  points,
+}: {
+  readonly points: readonly HistoryPointDto[];
+}) {
+  const ordered = [...points].sort(
+    (a, b) => new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime()
+  );
+  const values = ordered
+    .map((p) => Number(p.price))
+    .filter((v) => Number.isFinite(v));
+  if (values.length < 2) return null;
+
+  const minVal = Math.min(...values);
+  const maxVal = Math.max(...values);
+  const range = Math.max(maxVal - minVal, 1);
+  const width = 520;
+  const height = 130;
+  const padX = 24;
+  const padY = 18;
+  const innerW = width - padX * 2;
+  const innerH = height - padY * 2;
+
+  const coords = ordered.map((pt, idx) => {
+    const x =
+      padX + (ordered.length === 1 ? 0 : (idx / (ordered.length - 1)) * innerW);
+    const val = Number(pt.price);
+    const y = padY + innerH - ((val - minVal) / range) * innerH;
+    return { x, y, pt };
+  });
+
+  const polyline = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+
+  return (
+    <div className="history-chart-wrap">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="history-chart-svg"
+        role="img"
+        aria-label="Evolución de precios"
+      >
+        <polyline
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={polyline}
+        />
+        {coords.map((c, idx) => (
+          <circle
+            key={c.pt.id ?? idx}
+            cx={c.x}
+            cy={c.y}
+            r="4"
+            fill="var(--surface)"
+            stroke="var(--accent)"
+            strokeWidth="2"
+          />
+        ))}
+      </svg>
+      <div className="history-chart-bounds">
+        <span>{formatDateShortAr(ordered[0].recordedAt)}</span>
+        <span>
+          Mín. {formatArs(minVal)} · Máx. {formatArs(maxVal)}
+        </span>
+        <span>{formatDateShortAr(ordered[ordered.length - 1].recordedAt)}</span>
+      </div>
+    </div>
+  );
 }
 
 export function PriceHistoryModal({
@@ -37,13 +113,13 @@ export function PriceHistoryModal({
     setLoading(true);
     setError(null);
 
-    const qs = demoMode ? "?origen=prueba&demo=true" : "";
+    const qs = demoMode ? "?demo=true" : "";
     fetch(`/api/listings/${encodeURIComponent(item.id)}/history${qs}`, {
       signal: controller.signal,
     })
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+          throw new Error("No pudimos cargar el historial.");
         }
         return (await res.json()) as { history: HistoryPointDto[] };
       })
@@ -52,11 +128,7 @@ export function PriceHistoryModal({
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === "AbortError") return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Error al cargar el historial de precios."
-        );
+        setError("No pudimos cargar el historial de precios.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -86,10 +158,11 @@ export function PriceHistoryModal({
         >
           <div>
             <h2 className="section-title" style={{ marginBottom: "0.2rem" }}>
-              Historial de precios propio
+              Historial de precios
             </h2>
             <div className="muted-note">
-              {item.rawTitle} · {item.merchant.name}
+              {formatProductTitle(item.rawTitle)} ·{" "}
+              {formatStoreName(item.merchant.name)}
             </div>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose}>
@@ -97,48 +170,53 @@ export function PriceHistoryModal({
           </button>
         </div>
 
-        {loading && <p className="muted-note">Cargando historial...</p>}
+        {loading && (
+          <p className="muted-note" style={{ marginTop: "0.75rem" }}>
+            Cargando historial...
+          </p>
+        )}
         {error && <div className="error-box">{error}</div>}
 
         {!loading && !error && points.length === 0 && (
           <p className="muted-note" style={{ marginTop: "0.75rem" }}>
-            No hay registros históricos para esta publicación en el origen{" "}
-            <code>{demoMode ? "prueba" : "real"}</code>.
+            Todavía no hay registros previos para este producto.
           </p>
         )}
 
-        {!loading && !error && points.length > 0 && (
-          <table className="history-table">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Precio</th>
-                <th>Origen</th>
-                <th>Verificación</th>
-              </tr>
-            </thead>
-            <tbody>
-              {points.map((pt, idx) => (
-                <tr key={pt.id ?? `${pt.recordedAt}-${idx}`}>
-                  <td>
-                    <div>{formatDateTimeAr(pt.recordedAt)}</div>
-                    <div className="muted-note" style={{ fontSize: "0.72rem" }}>
-                      {formatRelativeAge(pt.recordedAt)}
-                    </div>
-                  </td>
-                  <td>
-                    <strong>{formatArs(pt.price, pt.currency)}</strong>
-                  </td>
-                  <td>
-                    <span className="badge badge-info">{pt.origen}</span>
-                  </td>
-                  <td>
-                    <span className="badge">{pt.verificacion}</span>
-                  </td>
+        {!loading && !error && points.length === 1 && (
+          <div style={{ marginTop: "0.85rem" }}>
+            <p className="muted-note" style={{ marginTop: 0 }}>
+              Todavía tenemos un solo registro para este producto.
+            </p>
+            <div className="single-history-row">
+              <span>{formatDateTimeAr(points[0].recordedAt)}</span>
+              <strong>{formatArs(points[0].price, points[0].currency)}</strong>
+            </div>
+          </div>
+        )}
+
+        {!loading && !error && points.length >= 2 && (
+          <>
+            <PriceTrendChart points={points} />
+            <table className="history-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th style={{ textAlign: "right" }}>Precio</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {points.map((pt, idx) => (
+                  <tr key={pt.id ?? `${pt.recordedAt}-${idx}`}>
+                    <td>{formatDateTimeAr(pt.recordedAt)}</td>
+                    <td style={{ textAlign: "right" }}>
+                      <strong>{formatArs(pt.price, pt.currency)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </div>
     </div>
