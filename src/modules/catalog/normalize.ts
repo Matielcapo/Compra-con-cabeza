@@ -154,6 +154,30 @@ export function normalizeArgentineMeasure(input: {
   );
   const packCount = packMatch ? Number.parseInt(packMatch[1], 10) : undefined;
 
+  // 2B. Fracciones frecuentes argentinas antes de unidad (ej. "1/2 KG", "1/4 kg", "3/4 L")
+  //     Debe evaluarse antes de `weightVolRegex` para que "1/2 KG" no capture solo "2 KG".
+  const fractionWeightVolRegex =
+    /(?:^|[\s(xX\-])(1\s*\/\s*2|1\s*\/\s*4|3\s*\/\s*4)\s*(kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b(?!\.[a-z])/gi;
+  for (const fracMatch of text.matchAll(fractionWeightVolRegex)) {
+    const matchIndex = fracMatch.index ?? 0;
+    const prefix = text.slice(Math.max(0, matchIndex - 16), matchIndex + 1);
+    if (/\brinde\s*(?:hasta\s*)?$/i.test(prefix)) {
+      continue;
+    }
+    const rawFrac = fracMatch[1].replace(/\s+/g, "");
+    const qty =
+      rawFrac === "1/2" ? 0.5 : rawFrac === "1/4" ? 0.25 : rawFrac === "3/4" ? 0.75 : null;
+    const unit = normalizeUnitToken(fracMatch[2]);
+    if (qty !== null && unit) {
+      return {
+        quantity: formatQuantity(qty),
+        numericQuantity: qty,
+        presentationUnit: unit,
+        ...(packCount && packCount > 1 ? { packCount } : {}),
+      };
+    }
+  }
+
   // 3. Peso / volumen prioritario (ej. "1,5 lts", "500 gr", "900 ml", "1 kg", "750cc")
   //    Itera todas las coincidencias para saltar falsos positivos como "00000 l.f." (harinas/arroces),
   //    rendimientos preparados como "rinde 2L 12 g", y abreviaturas con punto como "l.f." ("largo fino").

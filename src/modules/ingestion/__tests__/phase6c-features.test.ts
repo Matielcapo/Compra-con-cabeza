@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 
 import { formatArs, formatMissingReason } from "@/components/formatters";
+import { normalizeArgentineMeasure } from "@/modules/catalog/normalize";
 import {
   listings,
   merchantBranches,
@@ -13,11 +14,14 @@ import {
   volumePriceTiers,
 } from "@/modules/db/schema";
 import {
+  ATYPICAL_ORIGIN_UNIT_FLAG,
+  detectAtypicalOriginUnits,
   detectCrossMerchantPriceOutliers,
   detectSingleMerchantExtremeLowPrices,
 } from "@/modules/pricing-history";
 import {
   buildExpandedSpanishTsQuery,
+  computeComparableUnitPrice,
   extractPrimaryRankingTerm,
 } from "@/modules/search-lists";
 
@@ -368,9 +372,61 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
       { id: "s4", productId: "p-solo-4", merchantId: "m1", rawTitle: "CARAMELO SUGUS 5 g", unitPrice: 50, verificacion: "verificado", qualityFlags: [] },
     ]);
     assert.deepEqual(
-      single.map((x) => x.listingId).sort(),
-      ["s1", "s2"]
+      single.map((x) => x.listingId),
+      ["s1"]
     );
+
+    const atypicalUnits = detectAtypicalOriginUnits([
+      { id: "u1", productId: "p-u1", merchantId: "m1", rawTitle: "YERBA LIEBIG C.PALO 500 kg", unitPrice: 3359.88, verificacion: "verificado", qualityFlags: [] },
+      { id: "u2", productId: "p-u2", merchantId: "m1", rawTitle: "CREMA DE LECHE PAUST ILOLAY X200L", unitPrice: 3639.99, verificacion: "verificado", qualityFlags: [] },
+      { id: "u3", productId: "p-u3", merchantId: "m1", rawTitle: "HARINA 0000 BOLSA 25 KG", unitPrice: 22000, verificacion: "verificado", qualityFlags: [] },
+    ]);
+    assert.deepEqual(
+      atypicalUnits.map((x) => x.listingId),
+      ["u1", "u2"]
+    );
+
+    // Suprime $/kg y $/l absurdos ante `unidad_atipica_origen` o resguardo defensivo (>=50 kg/l y < $50/kg)
+    assert.equal(
+      computeComparableUnitPrice({
+        price: "3359.88",
+        rawTitle: "YERBA LIEBIG C.PALO 500 kg",
+      }),
+      null
+    );
+    assert.equal(
+      computeComparableUnitPrice({
+        price: "3359.88",
+        rawTitle: "YERBA LIEBIG C.PALO 500 g",
+        qualityFlags: [ATYPICAL_ORIGIN_UNIT_FLAG],
+      }),
+      null
+    );
+  });
+
+  it("normalizeArgentineMeasure y computeComparableUnitPrice soportan fracciones 1/2, 1/4 y 3/4", () => {
+    const grasaMeasure = normalizeArgentineMeasure({
+      title: "GRASA DOÑA FLORA 1/2 KG",
+    });
+    assert.ok(grasaMeasure);
+    assert.equal(grasaMeasure.presentationUnit, "kg");
+    assert.equal(grasaMeasure.numericQuantity, 0.5);
+
+    const grasaUnitPrice = computeComparableUnitPrice({
+      price: "2999.88",
+      rawTitle: "GRASA DOÑA FLORA 1/2 KG",
+    });
+    assert.ok(grasaUnitPrice);
+    assert.equal(grasaUnitPrice.baseUnit, "kg");
+    assert.equal(grasaUnitPrice.price, 5999.76);
+
+    const cuarto = normalizeArgentineMeasure({ title: "Yerba 1/4 kg" });
+    assert.equal(cuarto?.numericQuantity, 0.25);
+    assert.equal(cuarto?.presentationUnit, "kg");
+
+    const tresCuartos = normalizeArgentineMeasure({ title: "Vino Botella 3/4 L" });
+    assert.equal(tresCuartos?.numericQuantity, 0.75);
+    assert.equal(tresCuartos?.presentationUnit, "l");
   });
 
   it("buildExpandedSpanishTsQuery expande abreviaturas SEPA de forma segura y extractPrimaryRankingTerm detecta accesorios", () => {

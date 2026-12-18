@@ -128,6 +128,8 @@ async function main(): Promise<void> {
       crossMerchantUpdated: outliers.crossMerchantUpdatedCount,
       singleMerchantDetected: outliers.singleMerchantLowPrices.length,
       singleMerchantUpdated: outliers.singleMerchantUpdatedCount,
+      atypicalOriginUnitDetected: outliers.atypicalOriginUnits.length,
+      atypicalOriginUnitUpdated: outliers.atypicalOriginUpdatedCount,
     },
     staleness: {
       thresholdHours: staleness.thresholdHours,

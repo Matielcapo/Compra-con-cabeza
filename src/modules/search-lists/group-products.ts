@@ -44,8 +44,13 @@ function pickRepresentativeTitle(offers: readonly SearchResultItem[]): string {
 
 /**
  * Agrupa publicaciones por `product.id` (y conserva como grupo individual las publicaciones
- * sin producto normalizado). Excluye por defecto publicaciones marcadas con
- * `possible_discontinued_erp_suffix_z` para no distorsionar el precio mínimo del producto.
+ * sin producto normalizado).
+ * Política de calidad consistente:
+ * - Excluye por defecto `possible_discontinued_erp_suffix_z` (artículos discontinuados).
+ * - Conserva visibles las publicaciones con `cross_merchant_price_outlier` o `precio_atipico_bajo`
+ *   (marcadas `verificacion = 'no_verificado'`) con etiqueta de advertencia en UI ("Precio a confirmar")
+ *   sin ocultar comercios ni alterar montos.
+ * - Suprime `$/kg` / `$/l` cuando está presente `unidad_atipica_origen` o el producto es un recipiente de bazar.
  */
 export function groupSearchItemsByProduct(
   items: readonly SearchResultItem[],
@@ -93,15 +98,18 @@ export function groupSearchItemsByProduct(
 
     // Calcular `minUnitPrice` de forma coherente con el título y precio mínimo mostrados
     // en la tarjeta agrupada (sin mezclar el título de un comercio con el peso de otro).
+    const firstFlags = first.qualityFlags ?? [];
     let minUnitPrice: ComparableUnitPrice | null = computeComparableUnitPrice({
       price: first.unitPrice,
       rawTitle: representativeTitle,
       presentationUnit: firstWithProduct?.presentationUnit ?? null,
       quantity: firstWithProduct?.quantity ?? null,
+      qualityFlags: firstFlags,
     });
 
     if (
       minUnitPrice === null &&
+      !firstFlags.includes("unidad_atipica_origen") &&
       !isNonConsumableContainerTitle(representativeTitle)
     ) {
       for (const o of offers) {

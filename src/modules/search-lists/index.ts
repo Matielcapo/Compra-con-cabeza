@@ -16,6 +16,7 @@ export {
   extractPrimaryRankingTerm,
 } from "./fts-query";
 export {
+  ATYPICAL_ORIGIN_UNIT_FLAG,
   computeComparableUnitPrice,
   isNonConsumableContainerTitle,
 } from "./unit-price";

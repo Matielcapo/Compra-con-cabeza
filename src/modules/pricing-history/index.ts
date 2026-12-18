@@ -22,11 +22,14 @@ export {
 } from "./staleness";
 
 export {
+  ATYPICAL_ORIGIN_UNIT_FLAG,
   CROSS_MERCHANT_OUTLIER_FLAG,
+  detectAtypicalOriginUnits,
   detectCrossMerchantPriceOutliers,
   detectSingleMerchantExtremeLowPrices,
   flagQualityOutliers,
   SINGLE_MERCHANT_LOW_PRICE_FLAG,
+  type DetectedAtypicalOriginUnit,
   type DetectedCrossMerchantOutlier,
   type DetectedSingleMerchantLowPrice,
   type FlagQualityOutliersOptions,

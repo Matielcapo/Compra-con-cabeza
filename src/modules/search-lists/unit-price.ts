@@ -57,18 +57,26 @@ export function isNonConsumableContainerTitle(
   return false;
 }
 
+export const ATYPICAL_ORIGIN_UNIT_FLAG = "unidad_atipica_origen";
+
 /**
  * Calcula un precio unitario comparable por kg, litro o unidad a partir del precio
  * de la publicación y la presentación del título propio (con fallback a la del producto).
  * Priorizar `rawTitle` evita mezclar el título de un comercio (ej. "10 Gr") con el peso
  * parseado de otro comercio compartido por EAN-13 (ej. "7 g").
+ * Suprime el cálculo de `$/kg` / `$/l` cuando existe bandera `unidad_atipica_origen`
+ * o una unidad de origen claramente absurda (ej. `500 kg` a `$ 3.359,88` -> `$ 6,72 / kg`).
  */
 export function computeComparableUnitPrice(input: {
   readonly price: string | number;
   readonly presentationUnit?: string | null;
   readonly quantity?: string | number | null;
   readonly rawTitle?: string;
+  readonly qualityFlags?: readonly string[] | null;
 }): ComparableUnitPrice | null {
+  if (input.qualityFlags?.includes(ATYPICAL_ORIGIN_UNIT_FLAG)) {
+    return null;
+  }
   const numericPrice =
     typeof input.price === "number"
       ? input.price
@@ -136,6 +144,11 @@ export function computeComparableUnitPrice(input: {
   if (!Number.isFinite(baseQty) || baseQty <= 0) return null;
   const comparable = numericPrice / baseQty;
   if (!Number.isFinite(comparable)) return null;
+
+  // Resguardo ante unidad absurda en CSV origen (ej. "YERBA LIEBIG 500 kg" -> $6,72/kg o "CREMA X200L" -> $18,20/l)
+  if ((unit === "kg" || unit === "l") && qty >= 50 && comparable < 50) {
+    return null;
+  }
 
   const rounded = Math.round(comparable * 100) / 100;
   const formattedPrice = rounded.toLocaleString("es-AR", {

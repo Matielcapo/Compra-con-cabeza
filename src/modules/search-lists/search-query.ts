@@ -710,11 +710,16 @@ export async function searchListings(
         : null;
     const brand = row.productBrand ?? rawBrand;
 
+    const qualityFlags = Array.isArray(row.rawData?.qualityFlags)
+      ? row.rawData.qualityFlags.filter((f): f is string => typeof f === "string")
+      : undefined;
+
     const comparableUnitPrice = computeComparableUnitPrice({
       price: row.unitPrice,
       presentationUnit: row.productPresentationUnit,
       quantity: row.productQuantity,
       rawTitle: row.rawTitle,
+      qualityFlags,
     });
 
     const rawTiers = tiersByListingId.get(row.listingId) ?? [];
@@ -728,6 +733,7 @@ export async function searchListings(
         presentationUnit: row.productPresentationUnit,
         quantity: row.productQuantity,
         rawTitle: row.rawTitle,
+        qualityFlags,
       }),
     }));
 
@@ -752,10 +758,6 @@ export async function searchListings(
       row.distanceMeters !== null && row.distanceMeters !== undefined
         ? Number(row.distanceMeters)
         : null;
-
-    const qualityFlags = Array.isArray(row.rawData?.qualityFlags)
-      ? row.rawData.qualityFlags.filter((f): f is string => typeof f === "string")
-      : undefined;
 
     return {
       id: row.listingId,

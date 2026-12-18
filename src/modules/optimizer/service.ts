@@ -75,6 +75,8 @@ interface LoadedListingRow {
   readonly verificacion: VerificationStatus;
   readonly availabilityStatus: AvailabilityStatus;
   readonly hasPossibleDiscontinuedFlag: boolean;
+  readonly hasPriceAnomalyFlag: boolean;
+  readonly qualityFlags: readonly string[];
   readonly observedAt: string;
   readonly product: ProductSnapshotForSubstitution | null;
   readonly volumeTiers: readonly RawTierForPricing[];
@@ -617,6 +619,10 @@ export async function optimizeShoppingList(
     const hasPossibleDiscontinuedFlag =
       qualityFlags.includes("possible_discontinued_erp_suffix_z") ||
       /\(z\)\s*$/i.test(r.rawTitle.trim());
+    const hasPriceAnomalyFlag =
+      qualityFlags.includes("precio_atipico_bajo") ||
+      qualityFlags.includes("single_merchant_extreme_low_price") ||
+      qualityFlags.includes("cross_merchant_price_outlier");
 
     return {
       listingId: r.listingId,
@@ -640,6 +646,8 @@ export async function optimizeShoppingList(
       verificacion: r.verificacion,
       availabilityStatus: r.availabilityStatus,
       hasPossibleDiscontinuedFlag,
+      hasPriceAnomalyFlag,
+      qualityFlags,
       observedAt: r.observedAt.toISOString(),
       product: r.pId
         ? {
@@ -752,6 +760,7 @@ export async function optimizeShoppingList(
     const missingLines: MissingLineEvaluation[] = [];
     const coveredListingIds: string[] = [];
     let appliedSubsInStore = 0;
+    let hasPriceAnomalyLine = false;
 
     for (const line of input.items) {
       const safeQty = Math.max(1, Math.round(line.quantity));
@@ -786,9 +795,13 @@ export async function optimizeShoppingList(
 
         if (eligibleExact.length > 0) {
           eligibleExact.sort((a, b) => {
-            // Priorizar publicaciones activas normales por encima de posibles discontinuados (sufijo `(z)`)
+            // Priorizar publicaciones activas normales por encima de posibles discontinuados `(z)`
+            // y publicaciones con banderas de precio atípico (`cross_merchant_price_outlier` / `precio_atipico_bajo`).
             if (a.hasPossibleDiscontinuedFlag !== b.hasPossibleDiscontinuedFlag) {
               return a.hasPossibleDiscontinuedFlag ? 1 : -1;
+            }
+            if (a.hasPriceAnomalyFlag !== b.hasPriceAnomalyFlag) {
+              return a.hasPriceAnomalyFlag ? 1 : -1;
             }
             const pA = selectVolumeTierForQuantity(
               a.unitPrice,
@@ -840,8 +853,12 @@ export async function optimizeShoppingList(
         presentationUnit: row.product?.presentationUnit,
         quantity: row.product?.quantity,
         rawTitle: row.rawTitle,
+        qualityFlags: row.qualityFlags,
       });
 
+      if (row.hasPriceAnomalyFlag) {
+        hasPriceAnomalyLine = true;
+      }
       coveredListingIds.push(row.listingId);
       coveredLines.push({
         lineId: line.lineId,
@@ -946,6 +963,11 @@ export async function optimizeShoppingList(
     if (hasPossibleDiscontinuedLine) {
       warningParts.push(
         "Incluye artículos con sufijo (z) que podrían estar discontinuados; confirmá disponibilidad y precio vigente en el comercio."
+      );
+    }
+    if (hasPriceAnomalyLine) {
+      warningParts.push(
+        "Incluye algún precio atípico marcado para confirmar en el comercio antes de comprar."
       );
     }
     const storeComparisonWarning =

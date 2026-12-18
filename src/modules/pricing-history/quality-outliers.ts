@@ -7,6 +7,7 @@ import { listings, type DataOrigin } from "@/modules/db/schema";
 export const CROSS_MERCHANT_OUTLIER_FLAG = "cross_merchant_price_outlier";
 export const SINGLE_MERCHANT_LOW_PRICE_FLAG =
   "single_merchant_extreme_low_price";
+export const ATYPICAL_ORIGIN_UNIT_FLAG = "unidad_atipica_origen";
 const DISCONTINUED_Z_FLAG = "possible_discontinued_erp_suffix_z";
 
 export type QualityDbExecutor = Pick<Database, "select" | "update">;
@@ -39,6 +40,16 @@ export interface DetectedSingleMerchantLowPrice {
   readonly reason: string;
 }
 
+export interface DetectedAtypicalOriginUnit {
+  readonly listingId: string;
+  readonly rawTitle: string;
+  readonly unitPrice: number;
+  readonly parsedUnit: "kg" | "l";
+  readonly parsedQuantity: number;
+  readonly impliedPerUnitPrice: number;
+  readonly reason: string;
+}
+
 export interface FlagQualityOutliersOptions {
   readonly origen?: DataOrigin;
   readonly dryRun?: boolean;
@@ -51,8 +62,10 @@ export interface FlagQualityOutliersResult {
   readonly origen: DataOrigin;
   readonly crossMerchantOutliers: readonly DetectedCrossMerchantOutlier[];
   readonly singleMerchantLowPrices: readonly DetectedSingleMerchantLowPrice[];
+  readonly atypicalOriginUnits: readonly DetectedAtypicalOriginUnit[];
   readonly crossMerchantUpdatedCount: number;
   readonly singleMerchantUpdatedCount: number;
+  readonly atypicalOriginUpdatedCount: number;
 }
 
 function computeMedian(values: readonly number[]): number {
@@ -138,11 +151,49 @@ export function detectCrossMerchantPriceOutliers(
 }
 
 /**
+ * Detecta errores evidentes de unidad en el CSV/título de origen (sin modificar
+ * ni el título ni el precio publicado): productos declarados en `kg` o `l` con
+ * cantidad `>= 50` cuyo `$/kg` o `$/l` resultante cae por debajo de `$ 50 ARS`
+ * (ej. `YERBA LIEBIG C.PALO 500 kg` a `$ 3.359,88` -> `$ 6,72 / kg`,
+ * `CREMA DE LECHE PAUST ILOLAY X200L` a `$ 3.639,99` -> `$ 18,20 / l`).
+ */
+export function detectAtypicalOriginUnits(
+  rows: readonly OutlierCandidateRow[]
+): DetectedAtypicalOriginUnit[] {
+  const detected: DetectedAtypicalOriginUnit[] = [];
+
+  for (const row of rows) {
+    if (!Number.isFinite(row.unitPrice) || row.unitPrice <= 0) continue;
+    if (row.qualityFlags.includes(DISCONTINUED_Z_FLAG)) continue;
+
+    const measure = normalizeArgentineMeasure({ title: row.rawTitle });
+    if (!measure) continue;
+    if (measure.presentationUnit !== "kg" && measure.presentationUnit !== "l") {
+      continue;
+    }
+    if (measure.numericQuantity < 50) continue;
+
+    const impliedPerUnit = row.unitPrice / measure.numericQuantity;
+    if (impliedPerUnit < 50) {
+      detected.push({
+        listingId: row.id,
+        rawTitle: row.rawTitle,
+        unitPrice: row.unitPrice,
+        parsedUnit: measure.presentationUnit,
+        parsedQuantity: measure.numericQuantity,
+        impliedPerUnitPrice: Math.round(impliedPerUnit * 100) / 100,
+        reason: `Unidad atípica en origen (${measure.quantity} ${measure.presentationUnit} -> $${impliedPerUnit.toFixed(2)}/${measure.presentationUnit}).`,
+      });
+    }
+  }
+
+  return detected;
+}
+
+/**
  * Detecta casos extremos de un solo comercio (sin alterar ni borrar montos):
- * - Precio `< $100` en productos con peso/volumen sustancial (`>= 50 g`, `>= 100 ml`, `kg` o `l`)
- *   fuera de golosinas chicas/bolsas (ej. `CHOC NESTLE CRUNCH U X100G` a `$ 90`).
- * - Precio implausible `< $50 / kg` o `< $50 / l` por posible error de unidad en CSV origen
- *   (ej. `YERBA LIEBIG C.PALO 500 kg` a `$ 3.359,88` -> `$ 6,72 / kg`).
+ * precio `< $100` en productos con peso/volumen sustancial (`>= 50 g`, `>= 100 ml`, `kg` o `l`)
+ * fuera de golosinas chicas/bolsas (ej. `CHOC NESTLE CRUNCH U X100G` a `$ 90`).
  */
 export function detectSingleMerchantExtremeLowPrices(
   rows: readonly OutlierCandidateRow[]
@@ -186,25 +237,6 @@ export function detectSingleMerchantExtremeLowPrices(
         unitPrice: row.unitPrice,
         reason: `Precio < $100 ARS ($${row.unitPrice.toFixed(2)}) en presentación ${measure.quantity} ${measure.presentationUnit}.`,
       });
-      continue;
-    }
-
-    let baseQty: number | null = null;
-    if (measure.presentationUnit === "kg") baseQty = measure.numericQuantity;
-    else if (measure.presentationUnit === "g") baseQty = measure.numericQuantity / 1000;
-    else if (measure.presentationUnit === "l") baseQty = measure.numericQuantity;
-    else if (measure.presentationUnit === "ml") baseQty = measure.numericQuantity / 1000;
-
-    if (baseQty !== null && baseQty > 0 && !isTinyOrBag) {
-      const perBase = row.unitPrice / baseQty;
-      if (perBase < 50) {
-        detected.push({
-          listingId: row.id,
-          rawTitle: row.rawTitle,
-          unitPrice: row.unitPrice,
-          reason: `Precio por kg/l implausible ($${perBase.toFixed(2)}) — posible error de unidad en título origen.`,
-        });
-      }
     }
   }
 
@@ -300,9 +332,11 @@ export async function flagQualityOutliers(
   });
   const singleMerchantLowPrices =
     detectSingleMerchantExtremeLowPrices(candidates);
+  const atypicalOriginUnits = detectAtypicalOriginUnits(candidates);
 
   let crossMerchantUpdatedCount = 0;
   let singleMerchantUpdatedCount = 0;
+  let atypicalOriginUpdatedCount = 0;
 
   if (!dryRun) {
     crossMerchantUpdatedCount = await applyQualityFlagToIds(
@@ -315,6 +349,11 @@ export async function flagQualityOutliers(
       singleMerchantLowPrices.map((o) => o.listingId),
       SINGLE_MERCHANT_LOW_PRICE_FLAG
     );
+    atypicalOriginUpdatedCount = await applyQualityFlagToIds(
+      executor,
+      atypicalOriginUnits.map((o) => o.listingId),
+      ATYPICAL_ORIGIN_UNIT_FLAG
+    );
   }
 
   return {
@@ -322,7 +361,9 @@ export async function flagQualityOutliers(
     origen,
     crossMerchantOutliers,
     singleMerchantLowPrices,
+    atypicalOriginUnits,
     crossMerchantUpdatedCount,
     singleMerchantUpdatedCount,
+    atypicalOriginUpdatedCount,
   };
 }

@@ -45,6 +45,9 @@ async function main(): Promise<void> {
         singleMerchantDetected: result.singleMerchantLowPrices.length,
         singleMerchantUpdated: result.singleMerchantUpdatedCount,
         singleMerchantSample: result.singleMerchantLowPrices.slice(0, 10),
+        atypicalOriginUnitDetected: result.atypicalOriginUnits.length,
+        atypicalOriginUnitUpdated: result.atypicalOriginUpdatedCount,
+        atypicalOriginUnitSample: result.atypicalOriginUnits.slice(0, 10),
       },
       null,
       2
