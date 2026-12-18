@@ -153,15 +153,18 @@ export function formatStoreName(name: string): string {
 }
 
 /**
+ * Detecta sufijo de posible artículo discontinuado en ERP (ej. "(z)" al final del título).
+ */
+export function hasPossibleDiscontinuedSuffix(title: string): boolean {
+  return /\(z\)\s*$/i.test(title.trim());
+}
+
+/**
  * Limpieza visual suave para títulos de productos (ej. descripciones SEPA en MAYÚSCULAS),
- * preservando unidades de medida y sin perder información clave.
+ * preservando unidades de medida y sin ocultar indicadores como `(z)`.
  */
 export function formatProductTitle(title: string): string {
-  // Remover sufijos internos de ERP como "(z)" / "(Z)" al final (sin tocar el dato crudo en DB)
-  const cleaned = decodeBasicEntities(title)
-    .replace(/\s*\([zZ]\)\s*$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const cleaned = decodeBasicEntities(title).replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
 
   if (!isPredominantlyUppercase(cleaned)) {

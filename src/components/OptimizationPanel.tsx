@@ -21,6 +21,7 @@ import {
   formatProductTitle,
   formatShippingBadge,
   formatStoreName,
+  hasPossibleDiscontinuedSuffix,
 } from "./formatters";
 
 interface OptimizationPanelProps {
@@ -71,6 +72,10 @@ function StoreWinnerCard({
     ? formatArs(option.productsSubtotal)
     : formatArs(option.confirmedTotalCost);
 
+  const hasDiscontinuedLine = option.coveredLines.some((l) =>
+    hasPossibleDiscontinuedSuffix(l.matchedTitle)
+  );
+
   return (
     <div className="opt-store-card">
       <div className="opt-card-top">
@@ -118,6 +123,13 @@ function StoreWinnerCard({
         </p>
       )}
 
+      {hasDiscontinuedLine && (
+        <p className="opt-shipping-note">
+          Incluye artículos que podrían estar discontinuados; confirmá precio y
+          stock vigente en el comercio.
+        </p>
+      )}
+
       {option.budgetDifferenceArs !== null && (
         <p className="muted-note" style={{ margin: "0.45rem 0 0" }}>
           Diferencia con tu presupuesto:{" "}
@@ -146,7 +158,11 @@ function StoreWinnerCard({
               line.availabilityStatus,
               "optimizer"
             );
-            return (
+            const hasDiscontinuedLine = option.coveredLines.some((l) =>
+    hasPossibleDiscontinuedSuffix(l.matchedTitle)
+  );
+
+  return (
               <div
                 key={`${option.merchantId}-${line.lineId}`}
                 className="opt-line-item"
@@ -162,6 +178,11 @@ function StoreWinnerCard({
                     )}
                     {line.matchKind === "alternativa" && (
                       <span className="badge badge-warn">Alternativa</span>
+                    )}
+                    {hasPossibleDiscontinuedSuffix(line.matchedTitle) && (
+                      <span className="badge badge-warn">
+                        Posible discontinuado
+                      </span>
                     )}
                     {stock && stock.tone === "muted" && (
                       <span>{stock.label} ·</span>

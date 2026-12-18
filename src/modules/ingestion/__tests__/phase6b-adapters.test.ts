@@ -296,6 +296,8 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
         "10|1|102|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1850.00|1850.00|1528.93|20400.00|16859.50|12|1700.00|",
         // Anomalía < $10 ARS (como caso Basualdo 0.87) -> verificacion='no_verificado' + qualityFlags
         "10|1|102|7790070999999|1|YERBA ANOMALA 1 KG|1.00|KG|MARCA X|0.87|0.87|0.72|0|0|1|0|",
+        // Sufijo ERP (z) posible discontinuado -> verificacion='no_verificado' + qualityFlags sin alterar monto
+        "10|1|102|7790060043118|1|LUCCHETTI arroz parboil estuche 1KG. (z)|1.00|KG|LUCCHETTI|312.89|312.89|258.59|3128.90|2585.87|10|312.89|",
         // Sucursal sin longitud (si maxBranchesPerChain=2 también la probamos abajo)
         "10|1|101|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1890.00|1890.00|1561.98|0|0|1|0|",
         "última actualización: 2026-12-18T08:00:00Z",
@@ -409,6 +411,16 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     assert.ok(
       Array.isArray(anomalia.rawData.qualityFlags) &&
         anomalia.rawData.qualityFlags.includes("precio_atipico_bajo")
+    );
+
+    // Sufijo (z) -> verificacion='no_verificado' + possible_discontinued_erp_suffix_z preservando precio real
+    const erpZ = batch.listings.find((l) => l.gtin === "7790060043118");
+    assert.ok(erpZ);
+    assert.equal(erpZ.unitPrice, "312.89");
+    assert.equal(erpZ.verificacion, "no_verificado");
+    assert.ok(
+      Array.isArray(erpZ.rawData.qualityFlags) &&
+        erpZ.rawData.qualityFlags.includes("possible_discontinued_erp_suffix_z")
     );
 
     // EAN-13 compartido entre Mayorista Alfa y Mayorista Beta

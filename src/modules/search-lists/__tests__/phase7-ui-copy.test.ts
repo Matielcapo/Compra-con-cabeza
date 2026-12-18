@@ -14,6 +14,7 @@ import {
   formatShippingBadge,
   formatStoreName,
   formatVolumeTierBadge,
+  hasPossibleDiscontinuedSuffix,
 } from "@/components/formatters";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
 
@@ -121,18 +122,22 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     const mixed = formatProductTitle("Almendras &#8211; 500 g &amp; Miel");
     assert.equal(mixed, "Almendras – 500 g & Miel");
 
-    // Remueve sufijos internos de ERP como (z) / (Z) sin perder info
+    // Conserva (z) visible para transparencia y lo detecta con hasPossibleDiscontinuedSuffix
     assert.equal(
       formatProductTitle("GALLO arroz 00000 l.f. 500 g (z)"),
-      "GALLO arroz 00000 l.f. 500 g"
+      "GALLO arroz 00000 l.f. 500 g (z)"
     );
     assert.equal(
-      formatProductTitle("LUCCHETTI arroz parboil estuche 1KG. (Z)"),
-      "LUCCHETTI arroz parboil estuche 1KG."
+      hasPossibleDiscontinuedSuffix("LUCCHETTI arroz parboil estuche 1KG. (z)"),
+      true
+    );
+    assert.equal(
+      hasPossibleDiscontinuedSuffix("MATARAZZO fid.codito 500 g"),
+      false
     );
   });
 
-  it("computeComparableUnitPrice extrae 500 g en 'GALLO arroz 00000 l.f. 500 g (z)' y devuelve null cuando falta unidad (PQX102)", () => {
+  it("computeComparableUnitPrice extrae 500 g en 'GALLO arroz 00000 l.f. 500 g (z)' y devuelve null cuando falta unidad (PQX102, fid.tallar.15, fid.tallar.7)", () => {
     const gallo = computeComparableUnitPrice({
       price: "1132.18",
       rawTitle: "GALLO arroz 00000 l.f. 500 g (z)",
@@ -141,11 +146,27 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     assert.equal(gallo.baseUnit, "kg");
     assert.equal(gallo.price, 2264.36);
 
-    const noUnit = computeComparableUnitPrice({
-      price: "1500.00",
-      rawTitle: "ARROZ LARGO FINO PQX102",
-    });
-    assert.equal(noUnit, null);
+    assert.equal(
+      computeComparableUnitPrice({
+        price: "1500.00",
+        rawTitle: "ARROZ LARGO FINO PQX102",
+      }),
+      null
+    );
+    assert.equal(
+      computeComparableUnitPrice({
+        price: "460.88",
+        rawTitle: "MATARAZZO fid.tallar.15 (z)",
+      }),
+      null
+    );
+    assert.equal(
+      computeComparableUnitPrice({
+        price: "472.98",
+        rawTitle: "MATARAZZO fid.tallar.7 (z)",
+      }),
+      null
+    );
   });
 
   it("formatArs formatea pesos argentinos sin decimales innecesarios", () => {

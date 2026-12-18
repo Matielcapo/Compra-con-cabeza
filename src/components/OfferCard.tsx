@@ -14,6 +14,7 @@ import {
   formatShippingBadge,
   formatStoreName,
   formatVolumeTierBadge,
+  hasPossibleDiscontinuedSuffix,
 } from "./formatters";
 
 interface OfferCardProps {
@@ -28,6 +29,7 @@ export function OfferCard({
   onAddToList,
 }: OfferCardProps) {
   const displayTitle = formatProductTitle(item.rawTitle);
+  const possibleDiscontinued = hasPossibleDiscontinuedSuffix(item.rawTitle);
   const displayStore = formatStoreName(item.merchant.name);
   const displayBrand = formatBrandName(item.brand);
   const establishmentType = formatEstablishmentType(
@@ -101,6 +103,14 @@ export function OfferCard({
                 }
               >
                 {availability.label}
+              </span>
+            )}
+            {possibleDiscontinued && (
+              <span
+                className="badge badge-warn"
+                title="Artículo marcado con (z) en el listado del comercio; confirmá precio y stock vigente."
+              >
+                Posible discontinuado
               </span>
             )}
             {item.origen === "prueba" && (

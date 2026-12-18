@@ -73,6 +73,7 @@ interface LoadedListingRow {
   readonly origen: DataOrigin;
   readonly verificacion: VerificationStatus;
   readonly availabilityStatus: AvailabilityStatus;
+  readonly hasPossibleDiscontinuedFlag: boolean;
   readonly observedAt: string;
   readonly product: ProductSnapshotForSubstitution | null;
   readonly volumeTiers: readonly RawTierForPricing[];
@@ -603,6 +604,13 @@ export async function optimizeShoppingList(
         ? Number(r.distanceMeters)
         : null;
 
+    const qualityFlags = Array.isArray(r.rawData?.qualityFlags)
+      ? r.rawData.qualityFlags.filter((f): f is string => typeof f === "string")
+      : [];
+    const hasPossibleDiscontinuedFlag =
+      qualityFlags.includes("possible_discontinued_erp_suffix_z") ||
+      /\(z\)\s*$/i.test(r.rawTitle.trim());
+
     return {
       listingId: r.listingId,
       merchantId: r.merchantId,
@@ -624,6 +632,7 @@ export async function optimizeShoppingList(
       origen: r.origen,
       verificacion: r.verificacion,
       availabilityStatus: r.availabilityStatus,
+      hasPossibleDiscontinuedFlag,
       observedAt: r.observedAt.toISOString(),
       product: r.pId
         ? {
@@ -770,6 +779,10 @@ export async function optimizeShoppingList(
 
         if (eligibleExact.length > 0) {
           eligibleExact.sort((a, b) => {
+            // Priorizar publicaciones activas normales por encima de posibles discontinuados (sufijo `(z)`)
+            if (a.hasPossibleDiscontinuedFlag !== b.hasPossibleDiscontinuedFlag) {
+              return a.hasPossibleDiscontinuedFlag ? 1 : -1;
+            }
             const pA = selectVolumeTierForQuantity(
               a.unitPrice,
               safeQty,
@@ -909,11 +922,27 @@ export async function optimizeShoppingList(
       productsSubtotal
     );
 
-    const storeComparisonWarning = shipping.hasUnknownShippingCost
-      ? "Subtotal sin envío confirmado ('No informado'): no se suma como $0 y el costo final puede ser mayor."
-      : shipping.isEstimated
-        ? `Incluye costo de envío estimado (método: ${shipping.estimationMethod}).`
-        : null;
+    const hasPossibleDiscontinuedLine = coveredLines.some((l) =>
+      /\(z\)\s*$/i.test(l.matchedTitle.trim())
+    );
+
+    const warningParts: string[] = [];
+    if (shipping.hasUnknownShippingCost) {
+      warningParts.push(
+        "Subtotal sin envío confirmado ('No informado'): no se suma como $0 y el costo final puede ser mayor."
+      );
+    } else if (shipping.isEstimated) {
+      warningParts.push(
+        `Incluye costo de envío estimado (método: ${shipping.estimationMethod}).`
+      );
+    }
+    if (hasPossibleDiscontinuedLine) {
+      warningParts.push(
+        "Incluye artículos con sufijo (z) que podrían estar discontinuados; confirmá disponibilidad y precio vigente en el comercio."
+      );
+    }
+    const storeComparisonWarning =
+      warningParts.length > 0 ? warningParts.join(" ") : null;
 
     evaluatedStores.push({
       merchantId,

@@ -571,6 +571,9 @@ export function parseSepaChainCsvs(input: {
     if (effectiveUnitPrice < input.minPlausiblePriceArs) {
       qualityFlags.push("precio_atipico_bajo");
     }
+    if (/\(z\)\s*$/i.test(title)) {
+      qualityFlags.push("possible_discontinued_erp_suffix_z");
+    }
 
     const volumeTiers: RawVolumeTierRecord[] = [];
     if (unidadVenta > 1 && bultoWithIva !== null) {
