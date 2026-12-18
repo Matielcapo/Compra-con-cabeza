@@ -29,17 +29,24 @@ export function createPoolConfig(): PoolConfig {
   return {
     connectionString: getDatabaseUrl(),
     max: parsePositiveInt(process.env.DB_POOL_MAX, 10),
-    idleTimeoutMillis: parsePositiveInt(process.env.DB_IDLE_TIMEOUT_MS, 30_000),
+    idleTimeoutMillis: parsePositiveInt(process.env.DB_IDLE_TIMEOUT_MS, 20_000),
     connectionTimeoutMillis: parsePositiveInt(
       process.env.DB_CONNECTION_TIMEOUT_MS,
-      5_000
+      10_000
     ),
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   };
 }
 
 export function getPool(): Pool {
   if (!globalCache.__comparadorPgPool) {
-    globalCache.__comparadorPgPool = new Pool(createPoolConfig());
+    const createdPool = new Pool(createPoolConfig());
+    // Evitar caídas por cierre de conexiones inactivas del pooler (ej. Neon durante ingestas HTTP largas)
+    createdPool.on("error", (err) => {
+      console.warn("[db:pool] Conexión inactiva reiniciada:", err.message);
+    });
+    globalCache.__comparadorPgPool = createdPool;
   }
   return globalCache.__comparadorPgPool;
 }

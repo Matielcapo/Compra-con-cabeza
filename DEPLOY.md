@@ -102,3 +102,20 @@ npm run pricing:mark-stale -- --dry-run --hours=72
 # Ejecución real sobre publicaciones con origen='real'
 npm run pricing:mark-stale -- --hours=72
 ```
+
+### Marcación de desvíos de calidad (`quality:flag-outliers`)
+Detecta y etiqueta (sin borrar ni alterar montos) desvíos extremos entre comercios (`cross_merchant_price_outlier`, `< 40%` o `> 250%` respecto de la mediana de los demás comercios del mismo `product_id`) y precios extremos de un solo comercio (`single_merchant_extreme_low_price`):
+
+```powershell
+npm run quality:flag-outliers -- --dry-run
+npm run quality:flag-outliers
+```
+
+### Automatización diaria con GitHub Actions (`.github/workflows/sync-prices.yml`)
+El repositorio ya incluye el workflow diario (`09:30 UTC` / `06:30 ART` + ejecución manual `workflow_dispatch`) que corre `npm run sync:daily` (ingesta de todas las fuentes activas con tolerancia a fallos por fuente → `quality:flag-outliers` → `pricing:mark-stale --hours=72`).
+
+Para activarlo una vez que vincules un repositorio remoto en GitHub, solo hacen falta **2 pasos**:
+1. Subir la rama `main` al remoto de GitHub (`git remote add origin <url>` y `git push -u origin main`).
+2. En GitHub → **Settings → Secrets and variables → Actions → New repository secret**, crear `DATABASE_URL` con el Connection String de tu base persistente Neon Postgres.
+
+*(También podés dispararlo manualmente desde la pestaña **Actions → Sincronización diaria de precios → Run workflow**.)*

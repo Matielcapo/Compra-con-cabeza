@@ -23,6 +23,18 @@ export {
   type SepaZipConfig,
 } from "./sepa-zip";
 export {
+  filterProductUrls,
+  isPathAllowedByRobots,
+  maybeGunzipBuffer,
+  parseRobotsTxt,
+  parseSitemapXml,
+  SitemapJsonLdAdapter,
+  type ParsedRobotsTxt,
+  type ParsedSitemap,
+  type RobotsRuleEntry,
+  type SitemapJsonLdConfig,
+} from "./sitemap-jsonld";
+export {
   normalizeWooCommerceMinorUnitPrice,
   WooCommerceStoreApiAdapter,
   type WooCommerceStoreApiConfig,

@@ -108,16 +108,19 @@ function capitalizeWord(word: string): string {
 
 /**
  * Formatea precios en formato argentino limpio:
- * omite `,00` cuando es entero (`$ 2.900`) y conserva centavos cuando existen (`$ 748,02`).
+ * por defecto omite `,00` cuando es entero (`$ 2.900`) y conserva centavos cuando existen (`$ 748,02`).
+ * Con `{ alwaysShowCents: true }` fuerza 2 decimales consistentes (útil en tablas comparativas).
  */
 export function formatArs(
   value: string | number | null | undefined,
-  currency = "ARS"
+  currency = "ARS",
+  options?: { readonly alwaysShowCents?: boolean }
 ): string {
   if (value === null || value === undefined) return "A consultar";
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return "A consultar";
-  const hasCents = Math.abs(Math.round(num * 100) % 100) > 0;
+  const hasCents =
+    Boolean(options?.alwaysShowCents) || Math.abs(Math.round(num * 100) % 100) > 0;
   const prefix = currency === "ARS" ? "$" : currency;
   return `${prefix} ${num.toLocaleString("es-AR", {
     minimumFractionDigits: hasCents ? 2 : 0,
@@ -473,7 +476,7 @@ export function formatMissingReason(
     case "fuera_de_filtro":
       return "Fuera de tus filtros";
     case "sin_publicacion":
-      return "No lo vende";
+      return "No encontrado";
   }
 }
 

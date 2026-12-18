@@ -18,10 +18,12 @@
     "phase4:verify": "tsx src/modules/optimizer/verify-phase4.ts",
     "phase5:verify": "tsx src/modules/optimizer/verify-phase5.ts",
     "pricing:mark-stale": "tsx src/modules/pricing-history/mark-stale-cli.ts",
+    "quality:flag-outliers": "tsx src/modules/pricing-history/flag-outliers-cli.ts",
     "sources:list": "tsx src/modules/ingestion/cli.ts list",
     "sources:register": "tsx src/modules/ingestion/cli.ts register",
     "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run",
-    "ingestion:run-all": "tsx src/modules/ingestion/cli.ts run-all"
+    "ingestion:run-all": "tsx src/modules/ingestion/cli.ts run-all",
+    "sync:daily": "tsx src/modules/ingestion/daily-sync.ts"
   },
   "dependencies": {
     "adm-zip": "^0.6.1",

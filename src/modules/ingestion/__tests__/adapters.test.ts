@@ -366,7 +366,7 @@ describe("Adaptadores de ingesta y registro extensible (Fase 2)", () => {
   it("permite enchufar un nuevo adaptador de protocolo sin modificar módulos centrales", async () => {
     const registry = createDefaultConnectorRegistry();
     const initialCount = registry.list().length;
-    assert.equal(initialCount, 5);
+    assert.equal(initialCount, 6);
 
     const customAdapter: ConnectorAdapter<{ readonly origen: "prueba" }> = {
       metadata: {

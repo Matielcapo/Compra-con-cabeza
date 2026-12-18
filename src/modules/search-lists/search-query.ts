@@ -19,6 +19,11 @@ import {
 } from "@/modules/geo-shipping";
 
 import {
+  ACCESSORY_TITLE_PREFIX_REGEX,
+  buildExpandedSpanishTsQuery,
+  extractPrimaryRankingTerm,
+} from "./fts-query";
+import {
   DISCONTINUED_ERP_Z_FLAG,
   groupSearchItemsByProduct,
 } from "./group-products";
@@ -151,11 +156,16 @@ function buildWhereClause(
   }
 
   // Búsqueda abierta con PostgreSQL Full Text Search en español (listings + products)
+  // con expansión segura de abreviaturas frecuentes de catálogos mayoristas (ej. fideos <-> fid).
   if (omitFilter !== "q" && filters.q.length > 0) {
+    const expandedTsQuery = buildExpandedSpanishTsQuery(filters.q);
+    const tsQuerySql = expandedTsQuery
+      ? sql`to_tsquery(${FTS_SPANISH_CONFIG}, ${expandedTsQuery})`
+      : sql`websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})`;
     conditions.push(
       sql`(
-        ${listings.searchVector} @@ websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})
-        OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q}))
+        ${listings.searchVector} @@ ${tsQuerySql}
+        OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ ${tsQuerySql})
       )`
     );
   }
@@ -484,11 +494,35 @@ export async function searchListings(
     };
   }
 
+  const expandedForRank =
+    filters.q.length > 0 ? buildExpandedSpanishTsQuery(filters.q) : null;
+  const rankTsQuerySql = expandedForRank
+    ? sql`to_tsquery(${FTS_SPANISH_CONFIG}, ${expandedForRank})`
+    : sql`websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})`;
+  const rankingTerm =
+    filters.q.length > 0
+      ? extractPrimaryRankingTerm(filters.q)
+      : { primaryTerm: null, penalizeAccessories: false };
+
   const rankExpr =
     filters.q.length > 0
-      ? sql<number>`GREATEST(
-          ts_rank_cd(${listings.searchVector}, websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})),
-          COALESCE(ts_rank_cd(${products.searchVector}, websearch_to_tsquery(${FTS_SPANISH_CONFIG}, ${filters.q})), 0)
+      ? sql<number>`(
+          GREATEST(
+            ts_rank_cd(${listings.searchVector}, ${rankTsQuerySql}),
+            COALESCE(ts_rank_cd(${products.searchVector}, ${rankTsQuerySql}), 0)
+          )
+          + CASE
+              WHEN ${rankingTerm.primaryTerm !== null}
+                AND translate(lower(btrim(${listings.rawTitle})), 'áéíóúüñ', 'aeiouun') LIKE ${(rankingTerm.primaryTerm ?? "") + "%"}
+              THEN 0.5
+              ELSE 0
+            END
+          - CASE
+              WHEN ${rankingTerm.penalizeAccessories}
+                AND translate(lower(btrim(${listings.rawTitle})), 'áéíóúüñ', 'aeiouun') ~ ${ACCESSORY_TITLE_PREFIX_REGEX}
+              THEN 0.35
+              ELSE 0
+            END
         )`
       : sql<number>`0`;
 

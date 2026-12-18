@@ -11,6 +11,11 @@ export interface RequestedListLine {
 
 export * from "./types";
 export {
+  ACCESSORY_TITLE_PREFIX_REGEX,
+  buildExpandedSpanishTsQuery,
+  extractPrimaryRankingTerm,
+} from "./fts-query";
+export {
   computeComparableUnitPrice,
   isNonConsumableContainerTitle,
 } from "./unit-price";

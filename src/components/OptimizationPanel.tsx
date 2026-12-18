@@ -40,9 +40,26 @@ interface OptimizationPanelProps {
   readonly onClose: () => void;
 }
 
-function formatSignedDelta(amount: number): string {
-  const sign = amount > 0 ? "+" : amount < 0 ? "-" : "";
-  return `${sign}${formatArs(Math.abs(amount))}`;
+function formatBudgetDifferenceCopy(
+  budgetDifferenceArs: number,
+  coveredLinesCount: number,
+  totalLinesCount: number
+): string {
+  const absFormatted = formatArs(Math.abs(budgetDifferenceArs), "ARS", {
+    alwaysShowCents: true,
+  });
+  const isPartial = coveredLinesCount < totalLinesCount;
+  const partialSuffix = isPartial
+    ? ` (solo por ${coveredLinesCount} de ${totalLinesCount} productos)`
+    : "";
+
+  if (budgetDifferenceArs < -0.005) {
+    return `${absFormatted} por debajo del presupuesto${partialSuffix}`;
+  }
+  if (budgetDifferenceArs > 0.005) {
+    return `${absFormatted} por encima del presupuesto${partialSuffix}`;
+  }
+  return `Exacto según tu presupuesto${partialSuffix}`;
 }
 
 function StoreWinnerCard({
@@ -69,12 +86,15 @@ function StoreWinnerCard({
   });
 
   const displayTotal = option.hasUnknownShippingCost
-    ? formatArs(option.productsSubtotal)
-    : formatArs(option.confirmedTotalCost);
+    ? formatArs(option.productsSubtotal, "ARS", { alwaysShowCents: true })
+    : formatArs(option.confirmedTotalCost, "ARS", { alwaysShowCents: true });
 
   const hasDiscontinuedLine = option.coveredLines.some((l) =>
     hasPossibleDiscontinuedSuffix(l.matchedTitle)
   );
+  const allLinesUnknownStock =
+    option.coveredLines.length > 0 &&
+    option.coveredLines.every((l) => l.availabilityStatus === "desconocido");
 
   return (
     <div className="opt-store-card">
@@ -132,8 +152,13 @@ function StoreWinnerCard({
 
       {option.budgetDifferenceArs !== null && (
         <p className="muted-note" style={{ margin: "0.45rem 0 0" }}>
-          Diferencia con tu presupuesto:{" "}
-          <strong>{formatSignedDelta(option.budgetDifferenceArs)}</strong>
+          <strong>
+            {formatBudgetDifferenceCopy(
+              option.budgetDifferenceArs,
+              option.coveredLinesCount,
+              option.totalLinesCount
+            )}
+          </strong>
         </p>
       )}
 
@@ -147,6 +172,12 @@ function StoreWinnerCard({
           )
         </summary>
 
+        {allLinesUnknownStock && (
+          <p className="muted-note" style={{ margin: "0.5rem 0 0.25rem", fontSize: "0.78rem" }}>
+            Stock a consultar en el comercio para los productos incluidos.
+          </p>
+        )}
+
         <div className="opt-lines-list">
           {option.coveredLines.map((line) => {
             const freshness = formatFreshness(
@@ -154,15 +185,11 @@ function StoreWinnerCard({
               line.sourceName,
               line.verificacion
             );
-            const stock = formatAvailabilityLabel(
-              line.availabilityStatus,
-              "optimizer"
-            );
-            const hasDiscontinuedLine = option.coveredLines.some((l) =>
-    hasPossibleDiscontinuedSuffix(l.matchedTitle)
-  );
+            const stock = allLinesUnknownStock
+              ? null
+              : formatAvailabilityLabel(line.availabilityStatus, "optimizer");
 
-  return (
+            return (
               <div
                 key={`${option.merchantId}-${line.lineId}`}
                 className="opt-line-item"
@@ -309,7 +336,11 @@ function SubstitutionGroupSection({
                             : "var(--text-muted)",
                       }}
                     >
-                      {formatSignedDelta(cand.priceDelta.lineTotalDiffArs)}
+                      {cand.priceDelta.lineTotalDiffArs > 0
+                        ? `+${formatArs(cand.priceDelta.lineTotalDiffArs)}`
+                        : cand.priceDelta.lineTotalDiffArs < 0
+                          ? `-${formatArs(Math.abs(cand.priceDelta.lineTotalDiffArs))}`
+                          : formatArs(0)}
                     </div>
                   )}
                 </div>
@@ -442,18 +473,33 @@ export function OptimizationPanel({
           {/* Mensajes cuando ningún comercio cumple todo */}
           {result.blockingDiagnostics.length > 0 && (
             <div className="diagnostic-box" style={{ marginTop: "0.75rem" }}>
-              {result.blockingDiagnostics.map((diag, idx) => (
-                <div
-                  key={`${diag.code}-${idx}`}
-                  style={{ fontSize: "0.86rem", fontWeight: 500 }}
-                >
-                  {formatBlockingDiagnostic(
-                    diag,
-                    result.config.minCoveragePct,
-                    result.config.budgetAmountArs
-                  )}
+              {result.blockingDiagnostics
+                .filter(
+                  (diag) =>
+                    !(
+                      diag.code === "min_coverage_not_met" &&
+                      !result.bestCostOption &&
+                      result.highestCoverageOption
+                    )
+                )
+                .map((diag, idx) => (
+                  <div
+                    key={`${diag.code}-${idx}`}
+                    style={{ fontSize: "0.86rem", fontWeight: 500 }}
+                  >
+                    {formatBlockingDiagnostic(
+                      diag,
+                      result.config.minCoveragePct,
+                      result.config.budgetAmountArs
+                    )}
+                  </div>
+                ))}
+              {!result.bestCostOption && result.highestCoverageOption && (
+                <div style={{ fontSize: "0.86rem", fontWeight: 500 }}>
+                  Ningún comercio cubre el {result.config.minCoveragePct}% de tu
+                  lista; mostramos el más completo.
                 </div>
-              ))}
+              )}
             </div>
           )}
 
@@ -523,8 +569,12 @@ export function OptimizationPanel({
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <strong>
                             {st.hasUnknownShippingCost
-                              ? formatArs(st.productsSubtotal)
-                              : formatArs(st.confirmedTotalCost)}
+                              ? formatArs(st.productsSubtotal, "ARS", {
+                                  alwaysShowCents: true,
+                                })
+                              : formatArs(st.confirmedTotalCost, "ARS", {
+                                  alwaysShowCents: true,
+                                })}
                           </strong>
                           {st.hasUnknownShippingCost && (
                             <span

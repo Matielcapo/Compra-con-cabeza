@@ -21,6 +21,7 @@ import {
 } from "@/modules/db";
 import { validateGeoRadius } from "@/modules/geo-shipping";
 import { PENDING_CLASSIFICATION_FILTER_VALUE } from "@/modules/search-lists/types";
+import { buildExpandedSpanishTsQuery } from "@/modules/search-lists/fts-query";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
 
 import {
@@ -336,6 +337,11 @@ export async function optimizeShoppingList(
       continue;
     }
 
+    const expandedTsQuery = buildExpandedSpanishTsQuery(queryText);
+    const tsQuerySql = expandedTsQuery
+      ? sql`to_tsquery(${FTS_SPANISH_CONFIG}, ${expandedTsQuery})`
+      : sql`plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})`;
+
     const matchedRows = await executor
       .select({ id: listings.id })
       .from(listings)
@@ -345,8 +351,8 @@ export async function optimizeShoppingList(
         and(
           whereClause,
           sql`(
-            ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})
-            OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText}))
+            ${listings.searchVector} @@ ${tsQuerySql}
+            OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ ${tsQuerySql})
           )`
         )
       )

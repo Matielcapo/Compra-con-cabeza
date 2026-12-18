@@ -12,6 +12,7 @@ import {
   PublicApiAdapter,
   SchemaOrgJsonLdAdapter,
   SepaZipAdapter,
+  SitemapJsonLdAdapter,
   StructuredFeedAdapter,
   WooCommerceStoreApiAdapter,
 } from "./adapters";
@@ -81,6 +82,7 @@ export function createDefaultConnectorRegistry(deps?: {
   registry.register(new PublicApiAdapter(deps));
   registry.register(new SepaZipAdapter(deps));
   registry.register(new WooCommerceStoreApiAdapter(deps));
+  registry.register(new SitemapJsonLdAdapter(deps));
   return registry;
 }
 

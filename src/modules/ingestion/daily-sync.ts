@@ -1,0 +1,159 @@
+import "dotenv/config";
+
+import { closePool, db } from "@/modules/db";
+import {
+  DEFAULT_STALE_THRESHOLD_HOURS,
+  flagQualityOutliers,
+  markStaleListings,
+} from "@/modules/pricing-history";
+
+import {
+  createDefaultConnectorRegistry,
+  DbSourceRegistry,
+  IngestionRunner,
+  syncConnectorsToDb,
+} from "./index";
+
+interface SourceSyncLog {
+  readonly sourceId: string;
+  readonly sourceName: string;
+  readonly connectorKey: string;
+  readonly ok: boolean;
+  readonly durationMs: number;
+  readonly listingsInserted?: number;
+  readonly listingsUpdated?: number;
+  readonly listingsSkipped?: number;
+  readonly listingsFailed?: number;
+  readonly priceHistoryRecorded?: number;
+  readonly errorsCount?: number;
+  readonly error?: string;
+}
+
+function parseArgs(argv: readonly string[]): {
+  readonly dryRun: boolean;
+  readonly skipIngestion: boolean;
+  readonly staleHours: number;
+} {
+  let dryRun = false;
+  let skipIngestion = false;
+  let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
+
+  for (const arg of argv) {
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--skip-ingestion") {
+      skipIngestion = true;
+    } else if (arg.startsWith("--hours=")) {
+      const parsed = Number(arg.slice("--hours=".length));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        staleHours = parsed;
+      }
+    }
+  }
+
+  return { dryRun, skipIngestion, staleHours };
+}
+
+async function main(): Promise<void> {
+  const startedAt = new Date();
+  const args = parseArgs(process.argv.slice(2));
+  const connectorRegistry = createDefaultConnectorRegistry();
+  const sourceRegistry = new DbSourceRegistry(db, connectorRegistry);
+
+  if (!args.dryRun) {
+    await syncConnectorsToDb(db, connectorRegistry);
+  }
+
+  const activeSources = await sourceRegistry.listActive();
+  const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
+  const sourceLogs: SourceSyncLog[] = [];
+
+  if (!args.skipIngestion && !args.dryRun) {
+    for (const source of activeSources) {
+      const t0 = Date.now();
+      try {
+        const report = await runner.runSource(source.id);
+        sourceLogs.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          connectorKey: source.connectorKey,
+          ok: true,
+          durationMs: Date.now() - t0,
+          listingsInserted: report.listingsInserted,
+          listingsUpdated: report.listingsUpdated,
+          listingsSkipped: report.listingsSkipped,
+          listingsFailed: report.listingsFailed,
+          priceHistoryRecorded: report.priceHistoryRecorded,
+          errorsCount: report.errors.length,
+        });
+      } catch (err: unknown) {
+        sourceLogs.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          connectorKey: source.connectorKey,
+          ok: false,
+          durationMs: Date.now() - t0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  // Paso 2: Marcación no destructiva de desvíos de calidad
+  const outliers = await flagQualityOutliers(db, {
+    origen: "real",
+    dryRun: args.dryRun,
+  });
+
+  // Paso 3: Política de obsolescencia (> 72 h -> verificacion = 'desactualizado')
+  const staleness = await markStaleListings(db, {
+    thresholdHours: args.staleHours,
+    origen: "real",
+    dryRun: args.dryRun,
+  });
+
+  const failedSources = sourceLogs.filter((l) => !l.ok);
+  const summary = {
+    action: "sync:daily",
+    dryRun: args.dryRun,
+    startedAt: startedAt.toISOString(),
+    finishedAt: new Date().toISOString(),
+    totalDurationMs: Date.now() - startedAt.getTime(),
+    activeSourcesCount: activeSources.length,
+    sourcesSucceeded: sourceLogs.filter((l) => l.ok).length,
+    sourcesFailed: failedSources.length,
+    sources: sourceLogs,
+    qualityOutliers: {
+      crossMerchantDetected: outliers.crossMerchantOutliers.length,
+      crossMerchantUpdated: outliers.crossMerchantUpdatedCount,
+      singleMerchantDetected: outliers.singleMerchantLowPrices.length,
+      singleMerchantUpdated: outliers.singleMerchantUpdatedCount,
+    },
+    staleness: {
+      thresholdHours: staleness.thresholdHours,
+      matchedCount: staleness.matchedCount,
+      updatedCount: staleness.updatedCount,
+    },
+  };
+
+  console.log(JSON.stringify(summary, null, 2));
+
+  // Solo fallar el workflow si existían fuentes activas y TODAS fallaron
+  if (
+    !args.dryRun &&
+    !args.skipIngestion &&
+    activeSources.length > 0 &&
+    failedSources.length === activeSources.length
+  ) {
+    process.exitCode = 1;
+  }
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error("[sync:daily] Error fatal:", error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await closePool();
+  });

@@ -451,14 +451,41 @@ export function parseSepaChainCsvs(input: {
     };
   }
 
-  // Priorizar sucursales con coordenadas válidas y en CABA (`AR-C`) / AMBA
+  // Contar cuántas filas de productos tiene cada sucursal para preferir bocas completas en CABA
+  const productCountByBranchId = new Map<string, number>();
+  for (const row of productosRows) {
+    const bid = row.id_sucursal || "";
+    if (!bid) continue;
+    productCountByBranchId.set(bid, (productCountByBranchId.get(bid) ?? 0) + 1);
+  }
+
+  // Priorizar sucursales con coordenadas válidas, luego CABA (`AR-C`) ordenando por surtido DESC
+  // (para preferir mayorista completo en CABA sobre sucursal express), y en `AR-B` priorizar
+  // cercanía al centro de CABA (Obelisco: -34.6037, -58.3816) para preferir primer cordón AMBA.
+  const CABA_CENTER_LAT = -34.6037;
+  const CABA_CENTER_LNG = -58.3816;
+  const approxDistSqToCaba = (
+    coords: { readonly lat: number; readonly lng: number } | null
+  ): number => {
+    if (!coords) return Number.POSITIVE_INFINITY;
+    const dLat = coords.lat - CABA_CENTER_LAT;
+    const dLng = (coords.lng - CABA_CENTER_LNG) * 0.82;
+    return dLat * dLat + dLng * dLng;
+  };
+
   const sortedBranches = [...ambaBranchesRaw].sort((a, b) => {
     const aHasCoords = a.coords ? 1 : 0;
     const bHasCoords = b.coords ? 1 : 0;
     if (aHasCoords !== bHasCoords) return bHasCoords - aHasCoords;
     const aCaba = (a.raw.sucursales_provincia ?? "").toUpperCase() === "AR-C" ? 1 : 0;
     const bCaba = (b.raw.sucursales_provincia ?? "").toUpperCase() === "AR-C" ? 1 : 0;
-    return bCaba - aCaba;
+    if (aCaba !== bCaba) return bCaba - aCaba;
+    if (aCaba === 1 && bCaba === 1) {
+      const aCount = productCountByBranchId.get(a.idSucursal) ?? 0;
+      const bCount = productCountByBranchId.get(b.idSucursal) ?? 0;
+      if (aCount !== bCount) return bCount - aCount;
+    }
+    return approxDistSqToCaba(a.coords) - approxDistSqToCaba(b.coords);
   });
 
   const selectedBranchesRaw = sortedBranches.slice(

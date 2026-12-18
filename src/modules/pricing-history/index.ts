@@ -20,3 +20,17 @@ export {
   type MarkStaleListingsResult,
   type StalenessDbExecutor,
 } from "./staleness";
+
+export {
+  CROSS_MERCHANT_OUTLIER_FLAG,
+  detectCrossMerchantPriceOutliers,
+  detectSingleMerchantExtremeLowPrices,
+  flagQualityOutliers,
+  SINGLE_MERCHANT_LOW_PRICE_FLAG,
+  type DetectedCrossMerchantOutlier,
+  type DetectedSingleMerchantLowPrice,
+  type FlagQualityOutliersOptions,
+  type FlagQualityOutliersResult,
+  type OutlierCandidateRow,
+  type QualityDbExecutor,
+} from "./quality-outliers";

@@ -128,6 +128,35 @@ function normalizePriceComparable(value: string): string {
   return Number.isFinite(num) ? num.toFixed(2) : value.trim();
 }
 
+/**
+ * Determina si una actualización sobre una publicación existente amerita insertar
+ * una nueva observación en `price_history`.
+ * Solo registra historial cuando cambió el precio, la moneda, la disponibilidad o
+ * el estado de verificación — nunca duplica filas si solo se refrescó `observed_at`.
+ */
+export function shouldRecordPriceHistoryOnUpdate(
+  existing: {
+    readonly unitPrice: string;
+    readonly currency: string;
+    readonly verificacion: VerificationStatus;
+    readonly availabilityStatus: AvailabilityStatus;
+  },
+  next: {
+    readonly unitPrice: string;
+    readonly currency: string;
+    readonly verificacion: VerificationStatus;
+    readonly availabilityStatus: AvailabilityStatus;
+  }
+): boolean {
+  return (
+    normalizePriceComparable(existing.unitPrice) !==
+      normalizePriceComparable(next.unitPrice) ||
+    existing.currency !== next.currency ||
+    existing.verificacion !== next.verificacion ||
+    existing.availabilityStatus !== next.availabilityStatus
+  );
+}
+
 function buildBranchIdentityKey(params: {
   readonly name?: string | null;
   readonly addressLine?: string | null;
@@ -763,6 +792,10 @@ export class IngestionRunner {
     const ftsMatchCache = new Map<string, string | null>();
     const toInsert: PreparedListingWork[] = [];
     const toUpdateFull: PreparedListingWork[] = [];
+    const toRefreshObservedAtByIso = new Map<
+      string,
+      { readonly observedAt: Date; readonly ids: string[] }
+    >();
     const toTouchOnlyIds: string[] = [];
 
     for (const entry of validatedEntries) {
@@ -819,20 +852,26 @@ export class IngestionRunner {
         if (!existing) {
           toInsert.push(work);
         } else {
-          const hasChanged =
-            normalizePriceComparable(existing.unitPrice) !==
-              normalizePriceComparable(data.unitPrice) ||
-            existing.currency !== data.currency ||
-            existing.verificacion !== data.verificacion ||
-            existing.availabilityStatus !== data.availabilityStatus ||
-            existing.observedAt.getTime() !== data.observedAt.getTime() ||
+          const coreOrMetaChanged =
+            shouldRecordPriceHistoryOnUpdate(existing, data) ||
             existing.rawTitle !== data.rawTitle ||
             existing.productId !== productId ||
             existing.merchantBranchId !== merchantBranchId ||
             existing.sourceUrl !== data.sourceUrl;
 
-          if (hasChanged) {
+          if (coreOrMetaChanged) {
             toUpdateFull.push(work);
+          } else if (existing.observedAt.getTime() !== data.observedAt.getTime()) {
+            const isoKey = data.observedAt.toISOString();
+            const bucket = toRefreshObservedAtByIso.get(isoKey);
+            if (bucket) {
+              bucket.ids.push(existing.id);
+            } else {
+              toRefreshObservedAtByIso.set(isoKey, {
+                observedAt: data.observedAt,
+                ids: [existing.id],
+              });
+            }
           } else {
             toTouchOnlyIds.push(existing.id);
           }
@@ -1047,14 +1086,12 @@ export class IngestionRunner {
 
         listingsUpdated += 1;
 
-        const observationChanged =
-          normalizePriceComparable(existing.unitPrice) !==
-            normalizePriceComparable(work.data.unitPrice) ||
-          existing.verificacion !== work.data.verificacion ||
-          existing.availabilityStatus !== work.data.availabilityStatus ||
-          existing.observedAt.getTime() !== work.data.observedAt.getTime();
+        const historyChanged = shouldRecordPriceHistoryOnUpdate(
+          existing,
+          work.data
+        );
 
-        if (observationChanged) {
+        if (historyChanged) {
           pendingHistoryRows.push({
             listingId: existing.id,
             productId: work.productId,
@@ -1088,7 +1125,24 @@ export class IngestionRunner {
       }
     }
 
-    // 7C. Actualizar fetchedAt en bloque para publicaciones sin cambios (re-ejecución idempotente rápida)
+    // 7C. Refrescar observedAt y fetchedAt en bloque cuando precio/stock/verificación no cambiaron
+    //     (sin insertar filas duplicadas en `price_history`).
+    for (const bucket of toRefreshObservedAtByIso.values()) {
+      for (const idChunk of chunkArray(bucket.ids, AUX_INSERT_CHUNK_SIZE)) {
+        await this.executor
+          .update(listings)
+          .set({
+            observedAt: bucket.observedAt,
+            fetchedAt: batch.fetchedAt,
+            isActive: true,
+            updatedAt: now,
+          })
+          .where(inArray(listings.id, idChunk));
+      }
+      listingsUpdated += bucket.ids.length;
+    }
+
+    // 7D. Actualizar fetchedAt en bloque para publicaciones sin cambios (re-ejecución idempotente rápida)
     if (toTouchOnlyIds.length > 0) {
       for (const idChunk of chunkArray(toTouchOnlyIds, AUX_INSERT_CHUNK_SIZE)) {
         await this.executor

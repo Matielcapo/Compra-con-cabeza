@@ -32,9 +32,11 @@ export function OfferCard({
   const displayTitle = formatProductTitle(item.rawTitle);
   const possibleDiscontinued = hasPossibleDiscontinuedSuffix(item.rawTitle);
   const showPerUnitSuffix = isUnitPriceInsidePackTitle(item.rawTitle);
-  const hasLowPriceAnomaly = (item.qualityFlags ?? []).includes(
-    "precio_atipico_bajo"
-  );
+  const itemFlags = item.qualityFlags ?? [];
+  const hasLowPriceAnomaly =
+    itemFlags.includes("precio_atipico_bajo") ||
+    itemFlags.includes("single_merchant_extreme_low_price") ||
+    itemFlags.includes("cross_merchant_price_outlier");
   const displayStore = formatStoreName(item.merchant.name);
   const displayBrand = formatBrandName(item.brand);
   const establishmentType = formatEstablishmentType(

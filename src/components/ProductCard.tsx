@@ -48,9 +48,11 @@ export function ProductCard({
 
   const hasDemoOffer = group.offers.some((o) => o.origen === "prueba");
   const showPerUnitSuffix = isUnitPriceInsidePackTitle(group.title);
-  const hasLowPriceAnomaly = (group.offers[0]?.qualityFlags ?? []).includes(
-    "precio_atipico_bajo"
-  );
+  const firstOfferFlags = group.offers[0]?.qualityFlags ?? [];
+  const hasLowPriceAnomaly =
+    firstOfferFlags.includes("precio_atipico_bajo") ||
+    firstOfferFlags.includes("single_merchant_extreme_low_price") ||
+    firstOfferFlags.includes("cross_merchant_price_outlier");
 
   return (
     <article className="offer-card product-card">
@@ -165,9 +167,11 @@ export function ProductCard({
               offer.rawTitle
             );
             const offerPerUnit = isUnitPriceInsidePackTitle(offer.rawTitle);
-            const offerLowPriceAnomaly = (offer.qualityFlags ?? []).includes(
-              "precio_atipico_bajo"
-            );
+            const offerFlags = offer.qualityFlags ?? [];
+            const offerLowPriceAnomaly =
+              offerFlags.includes("precio_atipico_bajo") ||
+              offerFlags.includes("single_merchant_extreme_low_price") ||
+              offerFlags.includes("cross_merchant_price_outlier");
 
             return (
               <div key={offer.id} className="product-offer-row">
