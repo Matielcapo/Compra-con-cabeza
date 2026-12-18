@@ -40,6 +40,7 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
 interface FiltersPanelProps {
   readonly filters: UiFiltersState;
   readonly facets: FacetsResponse | null;
+  readonly loadingFacets?: boolean;
   readonly onChange: (next: UiFiltersState) => void;
   readonly onResetAll: () => void;
 }
@@ -53,6 +54,7 @@ function toggleInList(list: readonly string[], value: string): string[] {
 export function FiltersPanel({
   filters,
   facets,
+  loadingFacets = false,
   onChange,
   onResetAll,
 }: FiltersPanelProps) {
@@ -232,7 +234,11 @@ export function FiltersPanel({
       {/* Comercios */}
       <div className="filter-group">
         <span className="field-label">Comercios</span>
-        {!facets || facets.merchants.length === 0 ? (
+        {loadingFacets || !facets ? (
+          <p className="muted-note" style={{ margin: 0 }}>
+            Cargando comercios...
+          </p>
+        ) : facets.merchants.length === 0 ? (
           <p className="muted-note" style={{ margin: 0 }}>
             Sin comercios disponibles.
           </p>

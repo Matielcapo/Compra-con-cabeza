@@ -28,6 +28,7 @@ export {
   maybeGunzipBuffer,
   parseRobotsTxt,
   parseSitemapXml,
+  prioritizeSitemapUrls,
   SitemapJsonLdAdapter,
   type ParsedRobotsTxt,
   type ParsedSitemap,

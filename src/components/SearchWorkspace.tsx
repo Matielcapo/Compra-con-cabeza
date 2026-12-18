@@ -71,15 +71,16 @@ export function SearchWorkspace() {
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   const [filters, setFilters] = useState<UiFiltersState>(INITIAL_UI_FILTERS);
-  const [sort, setSort] = useState<SearchSortOption>("precio_asc");
+  const [sort, setSort] = useState<SearchSortOption>("relevancia");
   const [viewMode, setViewMode] = useState<SearchGroupByOption>("product");
   const [location, setLocation] = useState<LocationFilter | null>(null);
 
   const [facets, setFacets] = useState<FacetsResponse | null>(null);
+  const [loadingFacets, setLoadingFacets] = useState(true);
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(
     null
   );
-  const [loadingSearch, setLoadingSearch] = useState(false);
+  const [loadingSearch, setLoadingSearch] = useState(true);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [historyItem, setHistoryItem] = useState<SearchResultItem | null>(null);
 
@@ -159,7 +160,10 @@ export function SearchWorkspace() {
       .then((data: FacetsResponse | null) => {
         if (data) setFacets(data);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingFacets(false);
+      });
 
     return () => controller.abort();
   }, []);
@@ -592,6 +596,7 @@ export function SearchWorkspace() {
         <FiltersPanel
           filters={filters}
           facets={facets}
+          loadingFacets={loadingFacets}
           onChange={setFilters}
           onResetAll={() => {
             setFilters(INITIAL_UI_FILTERS);
@@ -603,8 +608,8 @@ export function SearchWorkspace() {
           <div className="results-toolbar">
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <strong>
-                {loadingSearch
-                  ? "Buscando..."
+                {loadingSearch || !searchResponse
+                  ? "Cargando productos..."
                   : `${totalResults.toLocaleString("es-AR")} ${
                       totalResults === 1 ? "producto" : "productos"
                     }`}

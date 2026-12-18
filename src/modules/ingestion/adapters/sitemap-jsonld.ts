@@ -55,6 +55,13 @@ export interface SitemapJsonLdConfig extends SourceConfig {
   readonly merchantFallbackName?: string;
   readonly merchantFallbackExternalRef?: string;
   readonly merchantFallbackTypeHint?: string;
+  /**
+   * URLs ya conocidas como `no_disponible` en DB (inyectadas en memoria por `IngestionRunner`).
+   * Se depriorizan para no consumir todo `maxUrlsPerRun` en agotados viejos, reservando
+   * como máximo `outOfStockRecheckRatio` (default 20%) para re-verificación periódica.
+   */
+  readonly knownOutOfStockUrls?: readonly string[];
+  readonly outOfStockRecheckRatio?: number;
 }
 
 export interface RobotsRuleEntry {
@@ -267,8 +274,62 @@ function compileRegexList(patterns?: readonly string[]): RegExp[] {
 }
 
 /**
+ * Prioriza URLs nuevas o activas por sobre URLs ya conocidas como `no_disponible`,
+ * reservando como máximo una cuota minoritaria (`outOfStockRecheckRatio`, default 20%)
+ * para re-verificar periódicamente productos agotados sin desperdiciar `maxUrlsPerRun`.
+ */
+export function prioritizeSitemapUrls(
+  urls: readonly string[],
+  options: {
+    readonly knownOutOfStockUrls?: readonly string[];
+    readonly maxUrls: number;
+    readonly outOfStockRecheckRatio?: number;
+  }
+): { readonly selected: string[]; readonly deferredOutOfStock: number } {
+  const maxUrls = Math.max(1, options.maxUrls);
+  const knownOos = new Set(
+    (options.knownOutOfStockUrls ?? []).map((u) => u.trim()).filter(Boolean)
+  );
+  if (knownOos.size === 0) {
+    return { selected: urls.slice(0, maxUrls), deferredOutOfStock: 0 };
+  }
+
+  const ratio = Math.min(Math.max(options.outOfStockRecheckRatio ?? 0.2, 0), 1);
+  const freshOrActive: string[] = [];
+  const oldOos: string[] = [];
+
+  for (const url of urls) {
+    if (knownOos.has(url)) {
+      oldOos.push(url);
+    } else {
+      freshOrActive.push(url);
+    }
+  }
+
+  const maxOosRecheck = Math.floor(maxUrls * ratio);
+  const oosToCheck = oldOos.slice(0, maxOosRecheck);
+  const freshBudget = maxUrls - oosToCheck.length;
+  const freshSelected = freshOrActive.slice(0, freshBudget);
+
+  // Si sobran lugares porque no había suficientes URLs nuevas, completar con agotadas restantes
+  const remainingSlots = maxUrls - freshSelected.length - oosToCheck.length;
+  const extraOos =
+    remainingSlots > 0
+      ? oldOos.slice(oosToCheck.length, oosToCheck.length + remainingSlots)
+      : [];
+
+  const selected = [...freshSelected, ...oosToCheck, ...extraOos];
+  const deferredOutOfStock = Math.max(
+    0,
+    oldOos.length - (oosToCheck.length + extraOos.length)
+  );
+  return { selected, deferredOutOfStock };
+}
+
+/**
  * Filtra y acota URLs de producto descubiertas en un sitemap aplicando
- * `includePatterns`, `excludePatterns`, validación SSRF y `robots.txt`.
+ * `includePatterns`, `excludePatterns`, validación SSRF, `robots.txt` y priorización
+ * frente a URLs ya conocidas como `no_disponible`.
  */
 export function filterProductUrls(
   urls: readonly string[],
@@ -277,21 +338,28 @@ export function filterProductUrls(
     readonly excludePatterns?: readonly string[];
     readonly robots?: ParsedRobotsTxt | null;
     readonly maxUrls?: number;
+    readonly knownOutOfStockUrls?: readonly string[];
+    readonly outOfStockRecheckRatio?: number;
   }
-): { readonly allowed: string[]; readonly skippedByRobots: number } {
+): { readonly allowed: string[]; readonly skippedByRobots: number; readonly deferredOutOfStock: number } {
   const includeRegexes = compileRegexList(options.includePatterns);
   const excludeRegexes = compileRegexList(options.excludePatterns);
   const maxUrls = Math.min(
     Math.max(1, options.maxUrls ?? DEFAULT_MAX_URLS_PER_RUN),
     HARD_MAX_URLS_PER_RUN
   );
+  const hasKnownOos = (options.knownOutOfStockUrls?.length ?? 0) > 0;
+  // Si conocemos URLs agotadas, recolectamos un pool más amplio antes de priorizar para no llenar el cupo con agotadas
+  const collectLimit = hasKnownOos
+    ? Math.max(maxUrls * 4, maxUrls + (options.knownOutOfStockUrls?.length ?? 0))
+    : maxUrls;
 
-  const allowed: string[] = [];
+  const eligible: string[] = [];
   const seen = new Set<string>();
   let skippedByRobots = 0;
 
   for (const rawUrl of urls) {
-    if (allowed.length >= maxUrls) break;
+    if (eligible.length >= collectLimit) break;
     const trimmed = rawUrl.trim();
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
@@ -318,10 +386,16 @@ export function filterProductUrls(
       }
     }
 
-    allowed.push(trimmed);
+    eligible.push(trimmed);
   }
 
-  return { allowed, skippedByRobots };
+  const { selected, deferredOutOfStock } = prioritizeSitemapUrls(eligible, {
+    knownOutOfStockUrls: options.knownOutOfStockUrls,
+    maxUrls,
+    outOfStockRecheckRatio: options.outOfStockRecheckRatio,
+  });
+
+  return { allowed: selected, skippedByRobots, deferredOutOfStock };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -576,16 +650,19 @@ export class SitemapJsonLdAdapter
       candidateUrls = [...rootParsed.locs];
     }
 
-    // 3. Filtrar URLs permitidas por patrones + SSRF + robots.txt
-    const { allowed: targetUrls, skippedByRobots } = filterProductUrls(
-      candidateUrls,
-      {
-        includePatterns: cfg.includePatterns,
-        excludePatterns: cfg.excludePatterns,
-        robots,
-        maxUrls,
-      }
-    );
+    // 3. Filtrar URLs permitidas por patrones + SSRF + robots.txt + priorizar activas/nuevas sobre agotadas previas
+    const {
+      allowed: targetUrls,
+      skippedByRobots,
+      deferredOutOfStock,
+    } = filterProductUrls(candidateUrls, {
+      includePatterns: cfg.includePatterns,
+      excludePatterns: cfg.excludePatterns,
+      robots,
+      maxUrls,
+      knownOutOfStockUrls: cfg.knownOutOfStockUrls,
+      outOfStockRecheckRatio: cfg.outOfStockRecheckRatio,
+    });
 
     // Consolidar siempre a 1 único merchant canónico por fuente/tienda (evita duplicados tipo
     // "Jumbo Argentina" vs "Jumbo Argentina IO" provenientes de dos bloques JSON-LD en el mismo host)
@@ -743,6 +820,7 @@ export class SitemapJsonLdAdapter
         targetUrlsCount: targetUrls.length,
         urlsFetched,
         urlsSkippedByRobots: skippedByRobots,
+        deferredOutOfStock,
         effectiveDelayMs,
         stoppedEarlyReason,
         httpErrorsCount: httpErrors.length,

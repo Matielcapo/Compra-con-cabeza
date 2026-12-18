@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 
@@ -46,6 +48,7 @@ import {
   parseRobotsTxt,
   parseSepaChainCsvs,
   parseSitemapXml,
+  prioritizeSitemapUrls,
   shouldRecordPriceHistoryOnUpdate,
   SitemapJsonLdAdapter,
   type IngestionBatch,
@@ -364,10 +367,12 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
   });
 
   it("detección relativa, simétrica y estructural (sin umbrales fijos ARS): outlier bajo/alto, par N=2, salto histórico, placeholder y exclusión", () => {
-    // 1. Placeholders estructurales (<=0, 99999, 9999999, 1111111, 8888888)
+    // 1. Placeholders estructurales (<=0 y dígitos repetidos de >= 6 cifras; $ 99.999 NO es placeholder)
     assert.equal(isStructuralPlaceholderPrice(0), true);
-    assert.equal(isStructuralPlaceholderPrice(99999), true);
+    assert.equal(isStructuralPlaceholderPrice(99999), false);
+    assert.equal(isStructuralPlaceholderPrice(999999), true);
     assert.equal(isStructuralPlaceholderPrice(9999999), true);
+    assert.equal(isStructuralPlaceholderPrice(111111), true);
     assert.equal(isStructuralPlaceholderPrice(1111111), true);
     assert.equal(isStructuralPlaceholderPrice(8888888), true);
     assert.equal(isStructuralPlaceholderPrice(9850), false);
@@ -766,5 +771,39 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
     assert.equal(batch.merchants[0].name, "Jumbo Argentina");
     assert.equal(batch.listings.length, 1);
     assert.equal(batch.listings[0].gtin, "7794000597532");
+  });
+
+  it("prioritizeSitemapUrls prioriza URLs nuevas/activas y limita re-chequeo de agotadas al 20% del cupo", () => {
+    const urls = Array.from({ length: 20 }, (_, i) => `https://tienda.invalid/p-${i + 1}/p`);
+    const knownOos = urls.slice(0, 12); // primeras 12 ya agotadas en DB
+
+    const { selected, deferredOutOfStock } = prioritizeSitemapUrls(urls, {
+      knownOutOfStockUrls: knownOos,
+      maxUrls: 10,
+      outOfStockRecheckRatio: 0.2,
+    });
+
+    assert.equal(selected.length, 10);
+    // 8 nuevas (p-13..p-20) + 2 agotadas para re-verificar (20% de 10)
+    const oosSelected = selected.filter((u) => knownOos.includes(u));
+    const freshSelected = selected.filter((u) => !knownOos.includes(u));
+    assert.equal(freshSelected.length, 8);
+    assert.equal(oosSelected.length, 2);
+    assert.equal(deferredOutOfStock, 10);
+  });
+
+  it("el estado inicial SSR de SearchWorkspace y FiltersPanel muestra carga neutra (sin 'Sin comercios disponibles.' ni '0 productos')", () => {
+    const root = process.cwd();
+    const workspaceSrc = readFileSync(
+      path.join(root, "src", "components", "SearchWorkspace.tsx"),
+      "utf8"
+    );
+    const filtersSrc = readFileSync(
+      path.join(root, "src", "components", "FiltersPanel.tsx"),
+      "utf8"
+    );
+    assert.ok(workspaceSrc.includes("useState(true)"), "loadingSearch/loadingFacets deben arrancar en true");
+    assert.ok(workspaceSrc.includes("Cargando productos..."));
+    assert.ok(filtersSrc.includes("Cargando comercios..."));
   });
 });

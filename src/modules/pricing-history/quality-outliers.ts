@@ -115,15 +115,14 @@ function stripAccentsLower(text: string): string {
 
 /**
  * Detecta valores estructuralmente inválidos o placeholders evidentes
- * (`<= 0`, `99999`, `999999`, `9999999`, secuencias repetidas tipo `1111111` o `8888888`)
- * sin depender de umbrales fijos en ARS afectados por la inflación.
+ * (`<= 0` y secuencias de dígitos idénticos de `>= 6` cifras como `999999`, `9999999`,
+ * `111111`, `8888888`) sin depender de umbrales fijos en ARS afectados por la inflación
+ * y sin marcar precios reales de 5 cifras como `$ 99.999`.
  */
 export function isStructuralPlaceholderPrice(price: number): boolean {
   if (!Number.isFinite(price) || price <= 0) return true;
   const intPart = Math.floor(price).toString();
-  // 5 o más nueves consecutivos (99999, 999999, 9999999, 99999.99, etc.)
-  if (/^9{5,}$/.test(intPart)) return true;
-  // 6 o más dígitos idénticos repetidos (111111, 1111111, 8888888, etc.)
+  // 6 o más dígitos idénticos repetidos (999999, 9999999, 111111, 8888888, etc.)
   if (/^([1-9])\1{5,}$/.test(intPart)) return true;
   return false;
 }

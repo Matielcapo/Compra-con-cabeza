@@ -51,6 +51,7 @@ export {
   parseSitemapXml,
   parseValidArgentinaCoords,
   parseVolumeTiers,
+  prioritizeSitemapUrls,
   PublicApiAdapter,
   SchemaOrgJsonLdAdapter,
   SepaZipAdapter,

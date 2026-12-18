@@ -298,8 +298,37 @@ export class IngestionRunner {
     }
 
     const startedAt = new Date();
+
+    // Para `sitemap-jsonld`, inyectar en memoria las URLs ya conocidas como `no_disponible`
+    // de esta fuente para que priorice URLs nuevas/activas y limite re-chequeos de agotados.
+    let runtimeSource = source;
+    if (source.connectorKey === "sitemap-jsonld") {
+      const oosRows = await this.executor
+        .select({ sourceUrl: listings.sourceUrl })
+        .from(listings)
+        .where(
+          and(
+            eq(listings.sourceId, source.id),
+            eq(listings.isActive, true),
+            eq(listings.availabilityStatus, "no_disponible")
+          )
+        );
+      const knownOutOfStockUrls = oosRows
+        .map((r) => r.sourceUrl)
+        .filter((u): u is string => typeof u === "string" && u.length > 0);
+      if (knownOutOfStockUrls.length > 0) {
+        runtimeSource = {
+          ...source,
+          config: {
+            ...source.config,
+            knownOutOfStockUrls,
+          },
+        };
+      }
+    }
+
     const batch = await adapter.fetchBatch({
-      source,
+      source: runtimeSource,
       requestedAt: startedAt,
       abortSignal: options?.abortSignal,
       cursor: options?.cursor ?? null,
