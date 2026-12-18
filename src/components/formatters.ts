@@ -157,7 +157,11 @@ export function formatStoreName(name: string): string {
  * preservando unidades de medida y sin perder información clave.
  */
 export function formatProductTitle(title: string): string {
-  const cleaned = decodeBasicEntities(title).replace(/\s+/g, " ").trim();
+  // Remover sufijos internos de ERP como "(z)" / "(Z)" al final (sin tocar el dato crudo en DB)
+  const cleaned = decodeBasicEntities(title)
+    .replace(/\s*\([zZ]\)\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned) return "";
 
   if (!isPredominantlyUppercase(cleaned)) {

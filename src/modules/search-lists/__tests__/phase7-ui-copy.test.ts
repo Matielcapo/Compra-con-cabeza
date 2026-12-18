@@ -15,6 +15,7 @@ import {
   formatStoreName,
   formatVolumeTierBadge,
 } from "@/components/formatters";
+import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
 
 const FORBIDDEN_VISIBLE_TERMS = [
   "no_verificado",
@@ -119,6 +120,32 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
 
     const mixed = formatProductTitle("Almendras &#8211; 500 g &amp; Miel");
     assert.equal(mixed, "Almendras – 500 g & Miel");
+
+    // Remueve sufijos internos de ERP como (z) / (Z) sin perder info
+    assert.equal(
+      formatProductTitle("GALLO arroz 00000 l.f. 500 g (z)"),
+      "GALLO arroz 00000 l.f. 500 g"
+    );
+    assert.equal(
+      formatProductTitle("LUCCHETTI arroz parboil estuche 1KG. (Z)"),
+      "LUCCHETTI arroz parboil estuche 1KG."
+    );
+  });
+
+  it("computeComparableUnitPrice extrae 500 g en 'GALLO arroz 00000 l.f. 500 g (z)' y devuelve null cuando falta unidad (PQX102)", () => {
+    const gallo = computeComparableUnitPrice({
+      price: "1132.18",
+      rawTitle: "GALLO arroz 00000 l.f. 500 g (z)",
+    });
+    assert.ok(gallo);
+    assert.equal(gallo.baseUnit, "kg");
+    assert.equal(gallo.price, 2264.36);
+
+    const noUnit = computeComparableUnitPrice({
+      price: "1500.00",
+      rawTitle: "ARROZ LARGO FINO PQX102",
+    });
+    assert.equal(noUnit, null);
   });
 
   it("formatArs formatea pesos argentinos sin decimales innecesarios", () => {
