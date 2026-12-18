@@ -15,14 +15,25 @@ import {
 } from "@/modules/db/schema";
 import {
   ATYPICAL_ORIGIN_UNIT_FLAG,
-  detectAtypicalOriginUnits,
+  DEFAULT_EXCLUDED_ANOMALY_FLAGS,
   detectCrossMerchantPriceOutliers,
-  detectSingleMerchantExtremeLowPrices,
+  detectHistoricalPriceJumps,
+  detectSingleMerchantUnitPriceOutliers,
+  detectStructuralPlaceholders,
+  DISCREPANT_PAIR_FLAG,
+  HISTORICAL_JUMP_FLAG,
+  isStructuralPlaceholderPrice,
+  OUTLIER_HIGH_FLAG,
+  OUTLIER_LOW_FLAG,
+  PLACEHOLDER_PRICE_FLAG,
 } from "@/modules/pricing-history";
 import {
   buildExpandedSpanishTsQuery,
   computeComparableUnitPrice,
+  DEFAULT_EXCLUDED_QUALITY_FLAGS,
   extractPrimaryRankingTerm,
+  groupSearchItemsByProduct,
+  type SearchResultItem,
 } from "@/modules/search-lists";
 
 import {
@@ -351,57 +362,169 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
     assert.equal(state.priceHistory.length, 2);
   });
 
-  it("detectCrossMerchantPriceOutliers y detectSingleMerchantExtremeLowPrices detectan anomalías sin alterar montos", () => {
-    const cross = detectCrossMerchantPriceOutliers([
-      { id: "l1", productId: "p1", merchantId: "m1", rawTitle: "Gaseosa 2.25L", unitPrice: 2400, verificacion: "verificado", qualityFlags: [] },
-      { id: "l2", productId: "p1", merchantId: "m2", rawTitle: "Gaseosa 2.25L", unitPrice: 2500, verificacion: "verificado", qualityFlags: [] },
-      // Caja x 6 mal cargada como unidad (> 250% de mediana)
-      { id: "l3", productId: "p1", merchantId: "m3", rawTitle: "Gaseosa 2.25L pack", unitPrice: 14500, verificacion: "verificado", qualityFlags: [] },
-      // Ítem (z) excluido del cálculo de outliers cross-merchant
-      { id: "l4", productId: "p1", merchantId: "m4", rawTitle: "Gaseosa 2.25L (z)", unitPrice: 300, verificacion: "no_verificado", qualityFlags: ["possible_discontinued_erp_suffix_z"] },
-    ]);
-    assert.equal(cross.length, 1);
-    assert.equal(cross[0].listingId, "l3");
-    assert.equal(cross[0].direction, "too_high");
+  it("detección relativa, simétrica y estructural (sin umbrales fijos ARS): outlier bajo/alto, par N=2, salto histórico, placeholder y exclusión", () => {
+    // 1. Placeholders estructurales (<=0, 99999, 9999999, 1111111, 8888888)
+    assert.equal(isStructuralPlaceholderPrice(0), true);
+    assert.equal(isStructuralPlaceholderPrice(99999), true);
+    assert.equal(isStructuralPlaceholderPrice(9999999), true);
+    assert.equal(isStructuralPlaceholderPrice(1111111), true);
+    assert.equal(isStructuralPlaceholderPrice(8888888), true);
+    assert.equal(isStructuralPlaceholderPrice(9850), false);
 
-    const single = detectSingleMerchantExtremeLowPrices([
-      { id: "s1", productId: "p-solo-1", merchantId: "m1", rawTitle: "CHOC NESTLE CRUNCH U X100G", unitPrice: 90, verificacion: "verificado", qualityFlags: [] },
-      { id: "s2", productId: "p-solo-2", merchantId: "m1", rawTitle: "YERBA LIEBIG C.PALO 500 kg", unitPrice: 3359.88, verificacion: "verificado", qualityFlags: [] },
-      // Básicos legítimos y golosinas chicas NO se marcan
-      { id: "s3", productId: "p-solo-3", merchantId: "m1", rawTitle: "ARROZ LARGO FINO 1 KG", unitPrice: 1150, verificacion: "verificado", qualityFlags: [] },
-      { id: "s4", productId: "p-solo-4", merchantId: "m1", rawTitle: "CARAMELO SUGUS 5 g", unitPrice: 50, verificacion: "verificado", qualityFlags: [] },
+    const placeholders = detectStructuralPlaceholders([
+      { id: "ph1", productId: "p-ph", merchantId: "m1", rawTitle: "Aceite 900 ml", unitPrice: 9999999, verificacion: "verificado", qualityFlags: [] },
+      { id: "ph2", productId: "p-ph", merchantId: "m2", rawTitle: "Aceite 900 ml", unitPrice: 2800, verificacion: "verificado", qualityFlags: [] },
     ]);
+    assert.equal(placeholders.length, 1);
+    assert.equal(placeholders[0].listingId, "ph1");
+    assert.equal(placeholders[0].flag, PLACEHOLDER_PRICE_FLAG);
+
+    // 2. Outlier simétrico N >= 3: bajo ($ 90 vs mediana $ 2.000) y alto/millonario ($ 850.000 vs mediana $ 8.500)
+    const crossLow = detectCrossMerchantPriceOutliers([
+      { id: "lo-1", productId: "p-low", merchantId: "m1", rawTitle: "Chocolate 100 g", unitPrice: 90, verificacion: "verificado", qualityFlags: [] },
+      { id: "lo-2", productId: "p-low", merchantId: "m2", rawTitle: "Chocolate 100 g", unitPrice: 2000, verificacion: "verificado", qualityFlags: [] },
+      { id: "lo-3", productId: "p-low", merchantId: "m3", rawTitle: "Chocolate 100 g", unitPrice: 2100, verificacion: "verificado", qualityFlags: [] },
+      // Ítem (z) excluido del cálculo
+      { id: "lo-z", productId: "p-low", merchantId: "m4", rawTitle: "Chocolate 100 g (z)", unitPrice: 300, verificacion: "no_verificado", qualityFlags: ["possible_discontinued_erp_suffix_z"] },
+    ]);
+    assert.equal(crossLow.outliers.length, 1);
+    assert.equal(crossLow.outliers[0].listingId, "lo-1");
+    assert.equal(crossLow.outliers[0].flag, OUTLIER_LOW_FLAG);
+
+    const crossHigh = detectCrossMerchantPriceOutliers([
+      { id: "hi-1", productId: "p-hi", merchantId: "m1", rawTitle: "Café Molido 500 g", unitPrice: 8500, verificacion: "verificado", qualityFlags: [] },
+      { id: "hi-2", productId: "p-hi", merchantId: "m2", rawTitle: "Café Molido 500 g", unitPrice: 8900, verificacion: "verificado", qualityFlags: [] },
+      { id: "hi-3", productId: "p-hi", merchantId: "m3", rawTitle: "Café Molido 500 g", unitPrice: 850000, verificacion: "verificado", qualityFlags: [] },
+    ]);
+    assert.equal(crossHigh.outliers.length, 1);
+    assert.equal(crossHigh.outliers[0].listingId, "hi-3");
+    assert.equal(crossHigh.outliers[0].flag, OUTLIER_HIGH_FLAG);
+
+    // 3. Par N = 2 (unidad vs. caja/display): marca solo el display como outlier_relativo_alto
+    const pairBox = detectCrossMerchantPriceOutliers([
+      { id: "p2-u", productId: "p-pair-box", merchantId: "m1", rawTitle: "Pastillas Tic Tac 16 g", unitPrice: 1320, verificacion: "verificado", qualityFlags: [] },
+      { id: "p2-b", productId: "p-pair-box", merchantId: "m2", rawTitle: "Pastillas Tic Tac Display x 12 Un", unitPrice: 14900, verificacion: "verificado", qualityFlags: [] },
+    ]);
+    assert.equal(pairBox.outliers.length, 1);
+    assert.equal(pairBox.outliers[0].listingId, "p2-b");
+    assert.equal(pairBox.outliers[0].flag, OUTLIER_HIGH_FLAG);
+    assert.equal(pairBox.discrepantPairs.length, 0);
+
+    // Par N = 2 sin señal de desempate -> par_discrepante (ambos en revisión)
+    const pairUnknown = detectCrossMerchantPriceOutliers([
+      { id: "pu-1", productId: "p-pair-unk", merchantId: "m1", rawTitle: "Artículo Genérico X", unitPrice: 1000, verificacion: "verificado", qualityFlags: [] },
+      { id: "pu-2", productId: "p-pair-unk", merchantId: "m2", rawTitle: "Artículo Genérico X", unitPrice: 5000, verificacion: "verificado", qualityFlags: [] },
+    ]);
+    assert.equal(pairUnknown.outliers.length, 0);
+    assert.equal(pairUnknown.discrepantPairs.length, 2);
+    assert.equal(pairUnknown.discrepantPairs[0].flag, DISCREPANT_PAIR_FLAG);
+
+    // 4. Salto histórico (x100 y ÷10)
+    const prevMap = new Map([
+      ["jh-1", { listingId: "jh-1", previousPrice: 2500, previousVerificacion: "verificado", recordedAt: new Date("2026-12-17T10:00:00Z") }],
+      ["jh-2", { listingId: "jh-2", previousPrice: 2500, previousVerificacion: "verificado", recordedAt: new Date("2026-12-17T10:00:00Z") }],
+      ["jh-ok", { listingId: "jh-ok", previousPrice: 2500, previousVerificacion: "verificado", recordedAt: new Date("2026-12-17T10:00:00Z") }],
+    ]);
+    const jumps = detectHistoricalPriceJumps(
+      [
+        { id: "jh-1", productId: "p1", merchantId: "m1", rawTitle: "Leche 1 L", unitPrice: 250000, verificacion: "verificado", qualityFlags: [] },
+        { id: "jh-2", productId: "p2", merchantId: "m1", rawTitle: "Leche 1 L", unitPrice: 250, verificacion: "verificado", qualityFlags: [] },
+        { id: "jh-ok", productId: "p3", merchantId: "m1", rawTitle: "Leche 1 L", unitPrice: 2700, verificacion: "verificado", qualityFlags: [] },
+      ],
+      prevMap
+    );
     assert.deepEqual(
-      single.map((x) => x.listingId),
-      ["s1"]
+      jumps.map((j) => [j.listingId, j.flag]),
+      [
+        ["jh-1", HISTORICAL_JUMP_FLAG],
+        ["jh-2", HISTORICAL_JUMP_FLAG],
+      ]
     );
 
-    const atypicalUnits = detectAtypicalOriginUnits([
-      { id: "u1", productId: "p-u1", merchantId: "m1", rawTitle: "YERBA LIEBIG C.PALO 500 kg", unitPrice: 3359.88, verificacion: "verificado", qualityFlags: [] },
-      { id: "u2", productId: "p-u2", merchantId: "m1", rawTitle: "CREMA DE LECHE PAUST ILOLAY X200L", unitPrice: 3639.99, verificacion: "verificado", qualityFlags: [] },
-      { id: "u3", productId: "p-u3", merchantId: "m1", rawTitle: "HARINA 0000 BOLSA 25 KG", unitPrice: 22000, verificacion: "verificado", qualityFlags: [] },
-    ]);
+    // 5. Distribución estadística de $/kg para 1 solo comercio (SIN constantes en ARS):
+    //    atrapa Choc Nestle Crunch ($900/kg), YERBA LIEBIG 500 kg ($6,72/kg) y error millonario ($900.000/kg)
+    const singleCatalog = [
+      // Familia chocolate (mediana ~$25.000/kg)
+      { id: "c1", productId: "pc1", merchantId: "m1", rawTitle: "Chocolate Aguila 100 g", unitPrice: 2500, verificacion: "verificado", qualityFlags: [] },
+      { id: "c2", productId: "pc2", merchantId: "m1", rawTitle: "Chocolate Milka 100 g", unitPrice: 2400, verificacion: "verificado", qualityFlags: [] },
+      { id: "c3", productId: "pc3", merchantId: "m1", rawTitle: "Chocolate Cofler 100 g", unitPrice: 2300, verificacion: "verificado", qualityFlags: [] },
+      { id: "c4", productId: "pc4", merchantId: "m1", rawTitle: "Chocolate Block 100 g", unitPrice: 2600, verificacion: "verificado", qualityFlags: [] },
+      { id: "c5", productId: "pc5", merchantId: "m1", rawTitle: "Chocolate Shot 100 g", unitPrice: 2700, verificacion: "verificado", qualityFlags: [] },
+      { id: "c-low", productId: "pc-low", merchantId: "m1", rawTitle: "CHOC NESTLE CRUNCH U X100G", unitPrice: 90, verificacion: "verificado", qualityFlags: [] },
+      { id: "c-hi", productId: "pc-hi", merchantId: "m1", rawTitle: "CHOC ERROR MILLONARIO 100G", unitPrice: 90000, verificacion: "verificado", qualityFlags: [] },
+      // Familia yerba (mediana ~$4.500/kg)
+      { id: "y1", productId: "py1", merchantId: "m1", rawTitle: "Yerba Playadito 500 g", unitPrice: 2200, verificacion: "verificado", qualityFlags: [] },
+      { id: "y2", productId: "py2", merchantId: "m1", rawTitle: "Yerba Taragui 500 g", unitPrice: 2300, verificacion: "verificado", qualityFlags: [] },
+      { id: "y3", productId: "py3", merchantId: "m1", rawTitle: "Yerba Rosamonte 500 g", unitPrice: 2100, verificacion: "verificado", qualityFlags: [] },
+      { id: "y4", productId: "py4", merchantId: "m1", rawTitle: "Yerba CBSe 500 g", unitPrice: 2400, verificacion: "verificado", qualityFlags: [] },
+      { id: "y5", productId: "py5", merchantId: "m1", rawTitle: "Yerba Mañanita 500 g", unitPrice: 2250, verificacion: "verificado", qualityFlags: [] },
+      { id: "y-typo", productId: "py-typo", merchantId: "m1", rawTitle: "YERBA LIEBIG C.PALO 500 kg", unitPrice: 3359.88, verificacion: "verificado", qualityFlags: [] },
+    ];
+    const singleRes = detectSingleMerchantUnitPriceOutliers(singleCatalog);
     assert.deepEqual(
-      atypicalUnits.map((x) => x.listingId),
-      ["u1", "u2"]
+      singleRes.unitOutliers.map((o) => [o.listingId, o.flag]),
+      [
+        ["c-low", OUTLIER_LOW_FLAG],
+        ["c-hi", OUTLIER_HIGH_FLAG],
+      ]
+    );
+    assert.deepEqual(
+      singleRes.atypicalOriginUnits.map((o) => [o.listingId, o.flag]),
+      [["y-typo", ATYPICAL_ORIGIN_UNIT_FLAG]]
     );
 
-    // Suprime $/kg y $/l absurdos ante `unidad_atipica_origen` o resguardo defensivo (>=50 kg/l y < $50/kg)
+    // Suprime $/kg cuando está marcada `unidad_atipica_origen`
     assert.equal(
       computeComparableUnitPrice({
         price: "3359.88",
         rawTitle: "YERBA LIEBIG C.PALO 500 kg",
-      }),
-      null
-    );
-    assert.equal(
-      computeComparableUnitPrice({
-        price: "3359.88",
-        rawTitle: "YERBA LIEBIG C.PALO 500 g",
         qualityFlags: [ATYPICAL_ORIGIN_UNIT_FLAG],
       }),
       null
     );
+
+    // 6. Exclusión por defecto en `groupSearchItemsByProduct` y lista compartida con `POST /api/optimize`
+    assert.deepEqual([...DEFAULT_EXCLUDED_QUALITY_FLAGS], [...DEFAULT_EXCLUDED_ANOMALY_FLAGS]);
+    const mkItem = (id: string, price: string, flags?: string[]): SearchResultItem => ({
+      id,
+      rawTitle: "Producto Test 500 g",
+      rawDescription: null,
+      sourceUrl: null,
+      unitPrice: price,
+      currency: "ARS",
+      comparableUnitPrice: computeComparableUnitPrice({ price, rawTitle: "Producto Test 500 g" }),
+      origen: "real",
+      verificacion: flags ? "no_verificado" : "verificado",
+      availabilityStatus: "desconocido",
+      observedAt: "2026-12-18T10:00:00Z",
+      fetchedAt: "2026-12-18T10:00:00Z",
+      source: { id: "s1", name: "SEPA", sourceType: "sepa" },
+      merchant: {
+        id: `m-${id}`,
+        name: `Comercio ${id}`,
+        effectiveEstablishmentType: "mayorista",
+        establishmentType: "mayorista",
+        manualEstablishmentType: null,
+        classificationStatus: "clasificado",
+      },
+      branch: null,
+      product: { id: "prod-1", name: "Producto Test 500 g", brand: "Test", category: null, presentationUnit: "g", quantity: "500" },
+      brand: "Test",
+      qualityFlags: flags,
+      volumeTiers: [],
+      shippingOptions: [],
+    });
+
+    const grouped = groupSearchItemsByProduct([
+      mkItem("ok", "2000.00"),
+      mkItem("low", "90.00", [OUTLIER_LOW_FLAG]),
+      mkItem("high", "850000.00", [OUTLIER_HIGH_FLAG]),
+      mkItem("jump", "250000.00", [HISTORICAL_JUMP_FLAG]),
+      mkItem("ph", "9999999.00", [PLACEHOLDER_PRICE_FLAG]),
+    ]);
+    assert.equal(grouped.length, 1);
+    assert.equal(grouped[0].offers.length, 1);
+    assert.equal(grouped[0].minPrice, "2000.00");
   });
 
   it("normalizeArgentineMeasure y computeComparableUnitPrice soportan fracciones 1/2, 1/4 y 3/4", () => {
@@ -427,6 +550,14 @@ describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucurs
     const tresCuartos = normalizeArgentineMeasure({ title: "Vino Botella 3/4 L" });
     assert.equal(tresCuartos?.numericQuantity, 0.75);
     assert.equal(tresCuartos?.presentationUnit, "l");
+
+    // "Doy Pack 450 ml" no debe interpretarse como pack de 450 unidades
+    const doypack = normalizeArgentineMeasure({
+      title: "Limpiador De Piso Drive Rosas y Jazmin Doy Pack 450 ml",
+    });
+    assert.equal(doypack?.presentationUnit, "ml");
+    assert.equal(doypack?.numericQuantity, 450);
+    assert.equal(doypack?.packCount, undefined);
   });
 
   it("buildExpandedSpanishTsQuery expande abreviaturas SEPA de forma segura y extractPrimaryRankingTerm detecta accesorios", () => {

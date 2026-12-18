@@ -148,9 +148,11 @@ export function normalizeArgentineMeasure(input: {
   const text = input.title ?? "";
   if (text.trim().length === 0) return null;
 
-  // 2. Detección de pack explícito (ej. "pack x6", "pack 12", "x 6 u")
-  const packMatch = text.match(
-    /\b(?:pack|bulto|caja)\s*(?:x\s*)?(\d+)\b/i
+  // 2. Detección de pack explícito (ej. "pack x6", "pack 12", "caja x 15u").
+  //    Evitar falsos positivos como "Doy Pack 450 ml" (donde 450 es volumen del doypack, no cantidad de unidades).
+  const textWithoutDoyPack = text.replace(/\bdoy\s*pack\b/gi, "doypack");
+  const packMatch = textWithoutDoyPack.match(
+    /\b(?:pack|bulto|caja)\s*(?:x\s*)?(\d+)\b(?!\s*(?:kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b)/i
   );
   const packCount = packMatch ? Number.parseInt(packMatch[1], 10) : undefined;
 

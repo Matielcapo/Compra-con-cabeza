@@ -33,10 +33,18 @@ export function OfferCard({
   const possibleDiscontinued = hasPossibleDiscontinuedSuffix(item.rawTitle);
   const showPerUnitSuffix = isUnitPriceInsidePackTitle(item.rawTitle);
   const itemFlags = item.qualityFlags ?? [];
-  const hasLowPriceAnomaly =
-    itemFlags.includes("precio_atipico_bajo") ||
-    itemFlags.includes("single_merchant_extreme_low_price") ||
-    itemFlags.includes("cross_merchant_price_outlier");
+  const hasLowPriceAnomaly = itemFlags.some((f) =>
+    [
+      "precio_atipico_bajo",
+      "single_merchant_extreme_low_price",
+      "cross_merchant_price_outlier",
+      "outlier_relativo_bajo",
+      "outlier_relativo_alto",
+      "par_discrepante",
+      "salto_historico",
+      "posible_placeholder",
+    ].includes(f)
+  );
   const displayStore = formatStoreName(item.merchant.name);
   const displayBrand = formatBrandName(item.brand);
   const establishmentType = formatEstablishmentType(

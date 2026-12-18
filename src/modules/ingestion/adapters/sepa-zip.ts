@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import AdmZip from "adm-zip";
 
-import { normalizeArgentineMeasure } from "@/modules/catalog/normalize";
 import type {
   DataOrigin,
   VerificationStatus,
 } from "@/modules/db/schema/enums";
+import { isStructuralPlaceholderPrice } from "@/modules/pricing-history/quality-outliers";
 import type {
   ConfigValidationResult,
   ConnectorAdapter,
@@ -594,26 +594,13 @@ export function parseSepaChainCsvs(input: {
     const brand =
       rawBrand && !/^sin\s+marca$/i.test(rawBrand) ? rawBrand : null;
 
-    // Detección de anomalías técnicas (sin inventar precios ni juzgar intención)
+    // Controles estructurales (sin umbrales fijos en ARS susceptibles a inflación):
+    // - Placeholder estructural (`99999`, `9999999`, `1111111`, `8888888`)
+    // - Sufijo ERP `(z)` de posible artículo discontinuado
+    // - Discrepancia grosera entre precio unitario y precio bulto / unidadVenta
     const qualityFlags: string[] = [];
-    if (effectiveUnitPrice < input.minPlausiblePriceArs) {
-      qualityFlags.push("precio_atipico_bajo");
-    } else if (effectiveUnitPrice < 100) {
-      // Caso extremo de 1 solo comercio (ej. chocolate 100 g a $ 90): precio < $ 100 en
-      // producto con peso/volumen sustancial (>= 50 g o >= 100 ml) y que no sea caramelo/chicle/bolsa.
-      const measure = normalizeArgentineMeasure({ title });
-      const hasSubstantialMeasure =
-        measure !== null &&
-        ((measure.presentationUnit === "g" && measure.numericQuantity >= 50) ||
-          measure.presentationUnit === "kg" ||
-          (measure.presentationUnit === "ml" && measure.numericQuantity >= 100) ||
-          measure.presentationUnit === "l");
-      const isTinyUnitOrBag = /\b(?:bolsas?|caramelos?|chicles?|sobrecitos?)\b/i.test(
-        title
-      );
-      if (hasSubstantialMeasure && !isTinyUnitOrBag) {
-        qualityFlags.push("precio_atipico_bajo");
-      }
+    if (isStructuralPlaceholderPrice(effectiveUnitPrice)) {
+      qualityFlags.push("posible_placeholder");
     }
     if (/\(z\)\s*$/i.test(title)) {
       qualityFlags.push("possible_discontinued_erp_suffix_z");
@@ -775,7 +762,7 @@ export class SepaZipAdapter implements ConnectorAdapter<SepaZipConfig> {
     const freshHoursThreshold = cfg.freshHoursThreshold ?? 72;
     const maxBranchesPerChain = cfg.maxBranchesPerChain ?? 1;
     const maxListingsPerChain = cfg.maxListingsPerChain;
-    const minPlausiblePriceArs = cfg.minPlausiblePriceArs ?? 10;
+    const minPlausiblePriceArs = cfg.minPlausiblePriceArs ?? 0;
     const filterCabaAmbaOnly = cfg.filterCabaAmbaOnly !== false;
 
     let tmpDir: string | null = null;

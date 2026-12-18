@@ -21,8 +21,10 @@ export {
   isNonConsumableContainerTitle,
 } from "./unit-price";
 export {
+  DEFAULT_EXCLUDED_QUALITY_FLAGS,
   DISCONTINUED_ERP_Z_FLAG,
   groupSearchItemsByProduct,
+  hasExcludedQualityFlag,
 } from "./group-products";
 export {
   getSearchFacets,

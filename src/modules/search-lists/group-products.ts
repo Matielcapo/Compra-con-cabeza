@@ -10,6 +10,28 @@ import {
 
 export const DISCONTINUED_ERP_Z_FLAG = "possible_discontinued_erp_suffix_z";
 
+/**
+ * Banderas de anomalías excluidas por defecto en `groupBy=product` y `POST /api/optimize`
+ * (sin borrar ni alterar montos en la base de datos).
+ */
+export const DEFAULT_EXCLUDED_QUALITY_FLAGS = [
+  "possible_discontinued_erp_suffix_z",
+  "precio_atipico_bajo",
+  "outlier_relativo_bajo",
+  "outlier_relativo_alto",
+  "salto_historico",
+  "posible_placeholder",
+] as const;
+
+export function hasExcludedQualityFlag(
+  qualityFlags?: readonly string[] | null
+): boolean {
+  if (!qualityFlags || qualityFlags.length === 0) return false;
+  return qualityFlags.some((f) =>
+    (DEFAULT_EXCLUDED_QUALITY_FLAGS as readonly string[]).includes(f)
+  );
+}
+
 function isMostlyUpper(text: string): boolean {
   const letters = text.match(/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g);
   if (!letters || letters.length < 4) return false;
@@ -45,11 +67,11 @@ function pickRepresentativeTitle(offers: readonly SearchResultItem[]): string {
 /**
  * Agrupa publicaciones por `product.id` (y conserva como grupo individual las publicaciones
  * sin producto normalizado).
- * Política de calidad consistente:
- * - Excluye por defecto `possible_discontinued_erp_suffix_z` (artículos discontinuados).
- * - Conserva visibles las publicaciones con `cross_merchant_price_outlier` o `precio_atipico_bajo`
- *   (marcadas `verificacion = 'no_verificado'`) con etiqueta de advertencia en UI ("Precio a confirmar")
- *   sin ocultar comercios ni alterar montos.
+ * Política de calidad consistente (sin borrar ni alterar montos en DB):
+ * - Excluye por defecto publicaciones con banderas confirmadas de anomalía
+ *   (`possible_discontinued_erp_suffix_z`, `precio_atipico_bajo`, `outlier_relativo_bajo`,
+ *   `outlier_relativo_alto`, `salto_historico`, `posible_placeholder`) salvo inspección explícita.
+ * - Conserva visibles pares en revisión (`par_discrepante`) con etiqueta "Precio a confirmar".
  * - Suprime `$/kg` / `$/l` cuando está presente `unidad_atipica_origen` o el producto es un recipiente de bazar.
  */
 export function groupSearchItemsByProduct(
@@ -59,9 +81,7 @@ export function groupSearchItemsByProduct(
   const includeDiscontinued = Boolean(options?.includeDiscontinued);
   const filtered = includeDiscontinued
     ? items
-    : items.filter(
-        (item) => !(item.qualityFlags ?? []).includes(DISCONTINUED_ERP_Z_FLAG)
-      );
+    : items.filter((item) => !hasExcludedQualityFlag(item.qualityFlags));
 
   const buckets = new Map<string, SearchResultItem[]>();
   const keyOrder: string[] = [];

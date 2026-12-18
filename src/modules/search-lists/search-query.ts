@@ -24,7 +24,7 @@ import {
   extractPrimaryRankingTerm,
 } from "./fts-query";
 import {
-  DISCONTINUED_ERP_Z_FLAG,
+  DEFAULT_EXCLUDED_QUALITY_FLAGS,
   groupSearchItemsByProduct,
 } from "./group-products";
 import {
@@ -147,11 +147,15 @@ function buildWhereClause(
     eq(merchants.isActive, true),
   ];
 
-  // En vista agrupada por producto, excluir por defecto artículos marcados como posible discontinuado `(z)`
-  // para no distorsionar el precio mínimo ni los resultados principales.
+  // En vista agrupada por producto, excluir por defecto publicaciones con anomalías confirmadas
+  // (`(z)`, `precio_atipico_bajo`, `outlier_relativo_bajo/alto`, `salto_historico`, `posible_placeholder`)
+  // para no distorsionar los resultados ni el precio mínimo (sin alterar ni borrar filas en DB).
   if (filters.groupBy === "product" && !filters.includeDiscontinued) {
     conditions.push(
-      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ? ${DISCONTINUED_ERP_Z_FLAG})`
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+        sql`, `
+      )}]::text[])`
     );
   }
 
@@ -572,7 +576,14 @@ export async function searchListings(
           ? [sql`MAX(${listings.observedAt}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
           : filters.sort === "relevancia" && filters.q.length > 0
             ? [sql`MAX(${rankExpr}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
-            : [sql`MIN(${listings.unitPrice}) ASC`, sql`MAX(${listings.observedAt}) DESC`];
+            : // Portada sin búsqueda (`q` vacío, orden Relevancia): priorizar productos
+              // presentes en >= 2 comercios para mostrar comparativas útiles arriba.
+              [
+                sql`CASE WHEN COUNT(DISTINCT ${listings.merchantId}) >= 2 THEN 0 ELSE 1 END ASC`,
+                sql`COUNT(DISTINCT ${listings.merchantId}) DESC`,
+                sql`MAX(${listings.observedAt}) DESC`,
+                sql`MIN(${listings.unitPrice}) ASC`,
+              ];
 
     const groupedRows = await executor
       .select({ groupKey: groupKeyExpr })

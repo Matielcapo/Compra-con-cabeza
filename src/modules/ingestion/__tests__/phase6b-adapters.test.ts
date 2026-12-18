@@ -294,10 +294,8 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
         "id_comercio|id_bandera|id_sucursal|id_producto|productos_ean|productos_descripcion|productos_cantidad_presentacion|productos_unidad_medida_presentacion|productos_marca|productos_precio_lista|productos_precio_unitario_con_iva|productos_precio_unitario_sin_iva|productos_precio_bulto_con_iva|productos_precio_bulto_sin_iva|productos_unidad_venta|productos_precio_unitario_bulto_por_unidad_venta_con_iva|productos_leyenda_promo1",
         // Producto normal con EAN-13 compartido y bulto x 12
         "10|1|102|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1850.00|1850.00|1528.93|20400.00|16859.50|12|1700.00|",
-        // Anomalía < $10 ARS (como caso Basualdo 0.87) -> verificacion='no_verificado' + qualityFlags
-        "10|1|102|7790070999999|1|YERBA ANOMALA 1 KG|1.00|KG|MARCA X|0.87|0.87|0.72|0|0|1|0|",
-        // Anomalía < $100 ARS en producto >= 50g (como caso Makro Crunch 100g a $ 90) -> verificacion='no_verificado' sin alterar monto
-        "10|1|102|7891000243183|1|CHOC NESTLE CRUNCH U X100G|100.00|GR|NESTLE|90.00|90.00|74.38|90.00|74.38|1|90.00|",
+        // Placeholder estructural (9999999) -> verificacion='no_verificado' + posible_placeholder (sin umbrales fijos en ARS)
+        "10|1|102|7790070999999|1|YERBA PLACEHOLDER 1 KG|1.00|KG|MARCA X|9999999.00|9999999.00|8264461.98|0|0|1|0|",
         // Sufijo ERP (z) posible discontinuado -> verificacion='no_verificado' + qualityFlags sin alterar monto
         "10|1|102|7790060043118|1|LUCCHETTI arroz parboil estuche 1KG. (z)|1.00|KG|LUCCHETTI|312.89|312.89|258.59|3128.90|2585.87|10|312.89|",
         // Sucursal sin longitud (si maxBranchesPerChain=2 también la probamos abajo)
@@ -405,24 +403,14 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     assert.equal(alfaArroz.volumeTiers?.[0]?.minQuantity, 12);
     assert.equal(alfaArroz.volumeTiers?.[0]?.unitPrice, "1700.00");
 
-    // Anomalía 0.87 -> verificacion='no_verificado' + qualityFlags
-    const anomalia = batch.listings.find((l) => l.gtin === "7790070999999");
-    assert.ok(anomalia);
-    assert.equal(anomalia.unitPrice, "0.87");
-    assert.equal(anomalia.verificacion, "no_verificado");
+    // Placeholder estructural 9999999 -> verificacion='no_verificado' + posible_placeholder
+    const placeholder = batch.listings.find((l) => l.gtin === "7790070999999");
+    assert.ok(placeholder);
+    assert.equal(placeholder.unitPrice, "9999999.00");
+    assert.equal(placeholder.verificacion, "no_verificado");
     assert.ok(
-      Array.isArray(anomalia.rawData.qualityFlags) &&
-        anomalia.rawData.qualityFlags.includes("precio_atipico_bajo")
-    );
-
-    // Anomalía extrema < $100 en 100g (CHOC NESTLE CRUNCH U X100G a $ 90) -> verificacion='no_verificado' sin alterar monto
-    const crunchAnomalia = batch.listings.find((l) => l.gtin === "7891000243183");
-    assert.ok(crunchAnomalia);
-    assert.equal(crunchAnomalia.unitPrice, "90.00");
-    assert.equal(crunchAnomalia.verificacion, "no_verificado");
-    assert.ok(
-      Array.isArray(crunchAnomalia.rawData.qualityFlags) &&
-        crunchAnomalia.rawData.qualityFlags.includes("precio_atipico_bajo")
+      Array.isArray(placeholder.rawData.qualityFlags) &&
+        placeholder.rawData.qualityFlags.includes("posible_placeholder")
     );
 
     // Sufijo (z) -> verificacion='no_verificado' + possible_discontinued_erp_suffix_z preservando precio real

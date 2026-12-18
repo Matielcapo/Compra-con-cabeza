@@ -22,6 +22,7 @@ import {
 import { validateGeoRadius } from "@/modules/geo-shipping";
 import { PENDING_CLASSIFICATION_FILTER_VALUE } from "@/modules/search-lists/types";
 import { buildExpandedSpanishTsQuery } from "@/modules/search-lists/fts-query";
+import { DEFAULT_EXCLUDED_QUALITY_FLAGS } from "@/modules/search-lists/group-products";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
 
 import {
@@ -140,7 +141,11 @@ function buildFilterWhereClauses(
     eq(listings.origen, appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
-    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ? 'possible_discontinued_erp_suffix_z')`,
+    // Excluir por defecto publicaciones con anomalías confirmadas (sin borrar ni alterar montos en DB)
+    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+      DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+      sql`, `
+    )}]::text[])`,
   ];
 
   if (merchantIds.length > 0) {
@@ -622,7 +627,12 @@ export async function optimizeShoppingList(
     const hasPriceAnomalyFlag =
       qualityFlags.includes("precio_atipico_bajo") ||
       qualityFlags.includes("single_merchant_extreme_low_price") ||
-      qualityFlags.includes("cross_merchant_price_outlier");
+      qualityFlags.includes("cross_merchant_price_outlier") ||
+      qualityFlags.includes("outlier_relativo_bajo") ||
+      qualityFlags.includes("outlier_relativo_alto") ||
+      qualityFlags.includes("par_discrepante") ||
+      qualityFlags.includes("salto_historico") ||
+      qualityFlags.includes("posible_placeholder");
 
     return {
       listingId: r.listingId,

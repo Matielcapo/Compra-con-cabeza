@@ -124,12 +124,14 @@ async function main(): Promise<void> {
     sourcesFailed: failedSources.length,
     sources: sourceLogs,
     qualityOutliers: {
+      placeholdersDetected: outliers.placeholders.length,
       crossMerchantDetected: outliers.crossMerchantOutliers.length,
-      crossMerchantUpdated: outliers.crossMerchantUpdatedCount,
-      singleMerchantDetected: outliers.singleMerchantLowPrices.length,
-      singleMerchantUpdated: outliers.singleMerchantUpdatedCount,
+      discrepantPairsDetected: outliers.discrepantPairs.length,
+      historicalJumpsDetected: outliers.historicalJumps.length,
+      singleMerchantUnitOutliersDetected:
+        outliers.singleMerchantUnitOutliers.length,
       atypicalOriginUnitDetected: outliers.atypicalOriginUnits.length,
-      atypicalOriginUnitUpdated: outliers.atypicalOriginUpdatedCount,
+      updatedByFlag: outliers.updatedByFlag,
     },
     staleness: {
       thresholdHours: staleness.thresholdHours,

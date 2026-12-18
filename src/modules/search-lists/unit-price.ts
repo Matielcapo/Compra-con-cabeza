@@ -145,11 +145,6 @@ export function computeComparableUnitPrice(input: {
   const comparable = numericPrice / baseQty;
   if (!Number.isFinite(comparable)) return null;
 
-  // Resguardo ante unidad absurda en CSV origen (ej. "YERBA LIEBIG 500 kg" -> $6,72/kg o "CREMA X200L" -> $18,20/l)
-  if ((unit === "kg" || unit === "l") && qty >= 50 && comparable < 50) {
-    return null;
-  }
-
   const rounded = Math.round(comparable * 100) / 100;
   const formattedPrice = rounded.toLocaleString("es-AR", {
     minimumFractionDigits: 2,
