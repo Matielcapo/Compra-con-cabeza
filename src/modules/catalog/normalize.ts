@@ -155,11 +155,16 @@ export function normalizeArgentineMeasure(input: {
   const packCount = packMatch ? Number.parseInt(packMatch[1], 10) : undefined;
 
   // 3. Peso / volumen prioritario (ej. "1,5 lts", "500 gr", "900 ml", "1 kg", "750cc")
-  //    Itera todas las coincidencias para saltar falsos positivos como "00000 l.f." (harinas/arroces)
-  //    y evita interpretar abreviaturas con punto como "l.f." ("largo fino") como litros.
+  //    Itera todas las coincidencias para saltar falsos positivos como "00000 l.f." (harinas/arroces),
+  //    rendimientos preparados como "rinde 2L 12 g", y abreviaturas con punto como "l.f." ("largo fino").
   const weightVolRegex =
     /(\d+(?:[.,]\d+)?)\s*(kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b(?!\.[a-z])/gi;
   for (const wvMatch of text.matchAll(weightVolRegex)) {
+    const matchIndex = wvMatch.index ?? 0;
+    const prefix = text.slice(Math.max(0, matchIndex - 16), matchIndex);
+    if (/\brinde\s*(?:hasta\s*)?$/i.test(prefix)) {
+      continue;
+    }
     const qty = parseLocaleDecimal(wvMatch[1]);
     const unit = normalizeUnitToken(wvMatch[2]);
     if (qty !== null && unit) {

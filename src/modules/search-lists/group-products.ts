@@ -3,6 +3,10 @@ import type {
   SearchProductGroup,
   SearchResultItem,
 } from "./types";
+import {
+  computeComparableUnitPrice,
+  isNonConsumableContainerTitle,
+} from "./unit-price";
 
 export const DISCONTINUED_ERP_Z_FLAG = "possible_discontinued_erp_suffix_z";
 
@@ -84,19 +88,33 @@ export function groupSearchItemsByProduct(
     const first = offers[0];
     const last = offers[offers.length - 1];
     const merchantCount = new Set(offers.map((o) => o.merchant.id)).size;
+    const representativeTitle = pickRepresentativeTitle(offers);
+    const firstWithProduct = offers.find((o) => o.product !== null)?.product ?? null;
 
-    let minUnitPrice: ComparableUnitPrice | null = null;
-    for (const o of offers) {
-      if (!o.comparableUnitPrice) continue;
-      if (
-        minUnitPrice === null ||
-        o.comparableUnitPrice.price < minUnitPrice.price
-      ) {
-        minUnitPrice = o.comparableUnitPrice;
+    // Calcular `minUnitPrice` de forma coherente con el título y precio mínimo mostrados
+    // en la tarjeta agrupada (sin mezclar el título de un comercio con el peso de otro).
+    let minUnitPrice: ComparableUnitPrice | null = computeComparableUnitPrice({
+      price: first.unitPrice,
+      rawTitle: representativeTitle,
+      presentationUnit: firstWithProduct?.presentationUnit ?? null,
+      quantity: firstWithProduct?.quantity ?? null,
+    });
+
+    if (
+      minUnitPrice === null &&
+      !isNonConsumableContainerTitle(representativeTitle)
+    ) {
+      for (const o of offers) {
+        if (!o.comparableUnitPrice) continue;
+        if (
+          minUnitPrice === null ||
+          o.comparableUnitPrice.price < minUnitPrice.price
+        ) {
+          minUnitPrice = o.comparableUnitPrice;
+        }
       }
     }
 
-    const firstWithProduct = offers.find((o) => o.product !== null)?.product ?? null;
     const brand =
       firstWithProduct?.brand ??
       offers.find((o) => Boolean(o.brand))?.brand ??
@@ -105,7 +123,7 @@ export function groupSearchItemsByProduct(
     groups.push({
       groupId: groupKey,
       productId: firstWithProduct?.id ?? null,
-      title: pickRepresentativeTitle(offers),
+      title: representativeTitle,
       brand,
       presentationUnit: firstWithProduct?.presentationUnit ?? null,
       quantity: firstWithProduct?.quantity ?? null,

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import AdmZip from "adm-zip";
 
+import { normalizeArgentineMeasure } from "@/modules/catalog/normalize";
 import type {
   DataOrigin,
   VerificationStatus,
@@ -570,6 +571,22 @@ export function parseSepaChainCsvs(input: {
     const qualityFlags: string[] = [];
     if (effectiveUnitPrice < input.minPlausiblePriceArs) {
       qualityFlags.push("precio_atipico_bajo");
+    } else if (effectiveUnitPrice < 100) {
+      // Caso extremo de 1 solo comercio (ej. chocolate 100 g a $ 90): precio < $ 100 en
+      // producto con peso/volumen sustancial (>= 50 g o >= 100 ml) y que no sea caramelo/chicle/bolsa.
+      const measure = normalizeArgentineMeasure({ title });
+      const hasSubstantialMeasure =
+        measure !== null &&
+        ((measure.presentationUnit === "g" && measure.numericQuantity >= 50) ||
+          measure.presentationUnit === "kg" ||
+          (measure.presentationUnit === "ml" && measure.numericQuantity >= 100) ||
+          measure.presentationUnit === "l");
+      const isTinyUnitOrBag = /\b(?:bolsas?|caramelos?|chicles?|sobrecitos?)\b/i.test(
+        title
+      );
+      if (hasSubstantialMeasure && !isTinyUnitOrBag) {
+        qualityFlags.push("precio_atipico_bajo");
+      }
     }
     if (/\(z\)\s*$/i.test(title)) {
       qualityFlags.push("possible_discontinued_erp_suffix_z");

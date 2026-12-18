@@ -10,7 +10,10 @@ export interface RequestedListLine {
 }
 
 export * from "./types";
-export { computeComparableUnitPrice } from "./unit-price";
+export {
+  computeComparableUnitPrice,
+  isNonConsumableContainerTitle,
+} from "./unit-price";
 export {
   DISCONTINUED_ERP_Z_FLAG,
   groupSearchItemsByProduct,

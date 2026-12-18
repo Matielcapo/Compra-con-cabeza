@@ -511,7 +511,8 @@ textarea {
   }
 }
 
-.price-from-prefix {
+.price-from-prefix,
+.price-unit-suffix {
   font-size: 0.8rem;
   font-weight: 500;
   color: var(--text-muted);

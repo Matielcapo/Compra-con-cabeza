@@ -16,10 +16,12 @@ import {
   formatStoreName,
   formatVolumeTierBadge,
   hasPossibleDiscontinuedSuffix,
+  isUnitPriceInsidePackTitle,
 } from "@/components/formatters";
 import {
   DISCONTINUED_ERP_Z_FLAG,
   groupSearchItemsByProduct,
+  isNonConsumableContainerTitle,
   type SearchResultItem,
 } from "@/modules/search-lists";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
@@ -385,6 +387,165 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     assert.ok(solo);
     assert.equal(solo.productId, null);
     assert.equal(solo.merchantCount, 1);
+  });
+
+  it("prioriza el peso del título sobre products.quantity, omite 'rinde 2L' y mantiene coherente $/kg en tarjetas agrupadas", () => {
+    // Jugo Verao 10 Gr con products.quantity = 7 g (de otro comercio compartido por EAN-13) -> debe usar 10 g!
+    const verao = computeComparableUnitPrice({
+      price: "189.97",
+      rawTitle: "Jugo Verao Manzana 10 Gr",
+      presentationUnit: "g",
+      quantity: "7",
+    });
+    assert.ok(verao);
+    assert.equal(verao.baseUnit, "kg");
+    assert.equal(verao.price, 18997);
+
+    // Cubanito Smack 25 Gr con products.quantity = 27 g -> debe usar 25 g!
+    const cubanito = computeComparableUnitPrice({
+      price: "267.99",
+      rawTitle: "Cubanito Smack Relleno 25 Gr",
+      presentationUnit: "g",
+      quantity: "27",
+    });
+    assert.ok(cubanito);
+    assert.equal(cubanito.baseUnit, "kg");
+    assert.equal(cubanito.price, 10719.6);
+
+    // "rinde 2L 12 g" -> ignora "rinde 2L" y calcula $/kg sobre 12 g!
+    const rinde = computeComparableUnitPrice({
+      price: "375.09",
+      rawTitle: "VERAO jugo pvo.multifruta rinde 2L 12 g",
+    });
+    assert.ok(rinde);
+    assert.equal(rinde.baseUnit, "kg");
+    assert.equal(rinde.price, 31257.5);
+
+    // groupSearchItemsByProduct mantiene coherencia entre título mostrado, minPrice y minUnitPrice
+    const baseItem = (
+      id: string,
+      merchantId: string,
+      merchantName: string,
+      unitPrice: string,
+      rawTitle: string
+    ): SearchResultItem => ({
+      id,
+      rawTitle,
+      rawDescription: null,
+      sourceUrl: null,
+      unitPrice,
+      currency: "ARS",
+      comparableUnitPrice: computeComparableUnitPrice({
+        price: unitPrice,
+        rawTitle,
+        presentationUnit: "g",
+        quantity: "27",
+      }),
+      origen: "real",
+      verificacion: "verificado",
+      availabilityStatus: "desconocido",
+      observedAt: "2026-12-18T10:00:00Z",
+      fetchedAt: "2026-12-18T10:00:00Z",
+      source: { id: "s1", name: "SEPA Mayoristas", sourceType: "sepa" },
+      merchant: {
+        id: merchantId,
+        name: merchantName,
+        effectiveEstablishmentType: "mayorista",
+        establishmentType: "mayorista",
+        manualEstablishmentType: null,
+        classificationStatus: "clasificado",
+      },
+      branch: null,
+      product: {
+        id: "prod-cubanito",
+        name: "CUBANITO SMACK MOUSSE CHOC X27G",
+        brand: "SMACK",
+        category: null,
+        presentationUnit: "g",
+        quantity: "27",
+      },
+      brand: "SMACK",
+      volumeTiers: [],
+      shippingOptions: [],
+    });
+
+    const grouped = groupSearchItemsByProduct([
+      baseItem("l1", "m1", "Diarco", "267.99", "Cubanito Smack Relleno 25 Gr"),
+      baseItem("l2", "m2", "Makro", "390.00", "CUBANITO SMACK MOUSSE CHOC X27G"),
+    ]);
+    assert.equal(grouped.length, 1);
+    assert.equal(grouped[0].title, "Cubanito Smack Relleno 25 Gr");
+    assert.equal(grouped[0].minPrice, "267.99");
+    assert.equal(grouped[0].minUnitPrice?.price, 10719.6);
+  });
+
+  it("evita $/l y $/kg en envases reutilizables de bazar sin afectar alimentos ni bebidas", () => {
+    const bazarTitles = [
+      "Taza Plastica Color 300ML",
+      "Taza de Cafe Restaurant Porcelana 80cc",
+      "TAZA RIGOLLEAU KENYA 235 ml",
+      "Vaso Juliana 250cc",
+      "Vaso Nadir Tequila 60ML",
+      "Jarra Star 2.2 Lt + 6 Vasos",
+      "Jarro Mug 350cc Blanco",
+      "BOWL APILABLE FLINT 1100 CC",
+      "BALDE TREYE 14LT",
+      "Botella OKEY Acero Deportiva 500 CC",
+      "Botella Okey Deportiva 550 Ml",
+      "LUMILAGRO Termo Acero 1 L",
+      "Tupper Hermetico 500 ml",
+    ];
+    for (const title of bazarTitles) {
+      assert.equal(isNonConsumableContainerTitle(title), true, `Esperaba bazar: ${title}`);
+      assert.equal(
+        computeComparableUnitPrice({ price: "1999.00", rawTitle: title }),
+        null,
+        `No debía calcular $/l o $/kg para: ${title}`
+      );
+    }
+
+    // Packs por unidad de bazar mantienen $/u
+    const bowlPack = computeComparableUnitPrice({
+      price: "9950.00",
+      rawTitle: "BOWL OCTOGONAL COLOR 15CM X 10 UN",
+    });
+    assert.ok(bowlPack);
+    assert.equal(bowlPack.baseUnit, "u");
+    assert.equal(bowlPack.price, 995);
+
+    // Consumibles reales conservan $/kg o $/l
+    const consumableCases: Array<[string, "kg" | "l"]> = [
+      ["Chocolate Georgalos Taza 100 Gr", "kg"],
+      ["CHOCO TAZA AGUILA X100G", "kg"],
+      ["Limpiador De Piso Echo en el balde Celeste DP 450 ml", "l"],
+      ["Postre Nucrem balde 5.5Kg", "kg"],
+      ["Jabon Liquido p/ Ropa Okey Botella 800 ml", "l"],
+      ["ENE.ROCKSTAR BOTELLA 500CM3", "l"],
+      ["Yerba Mate Playadito 500 g", "kg"],
+      ["Amargo Terma Patagonico 1.35 Lt", "l"],
+    ];
+    for (const [title, expectedUnit] of consumableCases) {
+      assert.equal(isNonConsumableContainerTitle(title), false, `No debía marcar como bazar: ${title}`);
+      const res = computeComparableUnitPrice({ price: "2500.00", rawTitle: title });
+      assert.ok(res, `Debía calcular precio comparable para: ${title}`);
+      assert.equal(res.baseUnit, expectedUnit, `Unidad esperada ${expectedUnit} para: ${title}`);
+    }
+  });
+
+  it("isUnitPriceInsidePackTitle detecta displays '(x24un)' / '(x 12un)' sin confundir cajas cerradas", () => {
+    assert.equal(
+      isUnitPriceInsidePackTitle("SEDAL sh.sachet ceram. x10ml (x24un)"),
+      true
+    );
+    assert.equal(
+      isUnitPriceInsidePackTitle("ALKA car.duros menta 29g (x 12un)"),
+      true
+    );
+    assert.equal(
+      isUnitPriceInsidePackTitle("Chocolate Águila Taza 60% Cacao 130g (Caja x 15u)"),
+      false
+    );
+    assert.equal(isUnitPriceInsidePackTitle("Arroz Largo Fino 1 kg"), false);
   });
 
   it("ningún componente de src/components/ ni src/app/{page,layout}.tsx expone enums crudos ni jerga técnica en el JSX visible", () => {

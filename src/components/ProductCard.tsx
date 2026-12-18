@@ -17,6 +17,7 @@ import {
   formatStoreName,
   formatVolumeTierBadge,
   hasPossibleDiscontinuedSuffix,
+  isUnitPriceInsidePackTitle,
 } from "./formatters";
 
 interface ProductCardProps {
@@ -46,6 +47,10 @@ export function ProductCard({
       : `en ${group.merchantCount} comercios`;
 
   const hasDemoOffer = group.offers.some((o) => o.origen === "prueba");
+  const showPerUnitSuffix = isUnitPriceInsidePackTitle(group.title);
+  const hasLowPriceAnomaly = (group.offers[0]?.qualityFlags ?? []).includes(
+    "precio_atipico_bajo"
+  );
 
   return (
     <article className="offer-card product-card">
@@ -66,6 +71,14 @@ export function ProductCard({
                 <span className="muted-note">·</span>
               )}
             <span className="product-store-count">{storeCountLabel}</span>
+            {hasLowPriceAnomaly && (
+              <span
+                className="badge badge-warn"
+                title="El precio publicado es inusualmente bajo; conviene confirmarlo antes de comprar."
+              >
+                Precio a confirmar
+              </span>
+            )}
             {hasDemoOffer && <span className="badge badge-warn">Demo</span>}
           </div>
         </div>
@@ -80,6 +93,15 @@ export function ProductCard({
                 </>
               ) : (
                 formatArs(group.minPrice, group.currency)
+              )}
+              {showPerUnitSuffix && (
+                <span
+                  className="price-unit-suffix"
+                  title="Precio por unidad individual"
+                >
+                  {" "}
+                  c/u
+                </span>
               )}
             </div>
             {group.minUnitPrice && (
@@ -142,6 +164,10 @@ export function ProductCard({
             const possibleDiscontinued = hasPossibleDiscontinuedSuffix(
               offer.rawTitle
             );
+            const offerPerUnit = isUnitPriceInsidePackTitle(offer.rawTitle);
+            const offerLowPriceAnomaly = (offer.qualityFlags ?? []).includes(
+              "precio_atipico_bajo"
+            );
 
             return (
               <div key={offer.id} className="product-offer-row">
@@ -175,6 +201,14 @@ export function ProductCard({
                     {possibleDiscontinued && (
                       <span className="badge badge-warn">
                         Posible discontinuado
+                      </span>
+                    )}
+                    {offerLowPriceAnomaly && (
+                      <span
+                        className="badge badge-warn"
+                        title="El precio publicado es inusualmente bajo; conviene confirmarlo antes de comprar."
+                      >
+                        Precio a confirmar
                       </span>
                     )}
                   </div>
@@ -225,7 +259,18 @@ export function ProductCard({
                 </div>
 
                 <div className="product-offer-price-col">
-                  <strong>{formatArs(offer.unitPrice, offer.currency)}</strong>
+                  <strong>
+                    {formatArs(offer.unitPrice, offer.currency)}
+                    {offerPerUnit && (
+                      <span
+                        className="price-unit-suffix"
+                        title="Precio por unidad individual"
+                      >
+                        {" "}
+                        c/u
+                      </span>
+                    )}
+                  </strong>
                   {offer.comparableUnitPrice && (
                     <span className="muted-note" style={{ fontSize: "0.72rem" }}>
                       {offer.comparableUnitPrice.formatted}

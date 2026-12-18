@@ -160,6 +160,14 @@ export function hasPossibleDiscontinuedSuffix(title: string): boolean {
 }
 
 /**
+ * Detecta títulos mayoristas con indicación de bulto/display entre paréntesis
+ * cuyo precio publicado corresponde a la unidad individual (ej. "(x24un)", "(x 12un)").
+ */
+export function isUnitPriceInsidePackTitle(title: string): boolean {
+  return /\(\s*x\s*\d+\s*(?:unid(?:ades)?|un|u)\s*\)/i.test(title);
+}
+
+/**
  * Limpieza visual suave para títulos de productos (ej. descripciones SEPA en MAYÚSCULAS),
  * preservando unidades de medida y sin ocultar indicadores como `(z)`.
  */

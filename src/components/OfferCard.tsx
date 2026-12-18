@@ -15,6 +15,7 @@ import {
   formatStoreName,
   formatVolumeTierBadge,
   hasPossibleDiscontinuedSuffix,
+  isUnitPriceInsidePackTitle,
 } from "./formatters";
 
 interface OfferCardProps {
@@ -30,6 +31,10 @@ export function OfferCard({
 }: OfferCardProps) {
   const displayTitle = formatProductTitle(item.rawTitle);
   const possibleDiscontinued = hasPossibleDiscontinuedSuffix(item.rawTitle);
+  const showPerUnitSuffix = isUnitPriceInsidePackTitle(item.rawTitle);
+  const hasLowPriceAnomaly = (item.qualityFlags ?? []).includes(
+    "precio_atipico_bajo"
+  );
   const displayStore = formatStoreName(item.merchant.name);
   const displayBrand = formatBrandName(item.brand);
   const establishmentType = formatEstablishmentType(
@@ -113,6 +118,14 @@ export function OfferCard({
                 Posible discontinuado
               </span>
             )}
+            {hasLowPriceAnomaly && (
+              <span
+                className="badge badge-warn"
+                title="El precio publicado es inusualmente bajo; conviene confirmarlo antes de comprar."
+              >
+                Precio a confirmar
+              </span>
+            )}
             {item.origen === "prueba" && (
               <span className="badge badge-warn">Demo</span>
             )}
@@ -122,6 +135,15 @@ export function OfferCard({
         <div className="offer-price-block">
           <div className="offer-price">
             {formatArs(item.unitPrice, item.currency)}
+            {showPerUnitSuffix && (
+              <span
+                className="price-unit-suffix"
+                title="Precio por unidad individual"
+              >
+                {" "}
+                c/u
+              </span>
+            )}
           </div>
           {item.comparableUnitPrice && (
             <div className="offer-unit-price">
