@@ -122,6 +122,10 @@ export async function GET(request: NextRequest) {
     const sort: SearchSortOption | undefined =
       rawSort && VALID_SORTS.has(rawSort) ? (rawSort as SearchSortOption) : undefined;
 
+    const rawGroupBy = sp.get("groupBy");
+    const groupBy = rawGroupBy === "product" ? ("product" as const) : ("offer" as const);
+    const includeDiscontinued = parseBooleanParam(sp, "includeDiscontinued", false);
+
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
     const offset = parseOptionalNumberParam(sp, "offset") ?? undefined;
     const origen = resolveRequestedOrigin(sp);
@@ -139,6 +143,8 @@ export async function GET(request: NextRequest) {
       maxPrice,
       location,
       sort,
+      groupBy,
+      includeDiscontinued,
       origen,
       limit,
       offset,

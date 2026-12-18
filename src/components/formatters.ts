@@ -546,6 +546,20 @@ export function formatLocalityName(
   return `${loc}, ${prov}`;
 }
 
+/**
+ * Alias conveniente para capitalizar cadenas "localidad, Provincia" o localidad suelta.
+ */
+export function formatLocality(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const parts = text
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return formatLocalityName(parts[0]);
+  return formatLocalityName(parts[0], parts.slice(1).join(", "));
+}
+
 export interface VolumeTierDisplay {
   readonly label: string;
   readonly hasDiscount: boolean;

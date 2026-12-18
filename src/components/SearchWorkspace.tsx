@@ -14,6 +14,8 @@ import type {
   EmptySearchDiagnostic,
   FacetsResponse,
   LocationFilter,
+  SearchGroupByOption,
+  SearchProductGroup,
   SearchResponse,
   SearchResultItem,
   SearchSortOption,
@@ -46,6 +48,7 @@ import { LocationSelector } from "./LocationSelector";
 import { OfferCard } from "./OfferCard";
 import { OptimizationPanel } from "./OptimizationPanel";
 import { PriceHistoryModal } from "./PriceHistoryModal";
+import { ProductCard } from "./ProductCard";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const SUGGESTIONS_DEBOUNCE_MS = 160;
@@ -69,6 +72,7 @@ export function SearchWorkspace() {
 
   const [filters, setFilters] = useState<UiFiltersState>(INITIAL_UI_FILTERS);
   const [sort, setSort] = useState<SearchSortOption>("precio_asc");
+  const [viewMode, setViewMode] = useState<SearchGroupByOption>("product");
   const [location, setLocation] = useState<LocationFilter | null>(null);
 
   const [facets, setFacets] = useState<FacetsResponse | null>(null);
@@ -242,6 +246,7 @@ export function SearchWorkspace() {
       params.set("radiusKm", String(location.radiusKm));
     }
     params.set("sort", sort);
+    params.set("groupBy", viewMode);
 
     setLoadingSearch(true);
     setSearchError(null);
@@ -270,7 +275,7 @@ export function SearchWorkspace() {
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, filters, sort, location]);
+  }, [debouncedQuery, filters, sort, viewMode, location]);
 
   const handleClearDiagnosticFilter = (
     filterKey: EmptySearchDiagnostic["filterKey"]
@@ -432,6 +437,27 @@ export function SearchWorkspace() {
     [approvedSubstitutions, runOptimize]
   );
 
+  const handleAddProductGroupToActiveList = (group: SearchProductGroup) => {
+    let targetId = activeListId;
+    let baseLists = lists;
+    if (!targetId || !lists.some((l) => l.id === targetId)) {
+      const created = createShoppingList("Mi lista");
+      baseLists = [created, ...lists];
+      targetId = created.id;
+      setActiveListId(created.id);
+    }
+    // Guardar productId (sin atar a un comercio específico) para que el optimizador elija el mejor súper
+    const next = addOrIncrementListItem(baseLists, targetId, {
+      query: group.title,
+      quantity: 1,
+      listingId: null,
+      productId: group.productId,
+      preferredBrand: group.brand,
+      unitHint: group.presentationUnit,
+    });
+    commitLists(next);
+  };
+
   const handleAddOfferToActiveList = (offer: SearchResultItem) => {
     let targetId = activeListId;
     let baseLists = lists;
@@ -460,7 +486,7 @@ export function SearchWorkspace() {
         <div>
           <h1 className="brand-title">Comparador de Precios</h1>
           <p className="brand-subtitle">
-            Compará precios en mayoristas y comercios de CABA y AMBA
+            Armá tu lista y encontrá dónde te sale más barato en CABA y AMBA
           </p>
         </div>
         <LocationSelector location={location} onChange={setLocation} />
@@ -585,28 +611,47 @@ export function SearchWorkspace() {
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              <label
-                htmlFor="sort-select"
-                className="muted-note"
-                style={{ fontWeight: 500 }}
-              >
-                Ordenar:
-              </label>
-              <select
-                id="sort-select"
-                className="select"
-                style={{ width: "auto" }}
-                value={sort}
-                onChange={(e) => setSort(e.target.value as SearchSortOption)}
-              >
-                <option value="relevancia">Relevancia</option>
-                <option value="precio_asc">Menor precio</option>
-                <option value="precio_unitario_asc">
-                  Menor precio por kg / L
-                </option>
-                <option value="reciente">Más reciente</option>
-              </select>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+              <div className="view-toggle" role="group" aria-label="Vista de resultados">
+                <button
+                  type="button"
+                  className={`view-toggle-btn ${viewMode === "product" ? "active" : ""}`}
+                  onClick={() => setViewMode("product")}
+                >
+                  Por producto
+                </button>
+                <button
+                  type="button"
+                  className={`view-toggle-btn ${viewMode === "offer" ? "active" : ""}`}
+                  onClick={() => setViewMode("offer")}
+                >
+                  Por comercio
+                </button>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                <label
+                  htmlFor="sort-select"
+                  className="muted-note"
+                  style={{ fontWeight: 500 }}
+                >
+                  Ordenar:
+                </label>
+                <select
+                  id="sort-select"
+                  className="select"
+                  style={{ width: "auto" }}
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as SearchSortOption)}
+                >
+                  <option value="relevancia">Relevancia</option>
+                  <option value="precio_asc">Menor precio</option>
+                  <option value="precio_unitario_asc">
+                    Menor precio por kg / L
+                  </option>
+                  <option value="reciente">Más reciente</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -659,18 +704,37 @@ export function SearchWorkspace() {
               </div>
             ))}
 
-          {!searchError && searchResponse && searchResponse.items.length > 0 && (
-            <div className="offer-list">
-              {searchResponse.items.map((item) => (
-                <OfferCard
-                  key={item.id}
-                  item={item}
-                  onOpenHistory={setHistoryItem}
-                  onAddToList={handleAddOfferToActiveList}
-                />
-              ))}
-            </div>
-          )}
+          {!searchError &&
+            searchResponse &&
+            viewMode === "product" &&
+            (searchResponse.groups?.length ?? 0) > 0 && (
+              <div className="offer-list">
+                {searchResponse.groups!.map((group) => (
+                  <ProductCard
+                    key={group.groupId}
+                    group={group}
+                    onAddProductToList={handleAddProductGroupToActiveList}
+                    onOpenHistory={setHistoryItem}
+                  />
+                ))}
+              </div>
+            )}
+
+          {!searchError &&
+            searchResponse &&
+            viewMode === "offer" &&
+            searchResponse.items.length > 0 && (
+              <div className="offer-list">
+                {searchResponse.items.map((item) => (
+                  <OfferCard
+                    key={item.id}
+                    item={item}
+                    onOpenHistory={setHistoryItem}
+                    onAddToList={handleAddOfferToActiveList}
+                  />
+                ))}
+              </div>
+            )}
         </main>
 
         {hydratedLocal && (

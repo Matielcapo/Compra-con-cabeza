@@ -19,12 +19,17 @@ import {
 } from "@/modules/geo-shipping";
 
 import {
+  DISCONTINUED_ERP_Z_FLAG,
+  groupSearchItemsByProduct,
+} from "./group-products";
+import {
   PENDING_CLASSIFICATION_FILTER_VALUE,
   SEARCH_SORT_OPTIONS,
   type EmptySearchDiagnostic,
   type FacetMerchantOption,
   type FacetsResponse,
   type FacetValueOption,
+  type SearchGroupByOption,
   type SearchQueryInput,
   type SearchResponse,
   type SearchResultItem,
@@ -51,6 +56,8 @@ interface NormalizedSearchFilters {
   readonly maxPrice: number | null;
   readonly geo: ValidatedGeoRadius | null;
   readonly sort: SearchSortOption;
+  readonly groupBy: SearchGroupByOption;
+  readonly includeDiscontinued: boolean;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
   readonly offset: number;
@@ -100,6 +107,10 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const limit = Math.max(1, Math.min(input.limit ?? 30, 100));
   const offset = Math.max(0, input.offset ?? 0);
 
+  const groupBy: SearchGroupByOption =
+    input.groupBy === "product" ? "product" : "offer";
+  const includeDiscontinued = Boolean(input.includeDiscontinued);
+
   return {
     q,
     merchantIds: dedupeStrings(input.merchantIds),
@@ -113,6 +124,8 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     maxPrice,
     geo,
     sort,
+    groupBy,
+    includeDiscontinued,
     appliedOrigin,
     limit,
     offset,
@@ -128,6 +141,14 @@ function buildWhereClause(
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
   ];
+
+  // En vista agrupada por producto, excluir por defecto artículos marcados como posible discontinuado `(z)`
+  // para no distorsionar el precio mínimo ni los resultados principales.
+  if (filters.groupBy === "product" && !filters.includeDiscontinued) {
+    conditions.push(
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ? ${DISCONTINUED_ERP_Z_FLAG})`
+    );
+  }
 
   // Búsqueda abierta con PostgreSQL Full Text Search en español (listings + products)
   if (omitFilter !== "q" && filters.q.length > 0) {
@@ -272,8 +293,13 @@ async function countMatching(
   filters: NormalizedSearchFilters,
   omitFilter?: EmptySearchDiagnostic["filterKey"]
 ): Promise<number> {
+  const countExpr =
+    filters.groupBy === "product"
+      ? sql<string>`COUNT(DISTINCT COALESCE(${listings.productId}::text, ${listings.id}::text))::text`
+      : sql<string>`COUNT(*)::text`;
+
   const [row] = await executor
-    .select({ count: sql<string>`COUNT(*)::text` })
+    .select({ count: countExpr })
     .from(listings)
     .innerJoin(merchants, eq(listings.merchantId, merchants.id))
     .leftJoin(products, eq(listings.productId, products.id))
@@ -446,7 +472,9 @@ export async function searchListings(
   if (total === 0) {
     const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
     return {
+      groupBy: filters.groupBy,
       items: [],
+      ...(filters.groupBy === "product" ? { groups: [] } : {}),
       total: 0,
       limit: filters.limit,
       offset: filters.offset,
@@ -498,7 +526,50 @@ export async function searchListings(
       : filters.limit;
   const fetchOffset = filters.sort === "precio_unitario_asc" ? 0 : filters.offset;
 
-  const rows = await executor
+  let pagedGroupKeys: string[] | null = null;
+  let rowsWhereClause = whereClause;
+
+  if (filters.groupBy === "product") {
+    const groupKeyExpr = sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`;
+    const groupOrderBy =
+      filters.sort === "precio_asc"
+        ? [sql`MIN(${listings.unitPrice}) ASC`, sql`MAX(${listings.observedAt}) DESC`]
+        : filters.sort === "reciente"
+          ? [sql`MAX(${listings.observedAt}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
+          : filters.sort === "relevancia" && filters.q.length > 0
+            ? [sql`MAX(${rankExpr}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
+            : [sql`MIN(${listings.unitPrice}) ASC`, sql`MAX(${listings.observedAt}) DESC`];
+
+    const groupedRows = await executor
+      .select({ groupKey: groupKeyExpr })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(whereClause)
+      .groupBy(groupKeyExpr)
+      .orderBy(...groupOrderBy)
+      .limit(fetchLimit)
+      .offset(fetchOffset);
+
+    pagedGroupKeys = groupedRows.map((g) => g.groupKey);
+    if (pagedGroupKeys.length === 0) {
+      return {
+        groupBy: "product",
+        items: [],
+        groups: [],
+        total,
+        limit: filters.limit,
+        offset: filters.offset,
+        appliedOrigin: filters.appliedOrigin,
+        sort: filters.sort,
+        emptyDiagnostics: [],
+      };
+    }
+
+    rowsWhereClause = and(whereClause, inArray(groupKeyExpr, pagedGroupKeys));
+  }
+
+  const baseSelectQuery = executor
     .select({
       listingId: listings.id,
       rawTitle: listings.rawTitle,
@@ -538,10 +609,15 @@ export async function searchListings(
     .innerJoin(sources, eq(listings.sourceId, sources.id))
     .leftJoin(products, eq(listings.productId, products.id))
     .leftJoin(merchantBranches, eq(listings.merchantBranchId, merchantBranches.id))
-    .where(whereClause)
-    .orderBy(...orderByClauses)
-    .limit(fetchLimit)
-    .offset(fetchOffset);
+    .where(rowsWhereClause);
+
+  const rows =
+    filters.groupBy === "product"
+      ? await baseSelectQuery.orderBy(asc(listings.unitPrice), desc(listings.observedAt))
+      : await baseSelectQuery
+          .orderBy(...orderByClauses)
+          .limit(fetchLimit)
+          .offset(fetchOffset);
 
   const listingIds = rows.map((r) => r.listingId);
   const merchantIdsInPage = [...new Set(rows.map((r) => r.merchantId))];
@@ -643,6 +719,10 @@ export async function searchListings(
         ? Number(row.distanceMeters)
         : null;
 
+    const qualityFlags = Array.isArray(row.rawData?.qualityFlags)
+      ? row.rawData.qualityFlags.filter((f): f is string => typeof f === "string")
+      : undefined;
+
     return {
       id: row.listingId,
       rawTitle: row.rawTitle,
@@ -703,10 +783,46 @@ export async function searchListings(
           }
         : null,
       brand,
+      ...(qualityFlags && qualityFlags.length > 0 ? { qualityFlags } : {}),
       volumeTiers: mappedTiers,
       shippingOptions: mappedShipping,
     };
   });
+
+  if (filters.groupBy === "product") {
+    let groups = groupSearchItemsByProduct(items, {
+      includeDiscontinued: filters.includeDiscontinued,
+    });
+
+    if (filters.sort === "precio_unitario_asc") {
+      groups.sort((a, b) => {
+        const pa = a.minUnitPrice?.price ?? Number.POSITIVE_INFINITY;
+        const pb = b.minUnitPrice?.price ?? Number.POSITIVE_INFINITY;
+        if (pa !== pb) return pa - pb;
+        return Number(a.minPrice) - Number(b.minPrice);
+      });
+      groups = groups.slice(filters.offset, filters.offset + filters.limit);
+    } else if (pagedGroupKeys) {
+      const orderIndex = new Map(pagedGroupKeys.map((key, idx) => [key, idx]));
+      groups.sort(
+        (a, b) =>
+          (orderIndex.get(a.groupId) ?? Number.MAX_SAFE_INTEGER) -
+          (orderIndex.get(b.groupId) ?? Number.MAX_SAFE_INTEGER)
+      );
+    }
+
+    return {
+      groupBy: "product",
+      groups,
+      items: groups.map((g) => g.offers[0]),
+      total,
+      limit: filters.limit,
+      offset: filters.offset,
+      appliedOrigin: filters.appliedOrigin,
+      sort: filters.sort,
+      emptyDiagnostics: [],
+    };
+  }
 
   if (filters.sort === "precio_unitario_asc") {
     items.sort((a, b) => {
@@ -719,6 +835,7 @@ export async function searchListings(
   }
 
   return {
+    groupBy: "offer",
     items,
     total,
     limit: filters.limit,

@@ -12,6 +12,10 @@ export interface RequestedListLine {
 export * from "./types";
 export { computeComparableUnitPrice } from "./unit-price";
 export {
+  DISCONTINUED_ERP_Z_FLAG,
+  groupSearchItemsByProduct,
+} from "./group-products";
+export {
   getSearchFacets,
   getSearchSuggestions,
   searchListings,

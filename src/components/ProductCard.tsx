@@ -1,0 +1,250 @@
+"use client";
+
+import type {
+  SearchProductGroup,
+  SearchResultItem,
+} from "@/modules/search-lists/types";
+
+import {
+  formatArs,
+  formatAvailabilityLabel,
+  formatBrandName,
+  formatDistanceKm,
+  formatFreshness,
+  formatLocalityName,
+  formatProductTitle,
+  formatShippingBadge,
+  formatStoreName,
+  formatVolumeTierBadge,
+  hasPossibleDiscontinuedSuffix,
+} from "./formatters";
+
+interface ProductCardProps {
+  readonly group: SearchProductGroup;
+  readonly onAddProductToList: (group: SearchProductGroup) => void;
+  readonly onOpenHistory: (item: SearchResultItem) => void;
+}
+
+export function ProductCard({
+  group,
+  onAddProductToList,
+  onOpenHistory,
+}: ProductCardProps) {
+  const displayTitle = formatProductTitle(group.title);
+  const displayBrand = formatBrandName(group.brand);
+  const minNum = Number(group.minPrice);
+  const maxNum = Number(group.maxPrice);
+  const hasRange =
+    group.merchantCount > 1 &&
+    Number.isFinite(minNum) &&
+    Number.isFinite(maxNum) &&
+    maxNum - minNum > 0.005;
+
+  const storeCountLabel =
+    group.merchantCount === 1
+      ? "1 comercio"
+      : `en ${group.merchantCount} comercios`;
+
+  const hasDemoOffer = group.offers.some((o) => o.origen === "prueba");
+
+  return (
+    <article className="offer-card product-card">
+      <div className="offer-header">
+        <div style={{ minWidth: 0 }}>
+          <h3 className="offer-title">{displayTitle}</h3>
+          <div className="offer-meta-row">
+            {displayBrand &&
+              !displayTitle
+                .toLowerCase()
+                .includes(displayBrand.toLowerCase()) && (
+                <span className="muted-note">{displayBrand}</span>
+              )}
+            {displayBrand &&
+              !displayTitle
+                .toLowerCase()
+                .includes(displayBrand.toLowerCase()) && (
+                <span className="muted-note">·</span>
+              )}
+            <span className="product-store-count">{storeCountLabel}</span>
+            {hasDemoOffer && <span className="badge badge-warn">Demo</span>}
+          </div>
+        </div>
+
+        <div className="product-card-right">
+          <div className="offer-price-block">
+            <div className="offer-price">
+              {hasRange ? (
+                <>
+                  <span className="price-from-prefix">Desde </span>
+                  {formatArs(group.minPrice, group.currency)}
+                </>
+              ) : (
+                formatArs(group.minPrice, group.currency)
+              )}
+            </div>
+            {group.minUnitPrice && (
+              <div className="offer-unit-price">
+                ({group.minUnitPrice.formatted})
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => onAddProductToList(group)}
+          >
+            + Agregar
+          </button>
+        </div>
+      </div>
+
+      {/* Desplegable discreto de precios por comercio (colapsado por defecto) */}
+      <details className="product-offers-details">
+        <summary>
+          Ver precios por comercio
+          {hasRange
+            ? ` (${formatArs(group.minPrice, group.currency)} a ${formatArs(group.maxPrice, group.currency)})`
+            : ""}
+        </summary>
+
+        <div className="product-offers-list">
+          {group.offers.map((offer) => {
+            const storeName = formatStoreName(offer.merchant.name);
+            const locality = formatLocalityName(
+              offer.branch?.locality,
+              offer.branch?.province
+            );
+            const dist = formatDistanceKm(offer.branch?.distanceMeters);
+            const avail = formatAvailabilityLabel(
+              offer.availabilityStatus,
+              "card"
+            );
+            const freshness = formatFreshness(
+              offer.observedAt,
+              offer.source.name,
+              offer.verificacion
+            );
+            const shippingChips =
+              offer.shippingOptions.length > 0
+                ? offer.shippingOptions.map((opt) => ({
+                    key: opt.id,
+                    ...formatShippingBadge(opt),
+                  }))
+                : [
+                    {
+                      key: "default",
+                      label: "Envío a consultar",
+                      tone: "neutral" as const,
+                      tooltip: undefined,
+                    },
+                  ];
+            const possibleDiscontinued = hasPossibleDiscontinuedSuffix(
+              offer.rawTitle
+            );
+
+            return (
+              <div key={offer.id} className="product-offer-row">
+                <div style={{ minWidth: 0 }}>
+                  <div className="product-offer-store-line">
+                    <strong>
+                      {offer.sourceUrl ? (
+                        <a
+                          href={offer.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="offer-title-link"
+                        >
+                          {storeName}
+                        </a>
+                      ) : (
+                        storeName
+                      )}
+                    </strong>
+                    {locality && <span className="muted-note">· {locality}</span>}
+                    {dist && <span className="badge badge-info">A {dist}</span>}
+                    {avail && (
+                      <span
+                        className={
+                          avail.tone === "ok" ? "badge badge-ok" : "badge"
+                        }
+                      >
+                        {avail.label}
+                      </span>
+                    )}
+                    {possibleDiscontinued && (
+                      <span className="badge badge-warn">
+                        Posible discontinuado
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="product-offer-meta-line">
+                    {offer.volumeTiers.map((tier) => {
+                      const bulto = formatVolumeTierBadge(
+                        tier,
+                        offer.unitPrice,
+                        offer.currency
+                      );
+                      return (
+                        <span
+                          key={tier.id}
+                          className={
+                            bulto.hasDiscount
+                              ? "tier-pill"
+                              : "tier-pill tier-pill-neutral"
+                          }
+                        >
+                          {bulto.label}
+                        </span>
+                      );
+                    })}
+                    {shippingChips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        className={`shipping-chip ${
+                          chip.tone === "ok"
+                            ? "shipping-chip-ok"
+                            : chip.tone === "warn"
+                              ? "shipping-chip-warn"
+                              : ""
+                        }`}
+                        title={chip.tooltip}
+                      >
+                        {chip.label}
+                      </span>
+                    ))}
+                    <span
+                      className="freshness-label"
+                      title={freshness.fullDateTitle}
+                    >
+                      {freshness.isStale && <span className="stale-dot" />}
+                      {freshness.label}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="product-offer-price-col">
+                  <strong>{formatArs(offer.unitPrice, offer.currency)}</strong>
+                  {offer.comparableUnitPrice && (
+                    <span className="muted-note" style={{ fontSize: "0.72rem" }}>
+                      {offer.comparableUnitPrice.formatted}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-link"
+                    style={{ fontSize: "0.74rem", padding: 0 }}
+                    onClick={() => onOpenHistory(offer)}
+                  >
+                    Ver historial
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </details>
+    </article>
+  );
+}

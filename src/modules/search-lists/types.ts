@@ -15,6 +15,8 @@ export const SEARCH_SORT_OPTIONS = [
 ] as const;
 export type SearchSortOption = (typeof SEARCH_SORT_OPTIONS)[number];
 
+export type SearchGroupByOption = "offer" | "product";
+
 export const BUDGET_MODES = [
   "minimizar_gasto",
   "presupuesto_maximo",
@@ -52,6 +54,8 @@ export interface SearchQueryInput {
   readonly maxPrice?: number | null;
   readonly location?: LocationFilter | null;
   readonly sort?: SearchSortOption;
+  readonly groupBy?: SearchGroupByOption;
+  readonly includeDiscontinued?: boolean;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;
@@ -126,8 +130,24 @@ export interface SearchResultItem {
     readonly quantity: string | null;
   } | null;
   readonly brand: string | null;
+  readonly qualityFlags?: readonly string[];
   readonly volumeTiers: readonly SearchResultVolumeTier[];
   readonly shippingOptions: readonly SearchResultShippingOption[];
+}
+
+export interface SearchProductGroup {
+  readonly groupId: string;
+  readonly productId: string | null;
+  readonly title: string;
+  readonly brand: string | null;
+  readonly presentationUnit: string | null;
+  readonly quantity: string | null;
+  readonly merchantCount: number;
+  readonly minPrice: string;
+  readonly maxPrice: string;
+  readonly currency: string;
+  readonly minUnitPrice: ComparableUnitPrice | null;
+  readonly offers: readonly SearchResultItem[];
 }
 
 export interface EmptySearchDiagnostic {
@@ -149,7 +169,9 @@ export interface EmptySearchDiagnostic {
 }
 
 export interface SearchResponse {
+  readonly groupBy?: SearchGroupByOption;
   readonly items: readonly SearchResultItem[];
+  readonly groups?: readonly SearchProductGroup[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

@@ -1,0 +1,122 @@
+import type {
+  ComparableUnitPrice,
+  SearchProductGroup,
+  SearchResultItem,
+} from "./types";
+
+export const DISCONTINUED_ERP_Z_FLAG = "possible_discontinued_erp_suffix_z";
+
+function isMostlyUpper(text: string): boolean {
+  const letters = text.match(/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g);
+  if (!letters || letters.length < 4) return false;
+  const upper = letters.filter((c) => c === c.toUpperCase()).length;
+  return upper / letters.length >= 0.78;
+}
+
+function pickRepresentativeTitle(offers: readonly SearchResultItem[]): string {
+  // Preferir un título con mayúsculas/minúsculas legibles y unidad explícita
+  let best = offers[0]?.rawTitle ?? "";
+  let bestScore = -1;
+
+  for (const offer of offers) {
+    const candidate = offer.rawTitle.trim();
+    if (!candidate) continue;
+    let score = 0;
+    if (!isMostlyUpper(candidate)) score += 3;
+    if (!/[a-z]\.[a-z]/i.test(candidate)) score += 2;
+    if (!/^[A-ZÁÉÍÓÚÜÑ]{4,}\b/.test(candidate)) score += 1;
+    if (/\d+\s*(kg|g|gr|ml|l|lt|cc|u|un)\b/i.test(candidate)) score += 2;
+    if (!/\(z\)\s*$/i.test(candidate)) score += 2;
+    if (candidate.length >= 12 && candidate.length <= 75) score += 1;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+
+  return best || offers[0]?.product?.name || "";
+}
+
+/**
+ * Agrupa publicaciones por `product.id` (y conserva como grupo individual las publicaciones
+ * sin producto normalizado). Excluye por defecto publicaciones marcadas con
+ * `possible_discontinued_erp_suffix_z` para no distorsionar el precio mínimo del producto.
+ */
+export function groupSearchItemsByProduct(
+  items: readonly SearchResultItem[],
+  options?: { readonly includeDiscontinued?: boolean }
+): SearchProductGroup[] {
+  const includeDiscontinued = Boolean(options?.includeDiscontinued);
+  const filtered = includeDiscontinued
+    ? items
+    : items.filter(
+        (item) => !(item.qualityFlags ?? []).includes(DISCONTINUED_ERP_Z_FLAG)
+      );
+
+  const buckets = new Map<string, SearchResultItem[]>();
+  const keyOrder: string[] = [];
+
+  for (const item of filtered) {
+    const groupKey = item.product?.id ?? item.id;
+    const existing = buckets.get(groupKey);
+    if (existing) {
+      existing.push(item);
+    } else {
+      buckets.set(groupKey, [item]);
+      keyOrder.push(groupKey);
+    }
+  }
+
+  const groups: SearchProductGroup[] = [];
+
+  for (const groupKey of keyOrder) {
+    const rawOffers = buckets.get(groupKey)!;
+    const offers = [...rawOffers].sort((a, b) => {
+      const pA = Number(a.unitPrice);
+      const pB = Number(b.unitPrice);
+      if (Number.isFinite(pA) && Number.isFinite(pB) && pA !== pB) {
+        return pA - pB;
+      }
+      return b.observedAt.localeCompare(a.observedAt);
+    });
+
+    const first = offers[0];
+    const last = offers[offers.length - 1];
+    const merchantCount = new Set(offers.map((o) => o.merchant.id)).size;
+
+    let minUnitPrice: ComparableUnitPrice | null = null;
+    for (const o of offers) {
+      if (!o.comparableUnitPrice) continue;
+      if (
+        minUnitPrice === null ||
+        o.comparableUnitPrice.price < minUnitPrice.price
+      ) {
+        minUnitPrice = o.comparableUnitPrice;
+      }
+    }
+
+    const firstWithProduct = offers.find((o) => o.product !== null)?.product ?? null;
+    const brand =
+      firstWithProduct?.brand ??
+      offers.find((o) => Boolean(o.brand))?.brand ??
+      null;
+
+    groups.push({
+      groupId: groupKey,
+      productId: firstWithProduct?.id ?? null,
+      title: pickRepresentativeTitle(offers),
+      brand,
+      presentationUnit: firstWithProduct?.presentationUnit ?? null,
+      quantity: firstWithProduct?.quantity ?? null,
+      merchantCount,
+      minPrice: first.unitPrice,
+      maxPrice: last.unitPrice,
+      currency: first.currency,
+      minUnitPrice,
+      offers,
+    });
+  }
+
+  return groups;
+}

@@ -9,6 +9,7 @@ import {
   formatBudgetModeLabel,
   formatEstablishmentType,
   formatFreshness,
+  formatLocality,
   formatLocalityName,
   formatProductTitle,
   formatShippingBadge,
@@ -16,6 +17,11 @@ import {
   formatVolumeTierBadge,
   hasPossibleDiscontinuedSuffix,
 } from "@/components/formatters";
+import {
+  DISCONTINUED_ERP_Z_FLAG,
+  groupSearchItemsByProduct,
+  type SearchResultItem,
+} from "@/modules/search-lists";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
 
 const FORBIDDEN_VISIBLE_TERMS = [
@@ -40,6 +46,7 @@ const FORBIDDEN_VISIBLE_TERMS = [
   "Exportar JSON",
   "Exportar lista (JSON)",
   "Importar JSON",
+  "Envío gratis confirmado",
   "lat, lng",
   "nunca se relajan",
   "no inventamos precios",
@@ -296,7 +303,88 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
       formatLocalityName("LOMAS DE ZAMORA", "BUENOS AIRES"),
       "Lomas de Zamora, Buenos Aires"
     );
+    assert.equal(formatLocality("munro, Buenos Aires"), "Munro, Buenos Aires");
+    assert.equal(formatLocality("TOLOSA, Buenos Aires"), "Tolosa, Buenos Aires");
     assert.equal(formatLocalityName("CABA", "CABA"), "CABA");
+  });
+
+  it("groupSearchItemsByProduct colapsa múltiples comercios en 1 producto y excluye (z) discontinuados por defecto", () => {
+    const makeOffer = (
+      id: string,
+      merchantId: string,
+      merchantName: string,
+      unitPrice: string,
+      productId: string | null,
+      rawTitle: string,
+      qualityFlags?: string[]
+    ): SearchResultItem => ({
+      id,
+      rawTitle,
+      rawDescription: null,
+      sourceUrl: null,
+      unitPrice,
+      currency: "ARS",
+      comparableUnitPrice: computeComparableUnitPrice({
+        price: unitPrice,
+        rawTitle,
+      }),
+      origen: "real",
+      verificacion: qualityFlags ? "no_verificado" : "verificado",
+      availabilityStatus: "desconocido",
+      observedAt: "2026-12-18T10:00:00Z",
+      fetchedAt: "2026-12-18T10:00:00Z",
+      source: { id: "s1", name: "SEPA Mayoristas", sourceType: "sepa" },
+      merchant: {
+        id: merchantId,
+        name: merchantName,
+        effectiveEstablishmentType: "mayorista",
+        establishmentType: "mayorista",
+        manualEstablishmentType: null,
+        classificationStatus: "clasificado",
+      },
+      branch: null,
+      product: productId
+        ? {
+            id: productId,
+            name: rawTitle,
+            brand: "MATARAZZO",
+            category: null,
+            presentationUnit: "g",
+            quantity: "500",
+          }
+        : null,
+      brand: "MATARAZZO",
+      qualityFlags,
+      volumeTiers: [],
+      shippingOptions: [],
+    });
+
+    const offers: SearchResultItem[] = [
+      makeOffer("l-makro", "m1", "HIPERMAYORISTA MAKRO", "1760.01", "prod-dedalito", "FID MATARAZZO DEDALITO PQX500G"),
+      makeOffer("l-yaguar", "m2", "MAYORISTA YAGUAR", "1549.01", "prod-dedalito", "Fideos Matarazzo Dedalito 500 g"),
+      makeOffer("l-nini", "m3", "NINI Centro de compras mayoristas", "1528.22", "prod-dedalito", "MATARAZZO fid.dedalito 500 g"),
+      // Oferta (z) con precio fantasma -> debe quedar excluida por defecto
+      makeOffer("l-nini-z", "m3", "NINI Centro de compras mayoristas", "460.88", "prod-dedalito", "MATARAZZO fid.dedalito 500 g (z)", [DISCONTINUED_ERP_Z_FLAG]),
+      // Oferta sin productId -> queda como grupo individual
+      makeOffer("l-solo", "m4", "Dietética Mari", "2900.00", null, "Arroz Integral Orgánico 500 g"),
+    ];
+
+    const groups = groupSearchItemsByProduct(offers);
+    assert.equal(groups.length, 2);
+
+    const dedalito = groups.find((g) => g.productId === "prod-dedalito");
+    assert.ok(dedalito);
+    assert.equal(dedalito.merchantCount, 3);
+    assert.equal(dedalito.minPrice, "1528.22");
+    assert.equal(dedalito.maxPrice, "1760.01");
+    assert.equal(dedalito.offers.length, 3);
+    assert.equal(dedalito.minUnitPrice?.price, 3056.44);
+    assert.equal(dedalito.title, "Fideos Matarazzo Dedalito 500 g");
+
+    const solo = groups.find((g) => g.groupId === "l-solo");
+    assert.ok(solo);
+    assert.equal(solo.productId, null);
+    assert.equal(solo.merchantCount, 1);
   });
 
   it("ningún componente de src/components/ ni src/app/{page,layout}.tsx expone enums crudos ni jerga técnica en el JSX visible", () => {

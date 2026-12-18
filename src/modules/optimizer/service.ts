@@ -137,6 +137,7 @@ function buildFilterWhereClauses(
     eq(listings.origen, appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
+    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ? 'possible_discontinued_erp_suffix_z')`,
   ];
 
   if (merchantIds.length > 0) {
