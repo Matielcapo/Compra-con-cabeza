@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import type { DeliveryModality } from "@/modules/db/schema/enums";
 import type {
   ApprovedSubstitution,
@@ -7,6 +9,11 @@ import type {
   OptimizeResponse,
   SubstitutionCandidate,
 } from "@/modules/optimizer/types";
+import {
+  buildCopyShoppingListText,
+  buildGoogleMapsBranchUrl,
+  sanitizeExternalUrl,
+} from "@/modules/search-lists/external-links";
 
 import {
   formatArs,
@@ -71,6 +78,8 @@ function StoreWinnerCard({
   readonly extraNote?: string;
   readonly option: EvaluatedStoreOption;
 }) {
+  const [copied, setCopied] = useState(false);
+
   const displayStore = formatStoreName(option.merchantName);
   const rubro = formatEstablishmentType(option.effectiveEstablishmentType);
   const localityLabel = formatLocalityName(
@@ -88,6 +97,53 @@ function StoreWinnerCard({
   const displayTotal = option.hasUnknownShippingCost
     ? formatArs(option.productsSubtotal, "ARS", { alwaysShowCents: true })
     : formatArs(option.confirmedTotalCost, "ARS", { alwaysShowCents: true });
+
+  const safeMerchantUrl = sanitizeExternalUrl(option.merchantUrl);
+  const branchMapUrl = option.branch
+    ? buildGoogleMapsBranchUrl({
+        merchantName: displayStore,
+        addressLine: option.branch.addressLine,
+        locality: option.branch.locality,
+        province: option.branch.province,
+      })
+    : null;
+  const isInStoreOnly = option.hasOnlineCatalog === false;
+
+  const handleCopyList = async () => {
+    const text = buildCopyShoppingListText({
+      storeName: displayStore,
+      lines: option.coveredLines.map((line) => ({
+        title: formatProductTitle(line.matchedTitle),
+        quantity: line.quantity,
+        lineSubtotalFormatted: formatArs(line.lineSubtotal, line.currency),
+      })),
+      totalFormatted: displayTotal,
+      shippingNote: option.hasUnknownShippingCost
+        ? option.shipping.modality === "retiro_en_local"
+          ? "solo productos"
+          : "sin envío"
+        : shippingBadge.label.toLowerCase(),
+      missingCount: option.missingLines.length,
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   const hasDiscontinuedLine = option.coveredLines.some((l) =>
     hasPossibleDiscontinuedSuffix(l.matchedTitle)
@@ -162,6 +218,43 @@ function StoreWinnerCard({
         </p>
       )}
 
+      {/* Acciones directas para comprar */}
+      <div className="opt-actions-row">
+        {safeMerchantUrl && (
+          <a
+            href={safeMerchantUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-sm btn-primary opt-buy-link"
+          >
+            Ir a {displayStore} ↗
+          </a>
+        )}
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => void handleCopyList()}
+        >
+          {copied ? "Lista copiada" : "Copiar lista"}
+        </button>
+        {branchMapUrl && (
+          <a
+            href={branchMapUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-sm opt-buy-link"
+          >
+            Ver sucursal en mapa ↗
+          </a>
+        )}
+      </div>
+
+      {isInStoreOnly && (
+        <p className="muted-note" style={{ margin: "0.35rem 0 0", fontSize: "0.76rem" }}>
+          Compra presencial en sucursal (sin carrito online directo).
+        </p>
+      )}
+
       {/* Desglose plegable por producto */}
       <details className="opt-details">
         <summary>
@@ -188,6 +281,7 @@ function StoreWinnerCard({
             const stock = allLinesUnknownStock
               ? null
               : formatAvailabilityLabel(line.availabilityStatus, "optimizer");
+            const safeLineProductUrl = sanitizeExternalUrl(line.productUrl);
 
             return (
               <div
@@ -218,6 +312,16 @@ function StoreWinnerCard({
                       {freshness.isStale && <span className="stale-dot" />}
                       {freshness.label}
                     </span>
+                    {safeLineProductUrl && (
+                      <a
+                        href={safeLineProductUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ext-product-link"
+                      >
+                        Ver producto ↗
+                      </a>
+                    )}
                   </div>
                   {line.appliedVolumeTier &&
                     line.appliedVolumeTier.savingsTotalArs > 0.005 && (
@@ -529,67 +633,71 @@ export function OptimizationPanel({
 
           {/* Tabla comparativa de todos los comercios evaluados */}
           {result.evaluatedStores.length > 1 && (
-            <div className="opt-compare-wrap">
-              <h3 className="opt-sub-group-title" style={{ marginTop: "0.95rem" }}>
+            <div style={{ marginTop: "0.95rem" }}>
+              <h3 className="opt-sub-group-title">
                 Todos los comercios comparados
               </h3>
-              <table className="opt-compare-table">
-                <thead>
-                  <tr>
-                    <th>Comercio</th>
-                    <th>Productos</th>
-                    <th>Entrega</th>
-                    <th style={{ textAlign: "right" }}>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.evaluatedStores.map((st) => {
-                    const ship = formatShippingBadge({
-                      modality: st.shipping.modality,
-                      costType: st.shipping.costType,
-                      cost: st.shipping.shippingCostKnown,
-                      estimationMethod: st.shipping.estimationMethod,
-                    });
-                    const isWinner =
-                      result.bestCostOption?.merchantId === st.merchantId;
-                    return (
-                      <tr
-                        key={st.merchantId}
-                        className={isWinner ? "opt-row-winner" : undefined}
-                      >
-                        <td>
-                          <strong>{formatStoreName(st.merchantName)}</strong>
-                        </td>
-                        <td>
-                          {st.coveredLinesCount} de {st.totalLinesCount}
-                        </td>
-                        <td>
-                          <span className="muted-note">{ship.label}</span>
-                        </td>
-                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <strong>
-                            {st.hasUnknownShippingCost
-                              ? formatArs(st.productsSubtotal, "ARS", {
-                                  alwaysShowCents: true,
-                                })
-                              : formatArs(st.confirmedTotalCost, "ARS", {
-                                  alwaysShowCents: true,
-                                })}
-                          </strong>
-                          {st.hasUnknownShippingCost && (
-                            <span
-                              className="muted-note"
-                              style={{ display: "block", fontSize: "0.7rem" }}
-                            >
-                              Sin envío
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="opt-compare-wrap">
+                <table className="opt-compare-table">
+                  <thead>
+                    <tr>
+                      <th>Comercio</th>
+                      <th>Productos</th>
+                      <th>Entrega</th>
+                      <th style={{ textAlign: "right" }}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.evaluatedStores.map((st) => {
+                      const ship = formatShippingBadge({
+                        modality: st.shipping.modality,
+                        costType: st.shipping.costType,
+                        cost: st.shipping.shippingCostKnown,
+                        estimationMethod: st.shipping.estimationMethod,
+                      });
+                      const isWinner =
+                        result.bestCostOption?.merchantId === st.merchantId;
+                      return (
+                        <tr
+                          key={st.merchantId}
+                          className={isWinner ? "opt-row-winner" : undefined}
+                        >
+                          <td>
+                            <strong>{formatStoreName(st.merchantName)}</strong>
+                          </td>
+                          <td>
+                            {st.coveredLinesCount} de {st.totalLinesCount}
+                          </td>
+                          <td>
+                            <span className="muted-note">{ship.label}</span>
+                          </td>
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            <strong>
+                              {st.hasUnknownShippingCost
+                                ? formatArs(st.productsSubtotal, "ARS", {
+                                    alwaysShowCents: true,
+                                  })
+                                : formatArs(st.confirmedTotalCost, "ARS", {
+                                    alwaysShowCents: true,
+                                  })}
+                            </strong>
+                            {st.hasUnknownShippingCost && (
+                              <span
+                                className="muted-note"
+                                style={{ display: "block", fontSize: "0.7rem" }}
+                              >
+                                {st.shipping.modality === "retiro_en_local"
+                                  ? "Solo productos"
+                                  : "Sin envío"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

@@ -11,6 +11,16 @@ export interface RequestedListLine {
 
 export * from "./types";
 export {
+  buildCopyShoppingListText,
+  buildGoogleMapsBranchUrl,
+  extractProductUrl,
+  extractStoreOriginUrl,
+  sanitizeExternalUrl,
+  type BranchMapQueryInput,
+  type CopyShoppingListInput,
+  type CopyableListLine,
+} from "./external-links";
+export {
   ACCESSORY_TITLE_PREFIX_REGEX,
   buildExpandedSpanishTsQuery,
   extractPrimaryRankingTerm,

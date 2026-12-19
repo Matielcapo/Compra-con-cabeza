@@ -19,6 +19,10 @@ import {
 } from "@/modules/geo-shipping";
 
 import {
+  extractProductUrl,
+  extractStoreOriginUrl,
+} from "./external-links";
+import {
   ACCESSORY_TITLE_PREFIX_REGEX,
   buildExpandedSpanishTsQuery,
   extractPrimaryRankingTerm,
@@ -641,6 +645,7 @@ export async function searchListings(
       sourceType: sources.sourceType,
       merchantId: merchants.id,
       merchantName: merchants.name,
+      merchantWebsiteUrl: merchants.websiteUrl,
       establishmentType: merchants.establishmentType,
       manualEstablishmentType: merchants.manualEstablishmentType,
       classificationStatus: merchants.classificationStatus,
@@ -778,11 +783,18 @@ export async function searchListings(
         ? Number(row.distanceMeters)
         : null;
 
+    const productUrl = extractProductUrl(row.sourceUrl);
+    const merchantUrl =
+      extractStoreOriginUrl(row.merchantWebsiteUrl) ??
+      extractStoreOriginUrl(row.sourceUrl);
+
     return {
       id: row.listingId,
       rawTitle: row.rawTitle,
       rawDescription: row.rawDescription,
       sourceUrl: row.sourceUrl,
+      productUrl,
+      merchantUrl,
       unitPrice: row.unitPrice,
       currency: row.currency,
       comparableUnitPrice,

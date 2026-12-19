@@ -111,6 +111,7 @@ export interface CoveredLineEvaluation {
   readonly appliedVolumeTier: AppliedVolumeTierInfo | null;
   readonly availabilityStatus: AvailabilityStatus;
   readonly sourceName: string;
+  readonly productUrl?: string | null;
   readonly observedAt: string;
   readonly origen: DataOrigin;
   readonly verificacion: VerificationStatus;
@@ -140,11 +141,14 @@ export interface StoreShippingEvaluation {
 export interface EvaluatedStoreOption {
   readonly merchantId: string;
   readonly merchantName: string;
+  readonly merchantUrl?: string | null;
+  readonly hasOnlineCatalog?: boolean;
   readonly effectiveEstablishmentType: string | null;
   readonly classificationStatus: ClassificationStatus;
   readonly branch: {
     readonly id: string;
     readonly name: string | null;
+    readonly addressLine?: string | null;
     readonly locality: string | null;
     readonly province: string | null;
     readonly distanceMeters: number | null;

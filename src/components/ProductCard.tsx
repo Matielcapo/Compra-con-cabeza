@@ -4,6 +4,10 @@ import type {
   SearchProductGroup,
   SearchResultItem,
 } from "@/modules/search-lists/types";
+import {
+  extractProductUrl,
+  sanitizeExternalUrl,
+} from "@/modules/search-lists/external-links";
 
 import {
   formatArs,
@@ -189,14 +193,21 @@ export function ProductCard({
               ].includes(f)
             );
 
+            const safeOfferProductUrl = sanitizeExternalUrl(
+              offer.productUrl ?? extractProductUrl(offer.sourceUrl)
+            );
+            const safeOfferStoreUrl = sanitizeExternalUrl(
+              offer.merchantUrl ?? offer.sourceUrl
+            );
+
             return (
               <div key={offer.id} className="product-offer-row">
                 <div style={{ minWidth: 0 }}>
                   <div className="product-offer-store-line">
                     <strong>
-                      {offer.sourceUrl ? (
+                      {safeOfferStoreUrl ? (
                         <a
-                          href={offer.sourceUrl}
+                          href={safeOfferStoreUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="offer-title-link"
@@ -302,14 +313,26 @@ export function ProductCard({
                       {offer.comparableUnitPrice.formatted}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    className="btn-link"
-                    style={{ fontSize: "0.74rem", padding: 0 }}
-                    onClick={() => onOpenHistory(offer)}
-                  >
-                    Ver historial
-                  </button>
+                  <div className="product-offer-links">
+                    {safeOfferProductUrl && (
+                      <a
+                        href={safeOfferProductUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ext-product-link"
+                      >
+                        Ver producto ↗
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-link"
+                      style={{ fontSize: "0.74rem", padding: 0 }}
+                      onClick={() => onOpenHistory(offer)}
+                    >
+                      Ver historial
+                    </button>
+                  </div>
                 </div>
               </div>
             );

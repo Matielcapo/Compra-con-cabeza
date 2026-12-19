@@ -107,6 +107,7 @@ export function SearchWorkspace() {
     ApprovedSubstitution[]
   >([]);
   const optControllerRef = useRef<AbortController | null>(null);
+  const optPanelRef = useRef<HTMLDivElement | null>(null);
 
   // 1. Carga inicial de listas y presupuesto locales
   useEffect(() => {
@@ -350,6 +351,14 @@ export function SearchWorkspace() {
       setOptOpen(true);
       setOptLoading(true);
       setOptError(null);
+      if (typeof window !== "undefined") {
+        window.requestAnimationFrame(() => {
+          optPanelRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        });
+      }
 
       try {
         const res = await fetch("/api/optimize", {
@@ -564,32 +573,34 @@ export function SearchWorkspace() {
 
       {/* Comparativa de la lista activa */}
       {optOpen && activeList && (
-        <OptimizationPanel
-          listName={activeList.name}
-          loading={optLoading}
-          error={optError}
-          result={optResult}
-          deliveryMode={optDeliveryMode}
-          minCoveragePct={optMinCoveragePct}
-          approvedSubstitutions={approvedSubstitutions}
-          onChangeDeliveryMode={(mode) => {
-            setOptDeliveryMode(mode);
-            void runOptimize({ deliveryMode: mode });
-          }}
-          onChangeMinCoveragePct={(pct) => {
-            setOptMinCoveragePct(pct);
-            void runOptimize({ minCoveragePct: pct });
-          }}
-          onToggleApproveSubstitution={handleToggleApproveSubstitution}
-          onClearApprovedSubstitutions={() => {
-            setApprovedSubstitutions([]);
-            void runOptimize({ approvedSubstitutions: [] });
-          }}
-          onReoptimize={() => {
-            void runOptimize();
-          }}
-          onClose={() => setOptOpen(false)}
-        />
+        <div ref={optPanelRef}>
+          <OptimizationPanel
+            listName={activeList.name}
+            loading={optLoading}
+            error={optError}
+            result={optResult}
+            deliveryMode={optDeliveryMode}
+            minCoveragePct={optMinCoveragePct}
+            approvedSubstitutions={approvedSubstitutions}
+            onChangeDeliveryMode={(mode) => {
+              setOptDeliveryMode(mode);
+              void runOptimize({ deliveryMode: mode });
+            }}
+            onChangeMinCoveragePct={(pct) => {
+              setOptMinCoveragePct(pct);
+              void runOptimize({ minCoveragePct: pct });
+            }}
+            onToggleApproveSubstitution={handleToggleApproveSubstitution}
+            onClearApprovedSubstitutions={() => {
+              setApprovedSubstitutions([]);
+              void runOptimize({ approvedSubstitutions: [] });
+            }}
+            onReoptimize={() => {
+              void runOptimize();
+            }}
+            onClose={() => setOptOpen(false)}
+          />
+        </div>
       )}
 
       <div className="workspace-grid">

@@ -21,6 +21,10 @@ import {
 } from "@/modules/db";
 import { validateGeoRadius } from "@/modules/geo-shipping";
 import { PENDING_CLASSIFICATION_FILTER_VALUE } from "@/modules/search-lists/types";
+import {
+  extractProductUrl,
+  extractStoreOriginUrl,
+} from "@/modules/search-lists/external-links";
 import { buildExpandedSpanishTsQuery } from "@/modules/search-lists/fts-query";
 import { DEFAULT_EXCLUDED_QUALITY_FLAGS } from "@/modules/search-lists/group-products";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
@@ -58,15 +62,18 @@ interface LoadedListingRow {
   readonly listingId: string;
   readonly merchantId: string;
   readonly merchantName: string;
+  readonly merchantWebsiteUrl: string | null;
   readonly establishmentType: string | null;
   readonly manualEstablishmentType: string | null;
   readonly classificationStatus: ClassificationStatus;
   readonly branchId: string | null;
   readonly branchName: string | null;
+  readonly branchAddressLine: string | null;
   readonly branchLocality: string | null;
   readonly branchProvince: string | null;
   readonly distanceMeters: number | null;
   readonly sourceName: string;
+  readonly sourceUrl: string | null;
   readonly productId: string | null;
   readonly rawTitle: string;
   readonly brand: string | null;
@@ -484,15 +491,18 @@ export async function optimizeShoppingList(
             listingId: listings.id,
             merchantId: merchants.id,
             merchantName: merchants.name,
+            merchantWebsiteUrl: merchants.websiteUrl,
             establishmentType: merchants.establishmentType,
             manualEstablishmentType: merchants.manualEstablishmentType,
             classificationStatus: merchants.classificationStatus,
             branchId: merchantBranches.id,
             branchName: merchantBranches.name,
+            branchAddressLine: merchantBranches.addressLine,
             branchLocality: merchantBranches.locality,
             branchProvince: merchantBranches.province,
             distanceMeters: distanceExpr,
             sourceName: sources.name,
+            sourceUrl: listings.sourceUrl,
             productId: listings.productId,
             rawTitle: listings.rawTitle,
             rawData: listings.rawData,
@@ -638,15 +648,18 @@ export async function optimizeShoppingList(
       listingId: r.listingId,
       merchantId: r.merchantId,
       merchantName: r.merchantName,
+      merchantWebsiteUrl: r.merchantWebsiteUrl,
       establishmentType: r.establishmentType,
       manualEstablishmentType: r.manualEstablishmentType,
       classificationStatus: r.classificationStatus,
       branchId: r.branchId,
       branchName: r.branchName,
+      branchAddressLine: r.branchAddressLine,
       branchLocality: r.branchLocality,
       branchProvince: r.branchProvince,
       distanceMeters: dist !== null && Number.isFinite(dist) ? Math.round(dist) : null,
       sourceName: r.sourceName,
+      sourceUrl: r.sourceUrl,
       productId: r.productId,
       rawTitle: r.rawTitle,
       brand: r.pBrand ?? rawBrand,
@@ -887,6 +900,7 @@ export async function optimizeShoppingList(
         appliedVolumeTier: priced.appliedVolumeTier,
         availabilityStatus: row.availabilityStatus,
         sourceName: row.sourceName,
+        productUrl: extractProductUrl(row.sourceUrl),
         observedAt: row.observedAt,
         origen: row.origen,
         verificacion: row.verificacion,
@@ -983,9 +997,21 @@ export async function optimizeShoppingList(
     const storeComparisonWarning =
       warningParts.length > 0 ? warningParts.join(" ") : null;
 
+    const merchantUrl =
+      extractStoreOriginUrl(sample.merchantWebsiteUrl) ??
+      storeListings
+        .map((sl) => extractStoreOriginUrl(sl.sourceUrl))
+        .find((u): u is string => u !== null) ??
+      null;
+    const hasOnlineCatalog = storeListings.some(
+      (sl) => extractProductUrl(sl.sourceUrl) !== null
+    );
+
     evaluatedStores.push({
       merchantId,
       merchantName: sample.merchantName,
+      merchantUrl,
+      hasOnlineCatalog,
       effectiveEstablishmentType:
         sample.manualEstablishmentType ?? sample.establishmentType ?? null,
       classificationStatus: sample.classificationStatus,
@@ -994,6 +1020,7 @@ export async function optimizeShoppingList(
           ? {
               id: sample.branchId ?? "",
               name: sample.branchName,
+              addressLine: sample.branchAddressLine,
               locality: sample.branchLocality,
               province: sample.branchProvince,
               distanceMeters: sample.distanceMeters,

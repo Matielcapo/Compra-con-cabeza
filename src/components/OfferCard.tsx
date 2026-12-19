@@ -1,6 +1,10 @@
 "use client";
 
 import type { SearchResultItem } from "@/modules/search-lists";
+import {
+  extractProductUrl,
+  sanitizeExternalUrl,
+} from "@/modules/search-lists/external-links";
 
 import {
   formatArs,
@@ -77,14 +81,20 @@ export function OfferCard({
           },
         ];
 
+  const safeProductUrl = sanitizeExternalUrl(
+    item.productUrl ?? extractProductUrl(item.sourceUrl)
+  );
+  const safeTitleUrl =
+    safeProductUrl ?? sanitizeExternalUrl(item.merchantUrl ?? item.sourceUrl);
+
   return (
     <article className="offer-card">
       <div className="offer-header">
         <div style={{ minWidth: 0 }}>
           <h3 className="offer-title">
-            {item.sourceUrl ? (
+            {safeTitleUrl ? (
               <a
-                href={item.sourceUrl}
+                href={safeTitleUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="offer-title-link"
@@ -222,6 +232,16 @@ export function OfferCard({
         </div>
 
         <div className="offer-footer-actions">
+          {safeProductUrl && (
+            <a
+              href={safeProductUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ext-product-link"
+            >
+              Ver producto ↗
+            </a>
+          )}
           <button
             type="button"
             className="btn-link"

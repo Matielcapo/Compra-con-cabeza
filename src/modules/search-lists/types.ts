@@ -94,6 +94,8 @@ export interface SearchResultItem {
   readonly rawTitle: string;
   readonly rawDescription: string | null;
   readonly sourceUrl: string | null;
+  readonly productUrl?: string | null;
+  readonly merchantUrl?: string | null;
   readonly unitPrice: string;
   readonly currency: string;
   readonly comparableUnitPrice: ComparableUnitPrice | null;
