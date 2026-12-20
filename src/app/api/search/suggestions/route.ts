@@ -32,6 +32,7 @@ export async function GET(request: NextRequest) {
       q,
       limit,
       origen,
+      onlyOnlineInStock: true,
     });
 
     return NextResponse.json(response, { status: 200 });

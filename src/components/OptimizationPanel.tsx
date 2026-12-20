@@ -11,7 +11,6 @@ import type {
 } from "@/modules/optimizer/types";
 import {
   buildCopyShoppingListText,
-  buildGoogleMapsBranchUrl,
   sanitizeExternalUrl,
 } from "@/modules/search-lists/external-links";
 
@@ -99,15 +98,24 @@ function StoreWinnerCard({
     : formatArs(option.confirmedTotalCost, "ARS", { alwaysShowCents: true });
 
   const safeMerchantUrl = sanitizeExternalUrl(option.merchantUrl);
-  const branchMapUrl = option.branch
-    ? buildGoogleMapsBranchUrl({
-        merchantName: displayStore,
-        addressLine: option.branch.addressLine,
-        locality: option.branch.locality,
-        province: option.branch.province,
-      })
+
+  // Antigüedad real de la verificación de stock en este comercio
+  const latestObservedLine = option.coveredLines.reduce<
+    (typeof option.coveredLines)[number] | null
+  >((latest, cur) => {
+    if (!latest) return cur;
+    return new Date(cur.observedAt).getTime() >
+      new Date(latest.observedAt).getTime()
+      ? cur
+      : latest;
+  }, null);
+  const storeStockFreshness = latestObservedLine
+    ? formatFreshness(
+        latestObservedLine.observedAt,
+        latestObservedLine.sourceName,
+        latestObservedLine.verificacion
+      )
     : null;
-  const isInStoreOnly = option.hasOnlineCatalog === false;
 
   const handleCopyList = async () => {
     const text = buildCopyShoppingListText({
@@ -147,15 +155,6 @@ function StoreWinnerCard({
 
   const hasDiscontinuedLine = option.coveredLines.some((l) =>
     hasPossibleDiscontinuedSuffix(l.matchedTitle)
-  );
-  const hasBulkReferenceLines = option.coveredLines.some(
-    (l) =>
-      Boolean(
-        l.packQuantity &&
-          l.packQuantity > 1 &&
-          l.packTotalPrice &&
-          l.quantity < l.packQuantity
-      )
   );
   const allLinesUnknownStock =
     option.coveredLines.length > 0 &&
@@ -208,13 +207,6 @@ function StoreWinnerCard({
         </p>
       )}
 
-      {hasBulkReferenceLines && (
-        <p className="opt-shipping-note">
-          Total estimado a referencia unitaria de bulto; este mayorista vende
-          por bulto cerrado.
-        </p>
-      )}
-
       {hasDiscontinuedLine && (
         <p className="opt-shipping-note">
           Incluye artículos que podrían estar discontinuados; confirmá precio y
@@ -231,6 +223,17 @@ function StoreWinnerCard({
               option.totalLinesCount
             )}
           </strong>
+        </p>
+      )}
+
+      {storeStockFreshness && (
+        <p
+          className="muted-note"
+          style={{ margin: "0.45rem 0 0", fontSize: "0.78rem" }}
+          title={storeStockFreshness.fullDateTitle}
+        >
+          {storeStockFreshness.isStale && <span className="stale-dot" />}
+          Stock verificado: <strong>{storeStockFreshness.ageOnly}</strong>
         </p>
       )}
 
@@ -253,31 +256,13 @@ function StoreWinnerCard({
         >
           {copied ? "Lista copiada" : "Copiar lista"}
         </button>
-        {branchMapUrl && (
-          <a
-            href={branchMapUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-sm opt-buy-link"
-          >
-            Ver sucursal en mapa ↗
-          </a>
-        )}
       </div>
 
-      {isInStoreOnly && (
-        <p className="muted-note" style={{ margin: "0.35rem 0 0", fontSize: "0.76rem" }}>
-          Sin link directo de producto; abrí la web oficial o mirá la sucursal en el mapa.
-        </p>
-      )}
-
-      {/* Desglose plegable por producto (abierto por defecto si son <= 8 ítems online) */}
+      {/* Desglose plegable por producto (abierto por defecto si son <= 8 ítems) */}
       <details
         className="opt-details"
         open={
-          !isInStoreOnly &&
-          option.coveredLines.length > 0 &&
-          option.coveredLines.length <= 8
+          option.coveredLines.length > 0 && option.coveredLines.length <= 8
         }
       >
         <summary>
@@ -353,7 +338,7 @@ function StoreWinnerCard({
                         rel="noopener noreferrer"
                         className="btn-buy-inline"
                       >
-                        Comprar producto ↗
+                        Comprar ↗
                       </a>
                     )}
                   </div>

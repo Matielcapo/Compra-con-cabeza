@@ -64,7 +64,10 @@ async function main(): Promise<void> {
     await syncConnectorsToDb(db, connectorRegistry);
   }
 
-  const activeSources = await sourceRegistry.listActive();
+  // Pivote 100% compra online: excluir `sepa-zip` del sincronizador diario automático
+  const activeSources = (await sourceRegistry.listActive()).filter(
+    (s) => s.connectorKey !== "sepa-zip"
+  );
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
   const sourceLogs: SourceSyncLog[] = [];
 

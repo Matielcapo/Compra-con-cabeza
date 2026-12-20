@@ -307,10 +307,13 @@ export async function POST(request: NextRequest) {
         ),
         incluirEnvioPago: body.filters.incluirEnvioPago !== false,
         soloRetiroEnLocal: Boolean(body.filters.soloRetiroEnLocal),
-        onlyOnlineInStock: Boolean(body.filters.onlyOnlineInStock),
+        onlyOnlineInStock: body.filters.onlyOnlineInStock !== false,
         onlyWholesaleBulk: Boolean(body.filters.onlyWholesaleBulk),
         location,
       };
+    } else {
+      // Pivote 100% compra online: exigir stock confirmado + `productUrl` real por defecto
+      filters = { onlyOnlineInStock: true };
     }
 
     // 7. Validar sustituciones explícitamente autorizadas

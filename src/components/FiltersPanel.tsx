@@ -141,27 +141,6 @@ export function FiltersPanel({
       {/* Entrega */}
       <div className="filter-group">
         <span className="field-label">Entrega</span>
-        <label className="checkbox-row checkbox-row-highlight">
-          <input
-            type="checkbox"
-            checked={filters.onlyOnlineInStock}
-            onChange={(e) =>
-              onChange({
-                ...filters,
-                onlyOnlineInStock: e.target.checked,
-                onlyWholesaleBulk: e.target.checked
-                  ? false
-                  : filters.onlyWholesaleBulk,
-                includeOutOfStock: e.target.checked
-                  ? false
-                  : filters.includeOutOfStock,
-              })
-            }
-          />
-          <span>
-            <strong>Solo con stock y compra online</strong>
-          </span>
-        </label>
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -194,16 +173,6 @@ export function FiltersPanel({
             }
           />
           Retiro en local
-        </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={filters.includeOutOfStock}
-            onChange={(e) =>
-              onChange({ ...filters, includeOutOfStock: e.target.checked })
-            }
-          />
-          Incluir sin stock
         </label>
       </div>
 

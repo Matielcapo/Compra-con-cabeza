@@ -185,10 +185,9 @@ function buildWhereClause(
     }
   }
 
-  // En vista agrupada por producto, excluir por defecto publicaciones con anomalías confirmadas
-  // (`(z)`, `precio_atipico_bajo`, `outlier_relativo_bajo/alto`, `salto_historico`, `posible_placeholder`)
-  // para no distorsionar los resultados ni el precio mínimo (sin alterar ni borrar filas en DB).
-  if (filters.groupBy === "product" && !filters.includeDiscontinued) {
+  // En vista agrupada por producto o modo 100% online, excluir por defecto publicaciones con
+  // anomalías confirmadas (sin alterar ni borrar filas en DB).
+  if ((filters.groupBy === "product" || filters.onlyOnlineInStock) && !filters.includeDiscontinued) {
     conditions.push(
       sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
         DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
@@ -977,10 +976,12 @@ export async function getSearchSuggestions(
     readonly q: string;
     readonly limit?: number;
     readonly origen?: DataOrigin;
+    readonly onlyOnlineInStock?: boolean;
   }
 ): Promise<SuggestionsResponse> {
   const q = input.q.trim();
   const appliedOrigin: DataOrigin = input.origen === "prueba" ? "prueba" : "real";
+  const onlyOnlineInStock = Boolean(input.onlyOnlineInStock);
   const maxItems = Math.max(1, Math.min(input.limit ?? 8, 8));
 
   if (q.length < 2) {
@@ -1000,6 +1001,28 @@ export async function getSearchSuggestions(
   };
 
   // 1. Títulos de publicaciones activas del origen solicitado (FTS español + ILIKE)
+  const listingConditions: SQL[] = [
+    eq(listings.origen, appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+    sql`(
+      ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${q})
+      OR ${listings.rawTitle} ILIKE ${likePattern}
+    )`,
+  ];
+  if (onlyOnlineInStock) {
+    listingConditions.push(eq(listings.availabilityStatus, "disponible"));
+    listingConditions.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+    listingConditions.push(
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+        sql`, `
+      )}]::text[])`
+    );
+  } else {
+    listingConditions.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  }
+
   const listingMatches = await executor
     .selectDistinct({
       title: listings.rawTitle,
@@ -1008,18 +1031,7 @@ export async function getSearchSuggestions(
     .from(listings)
     .innerJoin(merchants, eq(listings.merchantId, merchants.id))
     .leftJoin(products, eq(listings.productId, products.id))
-    .where(
-      and(
-        eq(listings.origen, appliedOrigin),
-        eq(listings.isActive, true),
-        eq(merchants.isActive, true),
-        sql`${listings.availabilityStatus} <> 'no_disponible'`,
-        sql`(
-          ${listings.searchVector} @@ plainto_tsquery(${FTS_SPANISH_CONFIG}, ${q})
-          OR ${listings.rawTitle} ILIKE ${likePattern}
-        )`
-      )
-    )
+    .where(and(...listingConditions))
     .limit(maxItems);
 
   for (const row of listingMatches) {
@@ -1030,8 +1042,8 @@ export async function getSearchSuggestions(
     });
   }
 
-  // 2. Productos normalizados, marcas y categorías
-  if (suggestions.length < maxItems) {
+  // 2. Productos normalizados, marcas y categorías (en modo online solo sobre productos con listing online activo)
+  if (suggestions.length < maxItems && !onlyOnlineInStock) {
     const productMatches = await executor
       .selectDistinct({
         name: products.name,
@@ -1097,9 +1109,31 @@ function formatEstablishmentTypeLabel(value: string): string {
  */
 export async function getSearchFacets(
   executor: SearchDbExecutor,
-  input?: { readonly origen?: DataOrigin }
+  input?: {
+    readonly origen?: DataOrigin;
+    readonly onlyOnlineInStock?: boolean;
+  }
 ): Promise<FacetsResponse> {
   const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
+  const onlyOnlineInStock = Boolean(input?.onlyOnlineInStock);
+
+  const onlineJoinConds: SQL[] = [
+    eq(listings.merchantId, merchants.id),
+    eq(listings.isActive, true),
+    eq(listings.origen, appliedOrigin),
+  ];
+  if (onlyOnlineInStock) {
+    onlineJoinConds.push(eq(listings.availabilityStatus, "disponible"));
+    onlineJoinConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+    onlineJoinConds.push(
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+        sql`, `
+      )}]::text[])`
+    );
+  } else {
+    onlineJoinConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  }
 
   const merchantRows = await executor
     .select({
@@ -1111,15 +1145,7 @@ export async function getSearchFacets(
       listingCount: sql<string>`COUNT(${listings.id})::text`,
     })
     .from(merchants)
-    .innerJoin(
-      listings,
-      and(
-        eq(listings.merchantId, merchants.id),
-        eq(listings.isActive, true),
-        eq(listings.origen, appliedOrigin),
-        sql`${listings.availabilityStatus} <> 'no_disponible'`
-      )
-    )
+    .innerJoin(listings, and(...onlineJoinConds))
     .where(eq(merchants.isActive, true))
     .groupBy(
       merchants.id,
@@ -1174,6 +1200,23 @@ export async function getSearchFacets(
       return a.label.localeCompare(b.label, "es-AR");
     });
 
+  const brandWhereConds: SQL[] = [
+    eq(listings.origen, appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+    sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`,
+  ];
+  if (onlyOnlineInStock) {
+    brandWhereConds.push(eq(listings.availabilityStatus, "disponible"));
+    brandWhereConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+    brandWhereConds.push(
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+        sql`, `
+      )}]::text[])`
+    );
+  }
+
   const brandRows = await executor
     .select({
       brand: sql<string>`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`,
@@ -1182,14 +1225,7 @@ export async function getSearchFacets(
     .from(listings)
     .innerJoin(merchants, eq(listings.merchantId, merchants.id))
     .leftJoin(products, eq(listings.productId, products.id))
-    .where(
-      and(
-        eq(listings.origen, appliedOrigin),
-        eq(listings.isActive, true),
-        eq(merchants.isActive, true),
-        sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`
-      )
-    )
+    .where(and(...brandWhereConds))
     .groupBy(
       sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
     )

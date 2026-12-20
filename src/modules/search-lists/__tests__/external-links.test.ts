@@ -276,4 +276,33 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
     });
     assert.equal(fragataUnit, null);
   });
+
+  it("pivote 100% online: APIs públicas exigen onlyOnlineInStock por defecto y sync:daily excluye sepa-zip", () => {
+    const searchRoute = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/search/route.ts"),
+      "utf8"
+    );
+    const facetsRoute = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/facets/route.ts"),
+      "utf8"
+    );
+    const suggestionsRoute = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/search/suggestions/route.ts"),
+      "utf8"
+    );
+    const optimizeRoute = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/optimize/route.ts"),
+      "utf8"
+    );
+    const dailySync = fs.readFileSync(
+      path.resolve(process.cwd(), "src/modules/ingestion/daily-sync.ts"),
+      "utf8"
+    );
+
+    assert.ok(searchRoute.includes('parseBooleanParam(sp, "onlyOnlineInStock", true)'));
+    assert.ok(facetsRoute.includes("onlyOnlineInStock: true"));
+    assert.ok(suggestionsRoute.includes("onlyOnlineInStock: true"));
+    assert.ok(optimizeRoute.includes("onlyOnlineInStock: true"));
+    assert.ok(dailySync.includes('connectorKey !== "sepa-zip"'));
+  });
 });

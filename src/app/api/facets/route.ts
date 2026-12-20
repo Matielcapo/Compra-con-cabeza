@@ -11,7 +11,10 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   try {
     const origen = resolveRequestedOrigin(request.nextUrl.searchParams);
-    const facets = await getSearchFacets(db, { origen });
+    const facets = await getSearchFacets(db, {
+      origen,
+      onlyOnlineInStock: true,
+    });
     return NextResponse.json(facets, { status: 200 });
   } catch (error: unknown) {
     const message =

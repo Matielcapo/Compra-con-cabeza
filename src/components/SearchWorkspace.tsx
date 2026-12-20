@@ -239,14 +239,7 @@ export function SearchWorkspace() {
     if (filters.soloRetiroEnLocal) {
       params.set("soloRetiroEnLocal", "true");
     }
-    if (filters.includeOutOfStock) {
-      params.set("includeOutOfStock", "true");
-    }
-    if (filters.onlyOnlineInStock) {
-      params.set("onlyOnlineInStock", "true");
-    } else if (filters.onlyWholesaleBulk) {
-      params.set("onlyWholesaleBulk", "true");
-    }
+    params.set("onlyOnlineInStock", "true");
     if (filters.maxPriceInput.trim() !== "") {
       const parsedMax = Number(filters.maxPriceInput);
       if (Number.isFinite(parsedMax) && parsedMax >= 0) {
@@ -395,8 +388,7 @@ export function SearchWorkspace() {
               soloEnvioGratisConfirmado: filters.soloEnvioGratisConfirmado,
               incluirEnvioPago: filters.incluirEnvioPago,
               soloRetiroEnLocal: filters.soloRetiroEnLocal,
-              onlyOnlineInStock: filters.onlyOnlineInStock,
-              onlyWholesaleBulk: filters.onlyWholesaleBulk,
+              onlyOnlineInStock: true,
               location,
             },
             approvedSubstitutions: subsToUse,
@@ -623,54 +615,6 @@ export function SearchWorkspace() {
         />
 
         <main aria-label="Resultados">
-          {/* Selector rápido de modo de compra */}
-          <div className="mode-chips-bar" role="group" aria-label="Modo de compra">
-            <button
-              type="button"
-              className={`mode-chip ${
-                !filters.onlyOnlineInStock && !filters.onlyWholesaleBulk
-                  ? "active"
-                  : ""
-              }`}
-              onClick={() =>
-                setFilters((prev) => ({
-                  ...prev,
-                  onlyOnlineInStock: false,
-                  onlyWholesaleBulk: false,
-                }))
-              }
-            >
-              Todos
-            </button>
-            <button
-              type="button"
-              className={`mode-chip ${filters.onlyOnlineInStock ? "active" : ""}`}
-              onClick={() =>
-                setFilters((prev) => ({
-                  ...prev,
-                  onlyOnlineInStock: true,
-                  onlyWholesaleBulk: false,
-                  includeOutOfStock: false,
-                }))
-              }
-            >
-              Online en stock
-            </button>
-            <button
-              type="button"
-              className={`mode-chip ${filters.onlyWholesaleBulk ? "active" : ""}`}
-              onClick={() =>
-                setFilters((prev) => ({
-                  ...prev,
-                  onlyOnlineInStock: false,
-                  onlyWholesaleBulk: true,
-                }))
-              }
-            >
-              Mayoristas (bulto)
-            </button>
-          </div>
-
           <div className="results-toolbar">
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <strong>

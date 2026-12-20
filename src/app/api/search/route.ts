@@ -126,7 +126,8 @@ export async function GET(request: NextRequest) {
     const groupBy = rawGroupBy === "product" ? ("product" as const) : ("offer" as const);
     const includeDiscontinued = parseBooleanParam(sp, "includeDiscontinued", false);
     const includeOutOfStock = parseBooleanParam(sp, "includeOutOfStock", false);
-    const onlyOnlineInStock = parseBooleanParam(sp, "onlyOnlineInStock", false);
+    // Pivote 100% compra online: stock confirmado (`disponible`) + `productUrl` real por defecto.
+    const onlyOnlineInStock = parseBooleanParam(sp, "onlyOnlineInStock", true);
     const onlyWholesaleBulk = parseBooleanParam(sp, "onlyWholesaleBulk", false);
 
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
