@@ -20,6 +20,7 @@ import {
   formatShippingBadge,
   formatStoreName,
   formatVolumeTierBadge,
+  formatVolumeTierTotalLabel,
   hasPossibleDiscontinuedSuffix,
   isUnitPriceInsidePackTitle,
 } from "./formatters";
@@ -196,8 +197,12 @@ export function ProductCard({
             const safeOfferProductUrl = sanitizeExternalUrl(
               offer.productUrl ?? extractProductUrl(offer.sourceUrl)
             );
+            const safeOfferCartAddUrl = sanitizeExternalUrl(offer.cartAddUrl);
             const safeOfferStoreUrl = sanitizeExternalUrl(
               offer.merchantUrl ?? offer.sourceUrl
+            );
+            const hasBulkPackTier = offer.volumeTiers.some(
+              (t) => t.minQuantity > 1
             );
 
             return (
@@ -251,6 +256,10 @@ export function ProductCard({
                         offer.unitPrice,
                         offer.currency
                       );
+                      const bultoTotalLabel = formatVolumeTierTotalLabel(
+                        tier,
+                        offer.currency
+                      );
                       return (
                         <span
                           key={tier.id}
@@ -259,8 +268,9 @@ export function ProductCard({
                               ? "tier-pill"
                               : "tier-pill tier-pill-neutral"
                           }
+                          title="Precio por unidad en bulto; unidad suelta en caja puede variar."
                         >
-                          {bulto.label}
+                          {bultoTotalLabel ?? bulto.label}
                         </span>
                       );
                     })}
@@ -314,14 +324,24 @@ export function ProductCard({
                     </span>
                   )}
                   <div className="product-offer-links">
+                    {safeOfferCartAddUrl && (
+                      <a
+                        href={safeOfferCartAddUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-buy-inline btn-buy-cart"
+                      >
+                        Agregar al carrito ↗
+                      </a>
+                    )}
                     {safeOfferProductUrl && (
                       <a
                         href={safeOfferProductUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="ext-product-link"
+                        className="btn-buy-inline"
                       >
-                        Ver producto ↗
+                        Comprar ↗
                       </a>
                     )}
                     <button
@@ -333,6 +353,11 @@ export function ProductCard({
                       Ver historial
                     </button>
                   </div>
+                  {hasBulkPackTier && (
+                    <span className="muted-note" style={{ fontSize: "0.68rem" }}>
+                      Precio c/u en bulto; suelta puede variar.
+                    </span>
+                  )}
                 </div>
               </div>
             );

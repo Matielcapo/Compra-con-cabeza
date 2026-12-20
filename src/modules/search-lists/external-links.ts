@@ -130,3 +130,75 @@ export function buildCopyShoppingListText(
 
   return [header, ...itemLines, ...footerLines].join("\n");
 }
+
+/**
+ * Hosts VTEX verificados con respuesta HTTP 200 directa a `/checkout/#/cart`
+ * usando `/checkout/cart/add?sku=<itemId>&qty=<qty>&seller=1&sc=1`.
+ */
+const VERIFIED_VTEX_CART_HOSTS = new Set([
+  "diaonline.supermercadosdia.com.ar",
+  "www.masonline.com.ar",
+  "www.thefoodmarket.com.ar",
+]);
+
+/**
+ * Hosts WooCommerce verificados con respuesta HTTP 200 limpia (sin error de
+ * variación/seguridad) usando `/?add-to-cart=<wcId>&quantity=<qty>`.
+ */
+const VERIFIED_WOOCOMMERCE_CART_HOSTS = new Set(["companiadegolosinas.com"]);
+
+export interface VerifiedCartAddInput {
+  readonly merchantUrl?: string | null;
+  readonly sourceUrl?: string | null;
+  readonly externalId?: string | null;
+  readonly wcId?: string | number | null;
+  readonly quantity?: number;
+}
+
+/**
+ * Construye un enlace seguro de agregado directo al carrito ÚNICAMENTE para
+ * tiendas verificadas en vivo y con identificador numérico válido.
+ * En el resto de las tiendas devuelve `null` (manteniendo el link a la página del producto).
+ */
+export function buildVerifiedCartAddUrl(
+  input: VerifiedCartAddInput
+): string | null {
+  const origin =
+    extractStoreOriginUrl(input.merchantUrl) ??
+    extractStoreOriginUrl(input.sourceUrl);
+  if (!origin) return null;
+
+  let host: string;
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+
+  const safeQty =
+    typeof input.quantity === "number" &&
+    Number.isFinite(input.quantity) &&
+    input.quantity >= 1
+      ? Math.min(99, Math.round(input.quantity))
+      : 1;
+
+  if (VERIFIED_VTEX_CART_HOSTS.has(host)) {
+    const rawExt = (input.externalId ?? "").trim();
+    if (!/^\d+$/.test(rawExt)) return null;
+    const itemId = rawExt.replace(/^0+/, "");
+    if (!itemId) return null;
+    return `${origin}/checkout/cart/add?sku=${encodeURIComponent(itemId)}&qty=${safeQty}&seller=1&sc=1`;
+  }
+
+  if (VERIFIED_WOOCOMMERCE_CART_HOSTS.has(host)) {
+    const rawWc =
+      input.wcId !== null && input.wcId !== undefined
+        ? String(input.wcId).trim()
+        : "";
+    if (!/^\d+$/.test(rawWc) || rawWc === "0") return null;
+    return `${origin}/?add-to-cart=${encodeURIComponent(rawWc)}&quantity=${safeQty}`;
+  }
+
+  return null;
+}
+

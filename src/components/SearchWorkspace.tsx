@@ -242,6 +242,9 @@ export function SearchWorkspace() {
     if (filters.includeOutOfStock) {
       params.set("includeOutOfStock", "true");
     }
+    if (filters.onlyOnlineInStock) {
+      params.set("onlyOnlineInStock", "true");
+    }
     if (filters.maxPriceInput.trim() !== "") {
       const parsedMax = Number(filters.maxPriceInput);
       if (Number.isFinite(parsedMax) && parsedMax >= 0) {
@@ -390,6 +393,7 @@ export function SearchWorkspace() {
               soloEnvioGratisConfirmado: filters.soloEnvioGratisConfirmado,
               incluirEnvioPago: filters.incluirEnvioPago,
               soloRetiroEnLocal: filters.soloRetiroEnLocal,
+              onlyOnlineInStock: filters.onlyOnlineInStock,
               location,
             },
             approvedSubstitutions: subsToUse,

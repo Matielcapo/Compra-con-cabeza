@@ -6,10 +6,16 @@ import { describe, it } from "node:test";
 import {
   buildCopyShoppingListText,
   buildGoogleMapsBranchUrl,
+  buildVerifiedCartAddUrl,
   extractProductUrl,
   extractStoreOriginUrl,
   sanitizeExternalUrl,
 } from "../external-links";
+import { computeComparableUnitPrice } from "../unit-price";
+import {
+  formatStoreName,
+  formatVolumeTierTotalLabel,
+} from "@/components/formatters";
 
 describe("external-links — validación segura y helpers «Ir a comprar»", () => {
   it("acepta http/https y rechaza protocolos peligrosos o URLs malformadas", () => {
@@ -118,5 +124,118 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
         `${rel} debe incluir rel="noopener noreferrer"`
       );
     }
+  });
+
+  it("buildVerifiedCartAddUrl solo genera links de carrito en tiendas verificadas en vivo", () => {
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://diaonline.supermercadosdia.com.ar",
+        externalId: "00021721",
+        quantity: 2,
+      }),
+      "https://diaonline.supermercadosdia.com.ar/checkout/cart/add?sku=21721&qty=2&seller=1&sc=1"
+    );
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://www.masonline.com.ar",
+        externalId: "00000438",
+        quantity: 1,
+      }),
+      "https://www.masonline.com.ar/checkout/cart/add?sku=438&qty=1&seller=1&sc=1"
+    );
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://www.thefoodmarket.com.ar",
+        externalId: "00152237",
+        quantity: 3,
+      }),
+      "https://www.thefoodmarket.com.ar/checkout/cart/add?sku=152237&qty=3&seller=1&sc=1"
+    );
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://companiadegolosinas.com",
+        wcId: 10456,
+        quantity: 2,
+      }),
+      "https://companiadegolosinas.com/?add-to-cart=10456&quantity=2"
+    );
+    // Jumbo, Kiosco.ar y SEPA NO deben generar add-to-cart (usan Comprar ↗ a la página)
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://www.jumbo.com.ar",
+        externalId: "320491",
+        quantity: 1,
+      }),
+      null
+    );
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://kiosco.ar",
+        wcId: 4969,
+        quantity: 1,
+      }),
+      null
+    );
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://www.makro.com.ar",
+        externalId: "12345",
+        quantity: 1,
+      }),
+      null
+    );
+  });
+
+  it("unidades: multiplica packs tipo '150ml 12u', respeta '1/2 KG', '10U' e ignora códigos modelo '91LT-32DA'", () => {
+    const niveaPack = computeComparableUnitPrice({
+      price: 50553,
+      rawTitle: "Antitranspirante Nivea Men Dry Active 150ml 12u",
+    });
+    assert.ok(niveaPack !== null);
+    assert.equal(niveaPack.baseUnit, "l");
+    assert.equal(niveaPack.price, 28085);
+
+    const grasa = computeComparableUnitPrice({
+      price: 3205,
+      rawTitle: "GRASA DOÑA FLORA 1/2 KG",
+      presentationUnit: "kg",
+      quantity: "2.0000",
+    });
+    assert.ok(grasa !== null);
+    assert.equal(grasa.baseUnit, "kg");
+    assert.equal(grasa.price, 6410);
+
+    const fajitasMakro = computeComparableUnitPrice({
+      price: 4050,
+      rawTitle: "FAJITAS LUCCHETTI 10U",
+    });
+    assert.ok(fajitasMakro !== null);
+    assert.equal(fajitasMakro.baseUnit, "u");
+    assert.equal(fajitasMakro.price, 405);
+
+    const tvModel = computeComparableUnitPrice({
+      price: 355348.99,
+      rawTitle: 'Led 32" JVC Smart TV VIDAA 91LT-32DA71252V',
+    });
+    assert.equal(tvModel, null);
+
+    // SEPA parenthesized (x24un) mantiene precio por 1 unidad (no multiplica x 24)
+    const sedalSepa = computeComparableUnitPrice({
+      price: 234.12,
+      rawTitle: "SEDAL Shampoo x10ml (x24un)",
+    });
+    assert.ok(sedalSepa !== null);
+    assert.equal(sedalSepa.baseUnit, "l");
+    assert.equal(sedalSepa.price, 23412);
+  });
+
+  it("formatStoreName alinea Farmacity Arg -> The Food Market y formatVolumeTierTotalLabel calcula total del bulto", () => {
+    assert.equal(formatStoreName("Farmacity Arg"), "The Food Market");
+    const totalLabel = formatVolumeTierTotalLabel(
+      { minQuantity: 30, unitPrice: 847.72 },
+      "ARS"
+    );
+    assert.ok(totalLabel?.includes("Bulto × 30 u:"));
+    assert.ok(totalLabel?.includes("25.431,6"));
   });
 });

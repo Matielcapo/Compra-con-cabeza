@@ -126,6 +126,7 @@ export async function GET(request: NextRequest) {
     const groupBy = rawGroupBy === "product" ? ("product" as const) : ("offer" as const);
     const includeDiscontinued = parseBooleanParam(sp, "includeDiscontinued", false);
     const includeOutOfStock = parseBooleanParam(sp, "includeOutOfStock", false);
+    const onlyOnlineInStock = parseBooleanParam(sp, "onlyOnlineInStock", false);
 
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
     const offset = parseOptionalNumberParam(sp, "offset") ?? undefined;
@@ -147,6 +148,7 @@ export async function GET(request: NextRequest) {
       groupBy,
       includeDiscontinued,
       includeOutOfStock,
+      onlyOnlineInStock,
       origen,
       limit,
       offset,

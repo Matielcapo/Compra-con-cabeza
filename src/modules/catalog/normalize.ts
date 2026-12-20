@@ -182,9 +182,10 @@ export function normalizeArgentineMeasure(input: {
 
   // 3. Peso / volumen prioritario (ej. "1,5 lts", "500 gr", "900 ml", "1 kg", "750cc")
   //    Itera todas las coincidencias para saltar falsos positivos como "00000 l.f." (harinas/arroces),
-  //    rendimientos preparados como "rinde 2L 12 g", y abreviaturas con punto como "l.f." ("largo fino").
+  //    códigos de modelo con guion ("91LT-32DA71252V"), rendimientos preparados ("rinde 2L 12 g"),
+  //    y abreviaturas con punto como "l.f." ("largo fino").
   const weightVolRegex =
-    /(\d+(?:[.,]\d+)?)\s*(kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b(?!\.[a-z])/gi;
+    /(\d+(?:[.,]\d+)?)\s*(kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b(?!\.[a-z]|-[a-z0-9])/gi;
   for (const wvMatch of text.matchAll(weightVolRegex)) {
     const matchIndex = wvMatch.index ?? 0;
     const prefix = text.slice(Math.max(0, matchIndex - 16), matchIndex);
@@ -194,11 +195,30 @@ export function normalizeArgentineMeasure(input: {
     const qty = parseLocaleDecimal(wvMatch[1]);
     const unit = normalizeUnitToken(wvMatch[2]);
     if (qty !== null && unit) {
+      let effectivePackCount = packCount;
+      // Detectar multiplicador de pack al final fuera de paréntesis (ej. "150ml 12u", "500g x 20u").
+      // Solo para medidas individuales en g/ml (evita multiplicar paquetes totales tipo "2KG 48 un")
+      // y no aplicar cuando viene entre paréntesis como "(x24un)" de SEPA (donde el precio es por 1 unidad).
+      if (!effectivePackCount && (unit === "g" || unit === "ml")) {
+        const afterMatch = text.slice(matchIndex + wvMatch[0].length);
+        const afterWithoutParens = afterMatch.replace(/\([^)]*\)/g, " ");
+        const trailingPackMatch = afterWithoutParens.match(
+          /^\s*(?:x\s*)?(\d+)\s*(?:u|un|unid|unidades)\b/i
+        );
+        if (trailingPackMatch) {
+          const parsedCount = Number.parseInt(trailingPackMatch[1], 10);
+          if (parsedCount >= 2 && parsedCount <= 500) {
+            effectivePackCount = parsedCount;
+          }
+        }
+      }
       return {
         quantity: formatQuantity(qty),
         numericQuantity: qty,
         presentationUnit: unit,
-        ...(packCount && packCount > 1 ? { packCount } : {}),
+        ...(effectivePackCount && effectivePackCount > 1
+          ? { packCount: effectivePackCount }
+          : {}),
       };
     }
   }

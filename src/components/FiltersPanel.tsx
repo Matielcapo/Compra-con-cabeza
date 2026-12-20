@@ -21,6 +21,7 @@ export interface UiFiltersState {
   readonly incluirEnvioPago: boolean;
   readonly soloRetiroEnLocal: boolean;
   readonly includeOutOfStock: boolean;
+  readonly onlyOnlineInStock: boolean;
   readonly maxPriceInput: string;
 }
 
@@ -34,6 +35,7 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
   incluirEnvioPago: true,
   soloRetiroEnLocal: false,
   includeOutOfStock: false,
+  onlyOnlineInStock: false,
   maxPriceInput: "",
 };
 
@@ -137,6 +139,24 @@ export function FiltersPanel({
       {/* Entrega */}
       <div className="filter-group">
         <span className="field-label">Entrega</span>
+        <label className="checkbox-row checkbox-row-highlight">
+          <input
+            type="checkbox"
+            checked={filters.onlyOnlineInStock}
+            onChange={(e) =>
+              onChange({
+                ...filters,
+                onlyOnlineInStock: e.target.checked,
+                includeOutOfStock: e.target.checked
+                  ? false
+                  : filters.includeOutOfStock,
+              })
+            }
+          />
+          <span>
+            <strong>Solo con stock y compra online</strong>
+          </span>
+        </label>
         <label className="checkbox-row">
           <input
             type="checkbox"

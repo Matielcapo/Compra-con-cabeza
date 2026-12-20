@@ -62,6 +62,13 @@ export interface SitemapJsonLdConfig extends SourceConfig {
    */
   readonly knownOutOfStockUrls?: readonly string[];
   readonly outOfStockRecheckRatio?: number;
+  /**
+   * URLs ya persistidas en DB para esta fuente (inyectadas en memoria por `IngestionRunner`).
+   * Permite distinguir si una página `no_disponible` ya existía (se actualiza para trazabilidad)
+   * o si es nueva (se descarta cuando `skipNewOutOfStock` es `true` para no gastar cupo ni disco).
+   */
+  readonly knownTrackedUrls?: readonly string[];
+  readonly skipNewOutOfStock?: boolean;
 }
 
 export interface RobotsRuleEntry {
@@ -651,6 +658,14 @@ export class SitemapJsonLdAdapter
     }
 
     // 3. Filtrar URLs permitidas por patrones + SSRF + robots.txt + priorizar activas/nuevas sobre agotadas previas
+    const skipNewOutOfStock = Boolean(cfg.skipNewOutOfStock);
+    const knownTrackedSet = new Set(
+      (cfg.knownTrackedUrls ?? []).map((u) => u.trim()).filter(Boolean)
+    );
+    const fetchPoolLimit = skipNewOutOfStock
+      ? Math.min(Math.round(maxUrls * 2.5), HARD_MAX_URLS_PER_RUN)
+      : maxUrls;
+
     const {
       allowed: targetUrls,
       skippedByRobots,
@@ -659,7 +674,7 @@ export class SitemapJsonLdAdapter
       includePatterns: cfg.includePatterns,
       excludePatterns: cfg.excludePatterns,
       robots,
-      maxUrls,
+      maxUrls: fetchPoolLimit,
       knownOutOfStockUrls: cfg.knownOutOfStockUrls,
       outOfStockRecheckRatio: cfg.outOfStockRecheckRatio,
     });
@@ -671,12 +686,17 @@ export class SitemapJsonLdAdapter
     let canonicalMerchant: RawMerchantRecord | null = null;
     const listingsByKey = new Map<string, RawListingRecord>();
     let urlsFetched = 0;
+    let usefulListingsCount = 0;
+    let skippedNewOutOfStock = 0;
     let consecutiveErrors = 0;
     let stoppedEarlyReason: string | null = null;
     const httpErrors: Array<{ url: string; status?: number; error?: string }> =
       [];
 
     for (let i = 0; i < targetUrls.length; i += 1) {
+      if (skipNewOutOfStock && usefulListingsCount >= maxUrls) {
+        break;
+      }
       if (context.abortSignal?.aborted) {
         stoppedEarlyReason = "abort_signal";
         break;
@@ -779,16 +799,31 @@ export class SitemapJsonLdAdapter
           return score;
         };
 
+        let pageAddedUseful = false;
         for (const l of pageBatch.listings) {
           const normalizedListing: RawListingRecord = {
             ...l,
             merchantExternalRef: canonicalMerchantRef,
           };
+          const isNewOutOfStock =
+            skipNewOutOfStock &&
+            normalizedListing.availabilityStatus === "no_disponible" &&
+            !knownTrackedSet.has(url);
+          if (isNewOutOfStock) {
+            skippedNewOutOfStock += 1;
+            continue;
+          }
           const dedupKey = `${canonicalMerchantRef}::${normalizedListing.sourceUrl ?? normalizedListing.externalId ?? normalizedListing.rawTitle}`;
           const prev = listingsByKey.get(dedupKey);
           if (!prev || scoreOffer(normalizedListing) > scoreOffer(prev)) {
             listingsByKey.set(dedupKey, normalizedListing);
           }
+          if (normalizedListing.availabilityStatus !== "no_disponible") {
+            pageAddedUseful = true;
+          }
+        }
+        if (pageAddedUseful) {
+          usefulListingsCount += 1;
         }
       } catch (err: unknown) {
         httpErrors.push({
@@ -819,6 +854,8 @@ export class SitemapJsonLdAdapter
         sitemapUrlsDiscovered: candidateUrls.length,
         targetUrlsCount: targetUrls.length,
         urlsFetched,
+        usefulListingsCount,
+        skippedNewOutOfStock,
         urlsSkippedByRobots: skippedByRobots,
         deferredOutOfStock,
         effectiveDelayMs,

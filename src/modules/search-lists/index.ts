@@ -13,12 +13,14 @@ export * from "./types";
 export {
   buildCopyShoppingListText,
   buildGoogleMapsBranchUrl,
+  buildVerifiedCartAddUrl,
   extractProductUrl,
   extractStoreOriginUrl,
   sanitizeExternalUrl,
   type BranchMapQueryInput,
   type CopyShoppingListInput,
   type CopyableListLine,
+  type VerifiedCartAddInput,
 } from "./external-links";
 export {
   ACCESSORY_TITLE_PREFIX_REGEX,

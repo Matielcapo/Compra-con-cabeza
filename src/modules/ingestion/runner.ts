@@ -299,32 +299,42 @@ export class IngestionRunner {
 
     const startedAt = new Date();
 
-    // Para `sitemap-jsonld`, inyectar en memoria las URLs ya conocidas como `no_disponible`
-    // de esta fuente para que priorice URLs nuevas/activas y limite re-chequeos de agotados.
+    // Para `sitemap-jsonld`, inyectar en memoria las URLs ya conocidas en DB
+    // (agotadas y rastreadas) para priorizar URLs nuevas/activas, limitar re-chequeos
+    // de agotados y no desperdiciar cupo/disco en páginas nuevas ya agotadas.
     let runtimeSource = source;
     if (source.connectorKey === "sitemap-jsonld") {
-      const oosRows = await this.executor
-        .select({ sourceUrl: listings.sourceUrl })
+      const existingRows = await this.executor
+        .select({
+          sourceUrl: listings.sourceUrl,
+          availabilityStatus: listings.availabilityStatus,
+        })
         .from(listings)
         .where(
           and(
             eq(listings.sourceId, source.id),
-            eq(listings.isActive, true),
-            eq(listings.availabilityStatus, "no_disponible")
+            eq(listings.isActive, true)
           )
         );
-      const knownOutOfStockUrls = oosRows
+      const knownTrackedUrls = existingRows
         .map((r) => r.sourceUrl)
         .filter((u): u is string => typeof u === "string" && u.length > 0);
-      if (knownOutOfStockUrls.length > 0) {
-        runtimeSource = {
-          ...source,
-          config: {
-            ...source.config,
-            knownOutOfStockUrls,
-          },
-        };
-      }
+      const knownOutOfStockUrls = existingRows
+        .filter((r) => r.availabilityStatus === "no_disponible")
+        .map((r) => r.sourceUrl)
+        .filter((u): u is string => typeof u === "string" && u.length > 0);
+      runtimeSource = {
+        ...source,
+        config: {
+          ...source.config,
+          knownOutOfStockUrls,
+          knownTrackedUrls,
+          skipNewOutOfStock:
+            source.config.skipNewOutOfStock !== undefined
+              ? source.config.skipNewOutOfStock
+              : true,
+        },
+      };
     }
 
     const batch = await adapter.fetchBatch({
@@ -380,22 +390,33 @@ export class IngestionRunner {
     const existingMerchantsRows = await this.executor
       .select({
         id: merchants.id,
+        name: merchants.name,
         externalRef: merchants.externalRef,
+        websiteUrl: merchants.websiteUrl,
         manualEstablishmentType: merchants.manualEstablishmentType,
       })
       .from(merchants)
       .where(eq(merchants.sourceId, batch.sourceId));
 
-    const existingMerchantByRef = new Map<
-      string,
-      { id: string; manualEstablishmentType: string | null }
-    >();
+    type ExistingMerchantEntry = {
+      id: string;
+      websiteUrl: string | null;
+      manualEstablishmentType: string | null;
+    };
+    const existingMerchantByRef = new Map<string, ExistingMerchantEntry>();
+    const existingMerchantByName = new Map<string, ExistingMerchantEntry>();
     for (const row of existingMerchantsRows) {
+      const entry: ExistingMerchantEntry = {
+        id: row.id,
+        websiteUrl: row.websiteUrl,
+        manualEstablishmentType: row.manualEstablishmentType,
+      };
       if (row.externalRef) {
-        existingMerchantByRef.set(row.externalRef, {
-          id: row.id,
-          manualEstablishmentType: row.manualEstablishmentType,
-        });
+        existingMerchantByRef.set(row.externalRef, entry);
+      }
+      const lowerName = row.name.trim().toLowerCase();
+      if (lowerName) {
+        existingMerchantByName.set(lowerName, entry);
       }
     }
 
@@ -437,9 +458,9 @@ export class IngestionRunner {
         rawData: rawMerchant.rawData,
       });
 
-      const existing = externalRef
-        ? existingMerchantByRef.get(externalRef)
-        : undefined;
+      const existing =
+        (externalRef ? existingMerchantByRef.get(externalRef) : undefined) ??
+        existingMerchantByName.get(name.toLowerCase());
       if (existing) {
         await this.executor
           .update(merchants)
@@ -447,7 +468,7 @@ export class IngestionRunner {
             name,
             legalName: rawMerchant.legalName ?? null,
             taxId: rawMerchant.taxId ?? null,
-            websiteUrl: rawMerchant.websiteUrl ?? null,
+            websiteUrl: rawMerchant.websiteUrl ?? existing.websiteUrl ?? null,
             // Nunca sobrescribimos manualEstablishmentType / manualOverrideAt / manualOverrideNotes ni rawData
             establishmentType: classification.establishmentType,
             classificationStatus: classification.classificationStatus,
@@ -475,12 +496,15 @@ export class IngestionRunner {
         })
         .returning({ id: merchants.id });
 
+      const newEntry: ExistingMerchantEntry = {
+        id: inserted.id,
+        websiteUrl: rawMerchant.websiteUrl ?? null,
+        manualEstablishmentType: null,
+      };
       if (externalRef) {
-        existingMerchantByRef.set(externalRef, {
-          id: inserted.id,
-          manualEstablishmentType: null,
-        });
+        existingMerchantByRef.set(externalRef, newEntry);
       }
+      existingMerchantByName.set(name.toLowerCase(), newEntry);
       merchantsInserted += 1;
       return inserted.id;
     };

@@ -22,6 +22,7 @@ import {
 import { validateGeoRadius } from "@/modules/geo-shipping";
 import { PENDING_CLASSIFICATION_FILTER_VALUE } from "@/modules/search-lists/types";
 import {
+  buildVerifiedCartAddUrl,
   extractProductUrl,
   extractStoreOriginUrl,
 } from "@/modules/search-lists/external-links";
@@ -74,6 +75,8 @@ interface LoadedListingRow {
   readonly distanceMeters: number | null;
   readonly sourceName: string;
   readonly sourceUrl: string | null;
+  readonly externalId: string | null;
+  readonly wcId: string | number | null;
   readonly productId: string | null;
   readonly rawTitle: string;
   readonly brand: string | null;
@@ -125,6 +128,7 @@ function buildFilterWhereClauses(
   const soloEnvioGratisConfirmado = Boolean(f.soloEnvioGratisConfirmado);
   const incluirEnvioPago = f.incluirEnvioPago !== false;
   const soloRetiroEnLocal = Boolean(f.soloRetiroEnLocal);
+  const onlyOnlineInStock = Boolean(f.onlyOnlineInStock);
   const geo = f.location
     ? validateGeoRadius({
         lat: f.location.lat,
@@ -142,6 +146,7 @@ function buildFilterWhereClauses(
     soloEnvioGratisConfirmado ||
     !incluirEnvioPago ||
     soloRetiroEnLocal ||
+    onlyOnlineInStock ||
     geo !== null;
 
   const conditions: SQL[] = [
@@ -154,6 +159,11 @@ function buildFilterWhereClauses(
       sql`, `
     )}]::text[])`,
   ];
+
+  if (onlyOnlineInStock) {
+    conditions.push(eq(listings.availabilityStatus, "disponible"));
+    conditions.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+  }
 
   if (merchantIds.length > 0) {
     conditions.push(inArray(listings.merchantId, merchantIds));
@@ -503,6 +513,7 @@ export async function optimizeShoppingList(
             distanceMeters: distanceExpr,
             sourceName: sources.name,
             sourceUrl: listings.sourceUrl,
+            externalId: listings.externalId,
             productId: listings.productId,
             rawTitle: listings.rawTitle,
             rawData: listings.rawData,
@@ -660,6 +671,12 @@ export async function optimizeShoppingList(
       distanceMeters: dist !== null && Number.isFinite(dist) ? Math.round(dist) : null,
       sourceName: r.sourceName,
       sourceUrl: r.sourceUrl,
+      externalId: r.externalId,
+      wcId:
+        typeof r.rawData?.wcId === "number" ||
+        typeof r.rawData?.wcId === "string"
+          ? r.rawData.wcId
+          : null,
       productId: r.productId,
       rawTitle: r.rawTitle,
       brand: r.pBrand ?? rawBrand,
@@ -901,6 +918,16 @@ export async function optimizeShoppingList(
         availabilityStatus: row.availabilityStatus,
         sourceName: row.sourceName,
         productUrl: extractProductUrl(row.sourceUrl),
+        cartAddUrl:
+          row.availabilityStatus === "disponible"
+            ? buildVerifiedCartAddUrl({
+                merchantUrl: extractStoreOriginUrl(row.merchantWebsiteUrl),
+                sourceUrl: row.sourceUrl,
+                externalId: row.externalId,
+                wcId: row.wcId,
+                quantity: safeQty,
+              })
+            : null,
         observedAt: row.observedAt,
         origen: row.origen,
         verificacion: row.verificacion,

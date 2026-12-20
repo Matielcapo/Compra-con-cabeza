@@ -25,6 +25,7 @@ const STORE_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "jumbo argentina": "Jumbo",
   "jumbo argentina io": "Jumbo",
   "supermercados dia": "Día Online",
+  "farmacity arg": "The Food Market",
 };
 
 const LOWERCASE_WORDS = new Set([
@@ -577,6 +578,23 @@ export function formatLocality(text: string | null | undefined): string | null {
 export interface VolumeTierDisplay {
   readonly label: string;
   readonly hasDiscount: boolean;
+}
+
+/**
+ * Calcula la etiqueta transparente con el precio total real de un bulto (`Bulto × N u: $ total`).
+ */
+export function formatVolumeTierTotalLabel(
+  tier: {
+    readonly minQuantity: number;
+    readonly unitPrice: string | number;
+  },
+  currency = "ARS"
+): string | null {
+  const tierNum =
+    typeof tier.unitPrice === "number" ? tier.unitPrice : Number(tier.unitPrice);
+  if (!Number.isFinite(tierNum) || tier.minQuantity <= 1) return null;
+  const bultoTotal = Math.round(tierNum * tier.minQuantity * 100) / 100;
+  return `Bulto × ${tier.minQuantity} u: ${formatArs(bultoTotal, currency)}`;
 }
 
 /**

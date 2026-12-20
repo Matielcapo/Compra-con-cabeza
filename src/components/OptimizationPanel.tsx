@@ -251,12 +251,19 @@ function StoreWinnerCard({
 
       {isInStoreOnly && (
         <p className="muted-note" style={{ margin: "0.35rem 0 0", fontSize: "0.76rem" }}>
-          Compra presencial en sucursal (sin carrito online directo).
+          Sin link directo de producto; abrí la web oficial o mirá la sucursal en el mapa.
         </p>
       )}
 
-      {/* Desglose plegable por producto */}
-      <details className="opt-details">
+      {/* Desglose plegable por producto (abierto por defecto si son <= 8 ítems online) */}
+      <details
+        className="opt-details"
+        open={
+          !isInStoreOnly &&
+          option.coveredLines.length > 0 &&
+          option.coveredLines.length <= 8
+        }
+      >
         <summary>
           Ver detalle ({option.coveredLines.length} incluidos
           {option.missingLines.length > 0
@@ -282,6 +289,7 @@ function StoreWinnerCard({
               ? null
               : formatAvailabilityLabel(line.availabilityStatus, "optimizer");
             const safeLineProductUrl = sanitizeExternalUrl(line.productUrl);
+            const safeLineCartAddUrl = sanitizeExternalUrl(line.cartAddUrl);
 
             return (
               <div
@@ -312,14 +320,24 @@ function StoreWinnerCard({
                       {freshness.isStale && <span className="stale-dot" />}
                       {freshness.label}
                     </span>
+                    {safeLineCartAddUrl && (
+                      <a
+                        href={safeLineCartAddUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-buy-inline btn-buy-cart"
+                      >
+                        Agregar al carrito ↗
+                      </a>
+                    )}
                     {safeLineProductUrl && (
                       <a
                         href={safeLineProductUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="ext-product-link"
+                        className="btn-buy-inline"
                       >
-                        Ver producto ↗
+                        Comprar producto ↗
                       </a>
                     )}
                   </div>

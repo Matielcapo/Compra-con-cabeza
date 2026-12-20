@@ -18,6 +18,7 @@ import {
   formatShippingBadge,
   formatStoreName,
   formatVolumeTierBadge,
+  formatVolumeTierTotalLabel,
   hasPossibleDiscontinuedSuffix,
   isUnitPriceInsidePackTitle,
 } from "./formatters";
@@ -84,6 +85,7 @@ export function OfferCard({
   const safeProductUrl = sanitizeExternalUrl(
     item.productUrl ?? extractProductUrl(item.sourceUrl)
   );
+  const safeCartAddUrl = sanitizeExternalUrl(item.cartAddUrl);
   const safeTitleUrl =
     safeProductUrl ?? sanitizeExternalUrl(item.merchantUrl ?? item.sourceUrl);
 
@@ -182,6 +184,10 @@ export function OfferCard({
               item.unitPrice,
               item.currency
             );
+            const bultoTotalLabel = formatVolumeTierTotalLabel(
+              tier,
+              item.currency
+            );
             return (
               <span
                 key={tier.id}
@@ -190,11 +196,17 @@ export function OfferCard({
                     ? "tier-pill"
                     : "tier-pill tier-pill-neutral"
                 }
+                title="Precio por unidad en bulto; unidad suelta en caja puede variar."
               >
-                {formatted.label}
+                {bultoTotalLabel ?? formatted.label}
               </span>
             );
           })}
+          {item.volumeTiers.some((t) => t.minQuantity > 1) && (
+            <span className="muted-note" style={{ fontSize: "0.72rem" }}>
+              Precio c/u en bulto; unidad suelta puede variar.
+            </span>
+          )}
         </div>
       )}
 
@@ -232,14 +244,24 @@ export function OfferCard({
         </div>
 
         <div className="offer-footer-actions">
+          {safeCartAddUrl && (
+            <a
+              href={safeCartAddUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-buy-inline btn-buy-cart"
+            >
+              Agregar al carrito ↗
+            </a>
+          )}
           {safeProductUrl && (
             <a
               href={safeProductUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="ext-product-link"
+              className="btn-buy-inline"
             >
-              Ver producto ↗
+              Comprar ↗
             </a>
           )}
           <button

@@ -19,6 +19,7 @@ import {
 } from "@/modules/geo-shipping";
 
 import {
+  buildVerifiedCartAddUrl,
   extractProductUrl,
   extractStoreOriginUrl,
 } from "./external-links";
@@ -68,6 +69,7 @@ interface NormalizedSearchFilters {
   readonly groupBy: SearchGroupByOption;
   readonly includeDiscontinued: boolean;
   readonly includeOutOfStock: boolean;
+  readonly onlyOnlineInStock: boolean;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
   readonly offset: number;
@@ -121,6 +123,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     input.groupBy === "product" ? "product" : "offer";
   const includeDiscontinued = Boolean(input.includeDiscontinued);
   const includeOutOfStock = Boolean(input.includeOutOfStock);
+  const onlyOnlineInStock = Boolean(input.onlyOnlineInStock);
 
   return {
     q,
@@ -138,6 +141,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     groupBy,
     includeDiscontinued,
     includeOutOfStock,
+    onlyOnlineInStock,
     appliedOrigin,
     limit,
     offset,
@@ -154,8 +158,12 @@ function buildWhereClause(
     eq(merchants.isActive, true),
   ];
 
-  // Excluir publicaciones agotadas (`no_disponible`) por defecto, conservando `disponible` y `desconocido` (SEPA).
-  if (!filters.includeOutOfStock) {
+  // Solo compra online con stock confirmado y URL real de producto (no portada raíz ni null)
+  if (filters.onlyOnlineInStock) {
+    conditions.push(eq(listings.availabilityStatus, "disponible"));
+    conditions.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+  } else if (!filters.includeOutOfStock) {
+    // Excluir publicaciones agotadas (`no_disponible`) por defecto, conservando `disponible` y `desconocido` (SEPA).
     conditions.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
   }
 
@@ -629,6 +637,7 @@ export async function searchListings(
   const baseSelectQuery = executor
     .select({
       listingId: listings.id,
+      externalId: listings.externalId,
       rawTitle: listings.rawTitle,
       rawDescription: listings.rawDescription,
       rawData: listings.rawData,
@@ -787,6 +796,20 @@ export async function searchListings(
     const merchantUrl =
       extractStoreOriginUrl(row.merchantWebsiteUrl) ??
       extractStoreOriginUrl(row.sourceUrl);
+    const cartAddUrl =
+      row.availabilityStatus === "disponible"
+        ? buildVerifiedCartAddUrl({
+            merchantUrl,
+            sourceUrl: row.sourceUrl,
+            externalId: row.externalId,
+            wcId:
+              typeof row.rawData?.wcId === "number" ||
+              typeof row.rawData?.wcId === "string"
+                ? row.rawData.wcId
+                : null,
+            quantity: 1,
+          })
+        : null;
 
     return {
       id: row.listingId,
@@ -795,6 +818,7 @@ export async function searchListings(
       sourceUrl: row.sourceUrl,
       productUrl,
       merchantUrl,
+      cartAddUrl,
       unitPrice: row.unitPrice,
       currency: row.currency,
       comparableUnitPrice,

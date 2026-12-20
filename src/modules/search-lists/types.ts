@@ -58,6 +58,8 @@ export interface SearchQueryInput {
   readonly includeDiscontinued?: boolean;
   /** Default `false`. Si es `true`, incluye publicaciones con `availability_status = 'no_disponible'`. */
   readonly includeOutOfStock?: boolean;
+  /** Default `false`. Si es `true`, incluye solo publicaciones con stock confirmado (`disponible`) y URL real de producto. */
+  readonly onlyOnlineInStock?: boolean;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;
@@ -96,6 +98,7 @@ export interface SearchResultItem {
   readonly sourceUrl: string | null;
   readonly productUrl?: string | null;
   readonly merchantUrl?: string | null;
+  readonly cartAddUrl?: string | null;
   readonly unitPrice: string;
   readonly currency: string;
   readonly comparableUnitPrice: ComparableUnitPrice | null;

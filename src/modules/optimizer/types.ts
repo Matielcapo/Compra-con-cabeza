@@ -65,6 +65,7 @@ export interface OptimizerFiltersInput {
   readonly soloEnvioGratisConfirmado?: boolean;
   readonly incluirEnvioPago?: boolean;
   readonly soloRetiroEnLocal?: boolean;
+  readonly onlyOnlineInStock?: boolean;
   readonly location?: LocationFilter | null;
 }
 
@@ -112,6 +113,7 @@ export interface CoveredLineEvaluation {
   readonly availabilityStatus: AvailabilityStatus;
   readonly sourceName: string;
   readonly productUrl?: string | null;
+  readonly cartAddUrl?: string | null;
   readonly observedAt: string;
   readonly origen: DataOrigin;
   readonly verificacion: VerificationStatus;
