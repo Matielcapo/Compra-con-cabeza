@@ -1014,6 +1014,34 @@ textarea {
   margin-bottom: 0.35rem;
 }
 
+.mode-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.7rem;
+}
+
+.mode-chip {
+  padding: 0.38rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mode-chip:hover {
+  border-color: var(--accent);
+}
+
+.mode-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 .product-offer-links {
   display: flex;
   flex-wrap: wrap;

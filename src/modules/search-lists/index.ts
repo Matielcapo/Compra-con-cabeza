@@ -30,7 +30,10 @@ export {
 export {
   ATYPICAL_ORIGIN_UNIT_FLAG,
   computeComparableUnitPrice,
+  extractWholesalePackInfo,
   isNonConsumableContainerTitle,
+  isNonIndividualUnitCountTitle,
+  type WholesalePackInfo,
 } from "./unit-price";
 export {
   DEFAULT_EXCLUDED_QUALITY_FLAGS,

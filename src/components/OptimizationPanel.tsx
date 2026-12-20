@@ -148,6 +148,15 @@ function StoreWinnerCard({
   const hasDiscontinuedLine = option.coveredLines.some((l) =>
     hasPossibleDiscontinuedSuffix(l.matchedTitle)
   );
+  const hasBulkReferenceLines = option.coveredLines.some(
+    (l) =>
+      Boolean(
+        l.packQuantity &&
+          l.packQuantity > 1 &&
+          l.packTotalPrice &&
+          l.quantity < l.packQuantity
+      )
+  );
   const allLinesUnknownStock =
     option.coveredLines.length > 0 &&
     option.coveredLines.every((l) => l.availabilityStatus === "desconocido");
@@ -196,6 +205,13 @@ function StoreWinnerCard({
       {option.hasUnknownShippingCost && (
         <p className="opt-shipping-note">
           El total no incluye envío (a consultar con el comercio).
+        </p>
+      )}
+
+      {hasBulkReferenceLines && (
+        <p className="opt-shipping-note">
+          Total estimado a referencia unitaria de bulto; este mayorista vende
+          por bulto cerrado.
         </p>
       )}
 
@@ -341,6 +357,20 @@ function StoreWinnerCard({
                       </a>
                     )}
                   </div>
+                  {line.packQuantity &&
+                    line.packQuantity > 1 &&
+                    line.packTotalPrice &&
+                    line.quantity < line.packQuantity && (
+                      <div
+                        className="muted-note"
+                        style={{ marginTop: "0.2rem", fontSize: "0.74rem" }}
+                      >
+                        Bulto mínimo ({line.packQuantity} u.):{" "}
+                        <strong>
+                          {formatArs(line.packTotalPrice, line.currency)}
+                        </strong>
+                      </div>
+                    )}
                   {line.appliedVolumeTier &&
                     line.appliedVolumeTier.savingsTotalArs > 0.005 && (
                       <div className="opt-tier-savings">

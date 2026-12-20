@@ -22,6 +22,7 @@ export interface UiFiltersState {
   readonly soloRetiroEnLocal: boolean;
   readonly includeOutOfStock: boolean;
   readonly onlyOnlineInStock: boolean;
+  readonly onlyWholesaleBulk: boolean;
   readonly maxPriceInput: string;
 }
 
@@ -36,6 +37,7 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
   soloRetiroEnLocal: false,
   includeOutOfStock: false,
   onlyOnlineInStock: false,
+  onlyWholesaleBulk: false,
   maxPriceInput: "",
 };
 
@@ -147,6 +149,9 @@ export function FiltersPanel({
               onChange({
                 ...filters,
                 onlyOnlineInStock: e.target.checked,
+                onlyWholesaleBulk: e.target.checked
+                  ? false
+                  : filters.onlyWholesaleBulk,
                 includeOutOfStock: e.target.checked
                   ? false
                   : filters.includeOutOfStock,

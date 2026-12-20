@@ -60,6 +60,8 @@ export interface SearchQueryInput {
   readonly includeOutOfStock?: boolean;
   /** Default `false`. Si es `true`, incluye solo publicaciones con stock confirmado (`disponible`) y URL real de producto. */
   readonly onlyOnlineInStock?: boolean;
+  /** Default `false`. Si es `true`, incluye solo cadenas mayoristas / venta por bulto. */
+  readonly onlyWholesaleBulk?: boolean;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;
@@ -100,6 +102,8 @@ export interface SearchResultItem {
   readonly merchantUrl?: string | null;
   readonly cartAddUrl?: string | null;
   readonly unitPrice: string;
+  readonly packQuantity?: number | null;
+  readonly packTotalPrice?: number | null;
   readonly currency: string;
   readonly comparableUnitPrice: ComparableUnitPrice | null;
   readonly origen: DataOrigin;

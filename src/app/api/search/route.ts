@@ -127,6 +127,7 @@ export async function GET(request: NextRequest) {
     const includeDiscontinued = parseBooleanParam(sp, "includeDiscontinued", false);
     const includeOutOfStock = parseBooleanParam(sp, "includeOutOfStock", false);
     const onlyOnlineInStock = parseBooleanParam(sp, "onlyOnlineInStock", false);
+    const onlyWholesaleBulk = parseBooleanParam(sp, "onlyWholesaleBulk", false);
 
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
     const offset = parseOptionalNumberParam(sp, "offset") ?? undefined;
@@ -149,6 +150,7 @@ export async function GET(request: NextRequest) {
       includeDiscontinued,
       includeOutOfStock,
       onlyOnlineInStock,
+      onlyWholesaleBulk,
       origen,
       limit,
       offset,

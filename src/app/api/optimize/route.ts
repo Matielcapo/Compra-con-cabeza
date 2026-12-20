@@ -308,6 +308,7 @@ export async function POST(request: NextRequest) {
         incluirEnvioPago: body.filters.incluirEnvioPago !== false,
         soloRetiroEnLocal: Boolean(body.filters.soloRetiroEnLocal),
         onlyOnlineInStock: Boolean(body.filters.onlyOnlineInStock),
+        onlyWholesaleBulk: Boolean(body.filters.onlyWholesaleBulk),
         location,
       };
     }

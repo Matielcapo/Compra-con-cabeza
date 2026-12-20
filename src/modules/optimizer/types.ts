@@ -66,6 +66,7 @@ export interface OptimizerFiltersInput {
   readonly incluirEnvioPago?: boolean;
   readonly soloRetiroEnLocal?: boolean;
   readonly onlyOnlineInStock?: boolean;
+  readonly onlyWholesaleBulk?: boolean;
   readonly location?: LocationFilter | null;
 }
 
@@ -107,6 +108,8 @@ export interface CoveredLineEvaluation {
   readonly regularUnitPrice: number;
   readonly appliedUnitPrice: number;
   readonly lineSubtotal: number;
+  readonly packQuantity?: number | null;
+  readonly packTotalPrice?: number | null;
   readonly currency: string;
   readonly comparableUnitPrice: ComparableUnitPrice | null;
   readonly appliedVolumeTier: AppliedVolumeTierInfo | null;

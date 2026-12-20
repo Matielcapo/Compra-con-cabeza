@@ -59,6 +59,118 @@ export function isNonConsumableContainerTitle(
 
 export const ATYPICAL_ORIGIN_UNIT_FLAG = "unidad_atipica_origen";
 
+const NON_INDIVIDUAL_UNIT_COUNT_REGEX =
+  /\b(?:fosforos?|escarbadientes?|palillos?|servilletas?|hisopos?|cotonetes?|papelillos?|filtros?\s+de\s+cigarr|hojas?\s+para\s+armar|bolsas?\s+de\s+residuos?)\b/;
+
+/**
+ * Detecta artículos cuyo conteo en unidades describe piezas mínimas no comprables
+ * individualmente (ej. "FRAGATA fosforos eco. 40 un (x10 un)"), donde mostrar
+ * "$ 3,84 / u" por fósforo resulta engañoso.
+ */
+export function isNonIndividualUnitCountTitle(
+  rawTitle?: string | null
+): boolean {
+  if (!rawTitle) return false;
+  const normalized = normalizeForContainerCheck(rawTitle);
+  if (!normalized) return false;
+  return NON_INDIVIDUAL_UNIT_COUNT_REGEX.test(normalized);
+}
+
+export interface WholesalePackInfo {
+  readonly packQuantity: number;
+  readonly packTotalPrice: number;
+}
+
+/**
+ * Extrae la presentación real de venta por bulto (`packQuantity` > 1 y `packTotalPrice`)
+ * desde `raw_data` de SEPA (`unidadVenta`, `precioBultoConIva`) o `volume_price_tiers`,
+ * sin modificar montos en DB.
+ */
+export function extractWholesalePackInfo(input: {
+  readonly rawData?: Record<string, unknown> | null;
+  readonly unitPrice: string | number;
+  readonly volumeTiers?: ReadonlyArray<{
+    readonly minQuantity: number;
+    readonly unitPrice: string | number;
+  }>;
+}): WholesalePackInfo | null {
+  const unitPriceNum =
+    typeof input.unitPrice === "number"
+      ? input.unitPrice
+      : Number(String(input.unitPrice).replace(",", "."));
+  if (!Number.isFinite(unitPriceNum) || unitPriceNum <= 0) return null;
+
+  const raw = input.rawData ?? null;
+  const rawUnidadVenta =
+    raw && (typeof raw.unidadVenta === "number" || typeof raw.unidadVenta === "string")
+      ? Number(raw.unidadVenta)
+      : Number.NaN;
+  const rawPrecioBulto =
+    raw &&
+    (typeof raw.precioBultoConIva === "number" ||
+      typeof raw.precioBultoConIva === "string")
+      ? Number(raw.precioBultoConIva)
+      : Number.NaN;
+
+  // 1. Caso directo SEPA: `unidadVenta > 1` y `precioBultoConIva` válido
+  if (
+    Number.isFinite(rawUnidadVenta) &&
+    Number.isInteger(rawUnidadVenta) &&
+    rawUnidadVenta > 1
+  ) {
+    const total =
+      Number.isFinite(rawPrecioBulto) && rawPrecioBulto > unitPriceNum * 1.1
+        ? Math.round(rawPrecioBulto * 100) / 100
+        : Math.round(unitPriceNum * rawUnidadVenta * 100) / 100;
+    return {
+      packQuantity: rawUnidadVenta,
+      packTotalPrice: total,
+    };
+  }
+
+  // 2. Caso SEPA donde `unidadVenta = 1` en CSV pero `precioBultoConIva` es un múltiplo exacto
+  //    del precio unitario (ej. FRAGATA fosforos: unitPrice=153.42, precioBultoConIva=153420 -> 1000 u.)
+  if (
+    Number.isFinite(rawPrecioBulto) &&
+    rawPrecioBulto > unitPriceNum * 1.5
+  ) {
+    const inferredQty = Math.round(rawPrecioBulto / unitPriceNum);
+    if (
+      inferredQty >= 2 &&
+      inferredQty <= 5000 &&
+      Math.abs(inferredQty * unitPriceNum - rawPrecioBulto) / rawPrecioBulto < 0.015
+    ) {
+      return {
+        packQuantity: inferredQty,
+        packTotalPrice: Math.round(rawPrecioBulto * 100) / 100,
+      };
+    }
+  }
+
+  // 3. Fallback a `volume_price_tiers` cuando un bulto tiene igual precio unitario que la base
+  if (input.volumeTiers && input.volumeTiers.length > 0) {
+    for (const tier of input.volumeTiers) {
+      const tierUnit =
+        typeof tier.unitPrice === "number"
+          ? tier.unitPrice
+          : Number(String(tier.unitPrice).replace(",", "."));
+      if (
+        tier.minQuantity > 1 &&
+        Number.isFinite(tierUnit) &&
+        tierUnit > 0 &&
+        Math.abs(tierUnit - unitPriceNum) < 0.02
+      ) {
+        return {
+          packQuantity: tier.minQuantity,
+          packTotalPrice: Math.round(tier.minQuantity * tierUnit * 100) / 100,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Calcula un precio unitario comparable por kg, litro o unidad a partir del precio
  * de la publicación y la presentación del título propio (con fallback a la del producto).
@@ -138,6 +250,11 @@ export function computeComparableUnitPrice(input: {
     (baseUnit === "l" || baseUnit === "kg") &&
     isNonConsumableContainerTitle(input.rawTitle)
   ) {
+    return null;
+  }
+
+  // No mostrar $/u por pieza mínima en envases como fósforos, escarbadientes o servilletas
+  if (baseUnit === "u" && isNonIndividualUnitCountTitle(input.rawTitle)) {
     return null;
   }
 

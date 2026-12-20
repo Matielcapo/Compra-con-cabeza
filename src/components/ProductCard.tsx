@@ -53,7 +53,14 @@ export function ProductCard({
 
   const hasDemoOffer = group.offers.some((o) => o.origen === "prueba");
   const showPerUnitSuffix = isUnitPriceInsidePackTitle(group.title);
-  const firstOfferFlags = group.offers[0]?.qualityFlags ?? [];
+  const cheapestOffer = group.offers[0];
+  const cheapestIsBulk = Boolean(
+    cheapestOffer?.packQuantity &&
+      cheapestOffer.packQuantity > 1 &&
+      cheapestOffer.packTotalPrice &&
+      cheapestOffer.packTotalPrice > 0
+  );
+  const firstOfferFlags = cheapestOffer?.qualityFlags ?? [];
   const hasLowPriceAnomaly = firstOfferFlags.some((f) =>
     [
       "precio_atipico_bajo",
@@ -86,6 +93,9 @@ export function ProductCard({
                 <span className="muted-note">·</span>
               )}
             <span className="product-store-count">{storeCountLabel}</span>
+            {cheapestIsBulk && (
+              <span className="badge badge-info">Por bulto</span>
+            )}
             {hasLowPriceAnomaly && (
               <span
                 className="badge badge-warn"
@@ -100,29 +110,48 @@ export function ProductCard({
 
         <div className="product-card-right">
           <div className="offer-price-block">
-            <div className="offer-price">
-              {hasRange ? (
-                <>
-                  <span className="price-from-prefix">Desde </span>
-                  {formatArs(group.minPrice, group.currency)}
-                </>
-              ) : (
-                formatArs(group.minPrice, group.currency)
-              )}
-              {showPerUnitSuffix && (
-                <span
-                  className="price-unit-suffix"
-                  title="Precio por unidad individual"
-                >
-                  {" "}
-                  c/u
-                </span>
-              )}
-            </div>
-            {group.minUnitPrice && (
-              <div className="offer-unit-price">
-                ({group.minUnitPrice.formatted})
-              </div>
+            {cheapestIsBulk && cheapestOffer?.packTotalPrice && cheapestOffer?.packQuantity ? (
+              <>
+                <div className="offer-price">
+                  {hasRange && <span className="price-from-prefix">Bulto desde </span>}
+                  {formatArs(cheapestOffer.packTotalPrice, group.currency)}
+                  <span className="price-unit-suffix">
+                    {" "}
+                    · Bulto × {cheapestOffer.packQuantity} u.
+                  </span>
+                </div>
+                <div className="offer-unit-price">
+                  Ref. {formatArs(group.minPrice, group.currency)} c/u
+                  {group.minUnitPrice ? ` · ${group.minUnitPrice.formatted}` : ""} (venta por bulto)
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="offer-price">
+                  {hasRange ? (
+                    <>
+                      <span className="price-from-prefix">Desde </span>
+                      {formatArs(group.minPrice, group.currency)}
+                    </>
+                  ) : (
+                    formatArs(group.minPrice, group.currency)
+                  )}
+                  {showPerUnitSuffix && (
+                    <span
+                      className="price-unit-suffix"
+                      title="Precio por unidad individual"
+                    >
+                      {" "}
+                      c/u
+                    </span>
+                  )}
+                </div>
+                {group.minUnitPrice && (
+                  <div className="offer-unit-price">
+                    ({group.minUnitPrice.formatted})
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -306,22 +335,46 @@ export function ProductCard({
                 </div>
 
                 <div className="product-offer-price-col">
-                  <strong>
-                    {formatArs(offer.unitPrice, offer.currency)}
-                    {offerPerUnit && (
-                      <span
-                        className="price-unit-suffix"
-                        title="Precio por unidad individual"
-                      >
-                        {" "}
-                        c/u
+                  {offer.packQuantity &&
+                  offer.packQuantity > 1 &&
+                  offer.packTotalPrice &&
+                  offer.packTotalPrice > 0 ? (
+                    <>
+                      <strong>
+                        {formatArs(offer.packTotalPrice, offer.currency)} · Bulto ×{" "}
+                        {offer.packQuantity} u.
+                      </strong>
+                      <span className="muted-note" style={{ fontSize: "0.72rem" }}>
+                        Ref. {formatArs(offer.unitPrice, offer.currency)} c/u
+                        {offer.comparableUnitPrice
+                          ? ` · ${offer.comparableUnitPrice.formatted}`
+                          : ""}{" "}
+                        (venta por bulto)
                       </span>
-                    )}
-                  </strong>
-                  {offer.comparableUnitPrice && (
-                    <span className="muted-note" style={{ fontSize: "0.72rem" }}>
-                      {offer.comparableUnitPrice.formatted}
-                    </span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        {formatArs(offer.unitPrice, offer.currency)}
+                        {offerPerUnit && (
+                          <span
+                            className="price-unit-suffix"
+                            title="Precio por unidad individual"
+                          >
+                            {" "}
+                            c/u
+                          </span>
+                        )}
+                      </strong>
+                      {offer.comparableUnitPrice && (
+                        <span
+                          className="muted-note"
+                          style={{ fontSize: "0.72rem" }}
+                        >
+                          {offer.comparableUnitPrice.formatted}
+                        </span>
+                      )}
+                    </>
                   )}
                   <div className="product-offer-links">
                     {safeOfferCartAddUrl && (

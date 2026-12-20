@@ -49,7 +49,10 @@ import {
   type SuggestionItem,
   type SuggestionsResponse,
 } from "./types";
-import { computeComparableUnitPrice } from "./unit-price";
+import {
+  computeComparableUnitPrice,
+  extractWholesalePackInfo,
+} from "./unit-price";
 
 export type SearchDbExecutor = Pick<Database, "select" | "selectDistinct">;
 
@@ -70,6 +73,7 @@ interface NormalizedSearchFilters {
   readonly includeDiscontinued: boolean;
   readonly includeOutOfStock: boolean;
   readonly onlyOnlineInStock: boolean;
+  readonly onlyWholesaleBulk: boolean;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
   readonly offset: number;
@@ -124,6 +128,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const includeDiscontinued = Boolean(input.includeDiscontinued);
   const includeOutOfStock = Boolean(input.includeOutOfStock);
   const onlyOnlineInStock = Boolean(input.onlyOnlineInStock);
+  const onlyWholesaleBulk = !onlyOnlineInStock && Boolean(input.onlyWholesaleBulk);
 
   return {
     q,
@@ -142,6 +147,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     includeDiscontinued,
     includeOutOfStock,
     onlyOnlineInStock,
+    onlyWholesaleBulk,
     appliedOrigin,
     limit,
     offset,
@@ -162,9 +168,21 @@ function buildWhereClause(
   if (filters.onlyOnlineInStock) {
     conditions.push(eq(listings.availabilityStatus, "disponible"));
     conditions.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
-  } else if (!filters.includeOutOfStock) {
-    // Excluir publicaciones agotadas (`no_disponible`) por defecto, conservando `disponible` y `desconocido` (SEPA).
-    conditions.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  } else {
+    if (!filters.includeOutOfStock) {
+      // Excluir publicaciones agotadas (`no_disponible`) por defecto, conservando `disponible` y `desconocido` (SEPA).
+      conditions.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+    }
+    if (filters.onlyWholesaleBulk) {
+      conditions.push(
+        sql`(
+          LOWER(COALESCE(${merchants.manualEstablishmentType}, ${merchants.establishmentType}, '')) = 'mayorista'
+          OR EXISTS (
+            SELECT 1 FROM ${volumePriceTiers} vpt WHERE vpt.listing_id = ${listings.id} AND vpt.min_quantity > 1
+          )
+        )`
+      );
+    }
   }
 
   // En vista agrupada por producto, excluir por defecto publicaciones con anomalías confirmadas
@@ -811,6 +829,15 @@ export async function searchListings(
           })
         : null;
 
+    const packInfo = extractWholesalePackInfo({
+      rawData: row.rawData,
+      unitPrice: row.unitPrice,
+      volumeTiers: rawTiers.map((t) => ({
+        minQuantity: t.minQuantity,
+        unitPrice: t.unitPrice,
+      })),
+    });
+
     return {
       id: row.listingId,
       rawTitle: row.rawTitle,
@@ -820,6 +847,8 @@ export async function searchListings(
       merchantUrl,
       cartAddUrl,
       unitPrice: row.unitPrice,
+      packQuantity: packInfo?.packQuantity ?? null,
+      packTotalPrice: packInfo?.packTotalPrice ?? null,
       currency: row.currency,
       comparableUnitPrice,
       origen: row.origen,

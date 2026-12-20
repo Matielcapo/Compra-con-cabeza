@@ -11,7 +11,11 @@ import {
   extractStoreOriginUrl,
   sanitizeExternalUrl,
 } from "../external-links";
-import { computeComparableUnitPrice } from "../unit-price";
+import {
+  computeComparableUnitPrice,
+  extractWholesalePackInfo,
+  isNonIndividualUnitCountTitle,
+} from "../unit-price";
 import {
   formatStoreName,
   formatVolumeTierTotalLabel,
@@ -237,5 +241,39 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
     );
     assert.ok(totalLabel?.includes("Bulto × 30 u:"));
     assert.ok(totalLabel?.includes("25.431,6"));
+  });
+
+  it("extractWholesalePackInfo detecta bultos SEPA reales (SEDAL 144 u., FRAGATA 1000 u.) y respeta unidad suelta (Makro)", () => {
+    const sedal = extractWholesalePackInfo({
+      rawData: { unidadVenta: 144, precioBultoConIva: 33713.28 },
+      unitPrice: 234.12,
+    });
+    assert.deepEqual(sedal, { packQuantity: 144, packTotalPrice: 33713.28 });
+
+    const fragata = extractWholesalePackInfo({
+      rawData: { unidadVenta: 1, precioBultoConIva: 153420 },
+      unitPrice: 153.42,
+    });
+    assert.deepEqual(fragata, { packQuantity: 1000, packTotalPrice: 153420 });
+
+    const turronMakro = extractWholesalePackInfo({
+      rawData: { unidadVenta: 1, precioBultoConIva: 220 },
+      unitPrice: 220,
+    });
+    assert.equal(turronMakro, null);
+  });
+
+  it("suprime $/u absurdo en fósforos (FRAGATA 40 un) sin afectar unidades reales como fajitas 10U", () => {
+    assert.equal(
+      isNonIndividualUnitCountTitle("FRAGATA fosforos eco. 40 un (x10 un)"),
+      true
+    );
+    const fragataUnit = computeComparableUnitPrice({
+      price: 153.42,
+      rawTitle: "FRAGATA fosforos eco. 40 un (x10 un)",
+      presentationUnit: "u",
+      quantity: "40",
+    });
+    assert.equal(fragataUnit, null);
   });
 });

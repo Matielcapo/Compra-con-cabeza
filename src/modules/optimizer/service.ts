@@ -28,7 +28,10 @@ import {
 } from "@/modules/search-lists/external-links";
 import { buildExpandedSpanishTsQuery } from "@/modules/search-lists/fts-query";
 import { DEFAULT_EXCLUDED_QUALITY_FLAGS } from "@/modules/search-lists/group-products";
-import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
+import {
+  computeComparableUnitPrice,
+  extractWholesalePackInfo,
+} from "@/modules/search-lists/unit-price";
 
 import {
   calculateLineCoveragePct,
@@ -77,6 +80,7 @@ interface LoadedListingRow {
   readonly sourceUrl: string | null;
   readonly externalId: string | null;
   readonly wcId: string | number | null;
+  readonly rawData: Record<string, unknown> | null;
   readonly productId: string | null;
   readonly rawTitle: string;
   readonly brand: string | null;
@@ -129,6 +133,7 @@ function buildFilterWhereClauses(
   const incluirEnvioPago = f.incluirEnvioPago !== false;
   const soloRetiroEnLocal = Boolean(f.soloRetiroEnLocal);
   const onlyOnlineInStock = Boolean(f.onlyOnlineInStock);
+  const onlyWholesaleBulk = !onlyOnlineInStock && Boolean(f.onlyWholesaleBulk);
   const geo = f.location
     ? validateGeoRadius({
         lat: f.location.lat,
@@ -147,6 +152,7 @@ function buildFilterWhereClauses(
     !incluirEnvioPago ||
     soloRetiroEnLocal ||
     onlyOnlineInStock ||
+    onlyWholesaleBulk ||
     geo !== null;
 
   const conditions: SQL[] = [
@@ -163,6 +169,15 @@ function buildFilterWhereClauses(
   if (onlyOnlineInStock) {
     conditions.push(eq(listings.availabilityStatus, "disponible"));
     conditions.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+  } else if (onlyWholesaleBulk) {
+    conditions.push(
+      sql`(
+        LOWER(COALESCE(${merchants.manualEstablishmentType}, ${merchants.establishmentType}, '')) = 'mayorista'
+        OR EXISTS (
+          SELECT 1 FROM ${volumePriceTiers} vpt WHERE vpt.listing_id = ${listings.id} AND vpt.min_quantity > 1
+        )
+      )`
+    );
   }
 
   if (merchantIds.length > 0) {
@@ -677,6 +692,7 @@ export async function optimizeShoppingList(
         typeof r.rawData?.wcId === "string"
           ? r.rawData.wcId
           : null,
+      rawData: r.rawData ?? null,
       productId: r.productId,
       rawTitle: r.rawTitle,
       brand: r.pBrand ?? rawBrand,
@@ -900,6 +916,15 @@ export async function optimizeShoppingList(
         hasPriceAnomalyLine = true;
       }
       coveredListingIds.push(row.listingId);
+      const packInfo = extractWholesalePackInfo({
+        rawData: row.rawData,
+        unitPrice: row.unitPrice,
+        volumeTiers: row.volumeTiers.map((t) => ({
+          minQuantity: t.minQuantity,
+          unitPrice: t.unitPrice,
+        })),
+      });
+
       coveredLines.push({
         lineId: line.lineId,
         requestedQuery: line.query,
@@ -912,6 +937,8 @@ export async function optimizeShoppingList(
         regularUnitPrice: priced.regularUnitPrice,
         appliedUnitPrice: priced.appliedUnitPrice,
         lineSubtotal: priced.lineSubtotal,
+        packQuantity: packInfo?.packQuantity ?? null,
+        packTotalPrice: packInfo?.packTotalPrice ?? null,
         currency: row.currency,
         comparableUnitPrice,
         appliedVolumeTier: priced.appliedVolumeTier,
