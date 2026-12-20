@@ -4,6 +4,11 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  extractHtmlEan13Fallback,
+  prioritizeSitemapUrls,
+  scoreDailyGroceryUrl,
+} from "@/modules/ingestion";
+import {
   buildCopyShoppingListText,
   buildGoogleMapsBranchUrl,
   buildVerifiedCartAddUrl,
@@ -163,7 +168,15 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
       }),
       "https://companiadegolosinas.com/?add-to-cart=10456&quantity=2"
     );
-    // Jumbo, Kiosco.ar y SEPA NO deben generar add-to-cart (usan Comprar ↗ a la página)
+    assert.equal(
+      buildVerifiedCartAddUrl({
+        merchantUrl: "https://kiosco.ar",
+        wcId: 4969,
+        quantity: 2,
+      }),
+      "https://kiosco.ar/?add-to-cart=4969&quantity=2"
+    );
+    // Jumbo, Dietética Mari y SEPA NO deben generar add-to-cart (usan Comprar ↗ a la página)
     assert.equal(
       buildVerifiedCartAddUrl({
         merchantUrl: "https://www.jumbo.com.ar",
@@ -174,8 +187,8 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
     );
     assert.equal(
       buildVerifiedCartAddUrl({
-        merchantUrl: "https://kiosco.ar",
-        wcId: 4969,
+        merchantUrl: "https://dieteticamari.com",
+        wcId: 18387,
         quantity: 1,
       }),
       null
@@ -304,5 +317,36 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
     assert.ok(suggestionsRoute.includes("onlyOnlineInStock: true"));
     assert.ok(optimizeRoute.includes("onlyOnlineInStock: true"));
     assert.ok(dailySync.includes('connectorKey !== "sepa-zip"'));
+  });
+
+  it("prioritizeSitemapUrls prioriza básicos diarios sobre electro/bazar y extractHtmlEan13Fallback extrae EAN-13 VTEX", () => {
+    assert.equal(
+      scoreDailyGroceryUrl("https://www.jumbo.com.ar/aceite-girasol-cocinero-900ml/p"),
+      2
+    );
+    assert.equal(
+      scoreDailyGroceryUrl("https://www.jumbo.com.ar/smart-tv-led-50-samsung/p"),
+      -2
+    );
+    const urls = [
+      "https://www.jumbo.com.ar/smart-tv-led-50-samsung/p",
+      "https://www.jumbo.com.ar/articulo-generico-1/p",
+      "https://www.jumbo.com.ar/arroz-gallo-oro-1-kg/p",
+      "https://www.jumbo.com.ar/lavandina-ayudin-1-lt/p",
+    ];
+    const res = prioritizeSitemapUrls(urls, {
+      maxUrls: 2,
+      prioritizeDailyGrocery: true,
+    });
+    assert.deepEqual(res.selected, [
+      "https://www.jumbo.com.ar/arroz-gallo-oro-1-kg/p",
+      "https://www.jumbo.com.ar/lavandina-ayudin-1-lt/p",
+    ]);
+
+    assert.equal(
+      extractHtmlEan13Fallback('{"sku":"14837","ean":"7790895000997"}'),
+      "7790895000997"
+    );
+    assert.equal(extractHtmlEan13Fallback('{"sku":"14837"}'), null);
   });
 });

@@ -145,7 +145,10 @@ const VERIFIED_VTEX_CART_HOSTS = new Set([
  * Hosts WooCommerce verificados con respuesta HTTP 200 limpia (sin error de
  * variación/seguridad) usando `/?add-to-cart=<wcId>&quantity=<qty>`.
  */
-const VERIFIED_WOOCOMMERCE_CART_HOSTS = new Set(["companiadegolosinas.com"]);
+const VERIFIED_WOOCOMMERCE_CART_HOSTS = new Set([
+  "companiadegolosinas.com",
+  "kiosco.ar",
+]);
 
 export interface VerifiedCartAddInput {
   readonly merchantUrl?: string | null;

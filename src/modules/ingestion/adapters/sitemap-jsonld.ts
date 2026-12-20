@@ -69,6 +69,11 @@ export interface SitemapJsonLdConfig extends SourceConfig {
    */
   readonly knownTrackedUrls?: readonly string[];
   readonly skipNewOutOfStock?: boolean;
+  /**
+   * Si es `true`, prioriza URLs de categorías/productos de compra diaria compartida
+   * (almacén, lácteos, bebidas, limpieza, perfumería) por sobre electrodomésticos/bazar/cotillón.
+   */
+  readonly prioritizeDailyGrocery?: boolean;
 }
 
 export interface RobotsRuleEntry {
@@ -89,8 +94,8 @@ export interface ParsedSitemap {
 const DEFAULT_USER_AGENT =
   "ComparadorPreciosAR/1.0 (+https://comparador-precios-ar-seven.vercel.app)";
 const DEFAULT_MAX_URLS_PER_RUN = 50;
-const HARD_MAX_URLS_PER_RUN = 250;
-const DEFAULT_MAX_SUB_SITEMAPS = 3;
+const HARD_MAX_URLS_PER_RUN = 650;
+const DEFAULT_MAX_SUB_SITEMAPS = 6;
 const DEFAULT_DELAY_MS = 700;
 const DEFAULT_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
@@ -280,10 +285,40 @@ function compileRegexList(patterns?: readonly string[]): RegExp[] {
   return compiled;
 }
 
+const DAILY_GROCERY_URL_REGEX =
+  /\b(?:arroz|aceite|fideos?|tallarin|spaghetti|mostachol|tirabuzon|penne|leche|yerba|azucar|harina|lavandina|detergente|galletitas?|cafe|te-|mate-cocido|gaseosa|coca-cola|pepsi|sprite|fanta|agua-|cerveza|vino-|queso|yogur|manteca|dulce-de-leche|mayonesa|ketchup|mostaza|salsa|pure-de-tomate|tomate|atun|arvejas|lentejas|polenta|pan-|jabon|shampoo|acondicionador|desodorante|antitranspirante|papel-higienico|rollo-de-cocina|rollo-cocina|suavizante|limpiador|desinfectante|crema-dental|pasta-dental|cepillo-dental|almacen|lacteos|bebidas|limpieza|perfumeria|despensa|sal-|vinagre|mermelada|alfajor|chocolate|cacao|jugo|caldo|sopa|avena|cereal)\b/i;
+
+const NON_GROCERY_DEPRIORITIZE_REGEX =
+  /\b(?:televisor|smart-tv|led-\d+|heladera|freezer|lavarropas|secarropas|aire-acondicionado|calefactor|estufa|microondas|horno-electrico|celular|smartphone|notebook|tablet|monitor|impresora|colchon|sommier|mueble|silla-|mesa-|bicicleta|juguete|muneca|peluche|cotillon|ferreteria|taladro|amoladora|bordeadora|herramienta|piscina|pileta|camping|carpa|valija|mochila|zapatilla|remera|pantalon|campera|sabana|acolchado|cortina|neumatico|cubierta)\b/i;
+
+/**
+ * Puntúa una URL de sitemap para priorizar compra diaria compartida (+2)
+ * frente a artículos generales (0) y electro/bazar/cotillón (-2).
+ */
+export function scoreDailyGroceryUrl(url: string): number {
+  const pathOnly = url.toLowerCase();
+  if (NON_GROCERY_DEPRIORITIZE_REGEX.test(pathOnly)) return -2;
+  if (DAILY_GROCERY_URL_REGEX.test(pathOnly)) return 2;
+  return 0;
+}
+
+/**
+ * Extrae el EAN-13 real (12–14 dígitos) desde el HTML público de tiendas VTEX
+ * (`"ean":"779..."` / `"gtin13":"779..."`) cuando el bloque JSON-LD solo expone SKU interno de 8 dígitos.
+ */
+export function extractHtmlEan13Fallback(html: string): string | null {
+  const match779 = html.match(/"(?:ean|gtin13)"\s*:\s*"(779\d{10})"/i);
+  if (match779) return match779[1];
+  const matchAny = html.match(/"(?:ean|gtin13)"\s*:\s*"(\d{12,14})"/i);
+  if (matchAny) return matchAny[1];
+  return null;
+}
+
 /**
  * Prioriza URLs nuevas o activas por sobre URLs ya conocidas como `no_disponible`,
  * reservando como máximo una cuota minoritaria (`outOfStockRecheckRatio`, default 20%)
  * para re-verificar periódicamente productos agotados sin desperdiciar `maxUrlsPerRun`.
+ * Opcionalmente prioriza categorías de compra diaria compartida (`prioritizeDailyGrocery`).
  */
 export function prioritizeSitemapUrls(
   urls: readonly string[],
@@ -291,14 +326,26 @@ export function prioritizeSitemapUrls(
     readonly knownOutOfStockUrls?: readonly string[];
     readonly maxUrls: number;
     readonly outOfStockRecheckRatio?: number;
+    readonly prioritizeDailyGrocery?: boolean;
   }
 ): { readonly selected: string[]; readonly deferredOutOfStock: number } {
   const maxUrls = Math.max(1, options.maxUrls);
   const knownOos = new Set(
     (options.knownOutOfStockUrls ?? []).map((u) => u.trim()).filter(Boolean)
   );
+  const sortByGrocery = (list: string[]): string[] => {
+    if (!options.prioritizeDailyGrocery) return list;
+    return list
+      .map((url, idx) => ({ url, idx, score: scoreDailyGroceryUrl(url) }))
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+      .map((x) => x.url);
+  };
+
   if (knownOos.size === 0) {
-    return { selected: urls.slice(0, maxUrls), deferredOutOfStock: 0 };
+    return {
+      selected: sortByGrocery([...urls]).slice(0, maxUrls),
+      deferredOutOfStock: 0,
+    };
   }
 
   const ratio = Math.min(Math.max(options.outOfStockRecheckRatio ?? 0.2, 0), 1);
@@ -313,10 +360,11 @@ export function prioritizeSitemapUrls(
     }
   }
 
+  const orderedFresh = sortByGrocery(freshOrActive);
   const maxOosRecheck = Math.floor(maxUrls * ratio);
   const oosToCheck = oldOos.slice(0, maxOosRecheck);
   const freshBudget = maxUrls - oosToCheck.length;
-  const freshSelected = freshOrActive.slice(0, freshBudget);
+  const freshSelected = orderedFresh.slice(0, freshBudget);
 
   // Si sobran lugares porque no había suficientes URLs nuevas, completar con agotadas restantes
   const remainingSlots = maxUrls - freshSelected.length - oosToCheck.length;
@@ -347,6 +395,7 @@ export function filterProductUrls(
     readonly maxUrls?: number;
     readonly knownOutOfStockUrls?: readonly string[];
     readonly outOfStockRecheckRatio?: number;
+    readonly prioritizeDailyGrocery?: boolean;
   }
 ): { readonly allowed: string[]; readonly skippedByRobots: number; readonly deferredOutOfStock: number } {
   const includeRegexes = compileRegexList(options.includePatterns);
@@ -356,10 +405,13 @@ export function filterProductUrls(
     HARD_MAX_URLS_PER_RUN
   );
   const hasKnownOos = (options.knownOutOfStockUrls?.length ?? 0) > 0;
-  // Si conocemos URLs agotadas, recolectamos un pool más amplio antes de priorizar para no llenar el cupo con agotadas
-  const collectLimit = hasKnownOos
-    ? Math.max(maxUrls * 4, maxUrls + (options.knownOutOfStockUrls?.length ?? 0))
-    : maxUrls;
+  // Si conocemos URLs agotadas o priorizamos compra diaria, recolectamos un pool amplio antes de priorizar
+  const collectLimit =
+    options.prioritizeDailyGrocery
+      ? Math.max(maxUrls * 15, 8000)
+      : hasKnownOos
+        ? Math.max(maxUrls * 4, maxUrls + (options.knownOutOfStockUrls?.length ?? 0))
+        : maxUrls;
 
   const eligible: string[] = [];
   const seen = new Set<string>();
@@ -400,6 +452,7 @@ export function filterProductUrls(
     knownOutOfStockUrls: options.knownOutOfStockUrls,
     maxUrls,
     outOfStockRecheckRatio: options.outOfStockRecheckRatio,
+    prioritizeDailyGrocery: options.prioritizeDailyGrocery,
   });
 
   return { allowed: selected, skippedByRobots, deferredOutOfStock };
@@ -663,7 +716,7 @@ export class SitemapJsonLdAdapter
       (cfg.knownTrackedUrls ?? []).map((u) => u.trim()).filter(Boolean)
     );
     const fetchPoolLimit = skipNewOutOfStock
-      ? Math.min(Math.round(maxUrls * 2.5), HARD_MAX_URLS_PER_RUN)
+      ? Math.min(Math.round(maxUrls * 1.8), HARD_MAX_URLS_PER_RUN)
       : maxUrls;
 
     const {
@@ -677,6 +730,7 @@ export class SitemapJsonLdAdapter
       maxUrls: fetchPoolLimit,
       knownOutOfStockUrls: cfg.knownOutOfStockUrls,
       outOfStockRecheckRatio: cfg.outOfStockRecheckRatio,
+      prioritizeDailyGrocery: cfg.prioritizeDailyGrocery,
     });
 
     // Consolidar siempre a 1 único merchant canónico por fuente/tienda (evita duplicados tipo
@@ -799,10 +853,15 @@ export class SitemapJsonLdAdapter
           return score;
         };
 
+        const htmlEan13 = extractHtmlEan13Fallback(html);
         let pageAddedUseful = false;
         for (const l of pageBatch.listings) {
+          const currentGtin = l.gtin?.trim() ?? "";
+          const enrichedGtin =
+            currentGtin.length >= 12 ? currentGtin : htmlEan13 ?? (currentGtin || null);
           const normalizedListing: RawListingRecord = {
             ...l,
+            gtin: enrichedGtin,
             merchantExternalRef: canonicalMerchantRef,
           };
           const isNewOutOfStock =

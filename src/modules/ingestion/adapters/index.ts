@@ -23,12 +23,14 @@ export {
   type SepaZipConfig,
 } from "./sepa-zip";
 export {
+  extractHtmlEan13Fallback,
   filterProductUrls,
   isPathAllowedByRobots,
   maybeGunzipBuffer,
   parseRobotsTxt,
   parseSitemapXml,
   prioritizeSitemapUrls,
+  scoreDailyGroceryUrl,
   SitemapJsonLdAdapter,
   type ParsedRobotsTxt,
   type ParsedSitemap,

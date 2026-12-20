@@ -35,6 +35,7 @@ export {
 
 export {
   decodeHtmlEntities,
+  extractHtmlEan13Fallback,
   extractJsonLdBlocksFromHtml,
   filterProductUrls,
   isPathAllowedByRobots,
@@ -54,6 +55,7 @@ export {
   prioritizeSitemapUrls,
   PublicApiAdapter,
   SchemaOrgJsonLdAdapter,
+  scoreDailyGroceryUrl,
   SepaZipAdapter,
   SitemapJsonLdAdapter,
   StructuredFeedAdapter,

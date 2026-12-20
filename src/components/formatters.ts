@@ -26,6 +26,10 @@ const STORE_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "jumbo argentina io": "Jumbo",
   "supermercados dia": "Día Online",
   "farmacity arg": "The Food Market",
+  "disco argentina": "Disco",
+  disco: "Disco",
+  "vea argentina": "Vea",
+  vea: "Vea",
 };
 
 const LOWERCASE_WORDS = new Set([
