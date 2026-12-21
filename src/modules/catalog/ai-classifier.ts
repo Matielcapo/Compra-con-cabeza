@@ -44,6 +44,8 @@ export interface AiClassifyBatchResponse {
   readonly promptTokens: number;
   readonly completionTokens: number;
   readonly rawError?: string;
+  /** True si el proveedor devolvió límite diario (TPD/RPD) o Retry-After > 60s para abortar la corrida sin colgarse. */
+  readonly quotaExhausted?: boolean;
 }
 
 export function buildTaxonomyPromptSummary(): string {
@@ -271,10 +273,37 @@ export async function classifyBatchWithAi(
       }
 
       if (response.status === 429 || response.status >= 500) {
+        const retryAfterRaw = response.headers.get("retry-after");
+        const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : Number.NaN;
+        let bodySnippet = "";
+        if (response.status === 429) {
+          try {
+            bodySnippet = (await response.text()).slice(0, 400);
+          } catch {
+            bodySnippet = "";
+          }
+        }
+        const isDailyQuota =
+          response.status === 429 &&
+          ((Number.isFinite(retryAfterSec) && retryAfterSec > 60) ||
+            /tokens per day|requests per day|\bTPD\b|\bRPD\b|daily.*limit|limit.*per day/i.test(
+              bodySnippet
+            ));
+
+        if (isDailyQuota) {
+          lastError = `HTTP 429 daily_quota_exhausted${Number.isFinite(retryAfterSec) ? ` (retry-after=${retryAfterSec}s)` : ""}`;
+          return {
+            validation: { valid: [], invalidIds: expectedIds, missingIds: [] },
+            attempts,
+            promptTokens: 0,
+            completionTokens: 0,
+            rawError: lastError,
+            quotaExhausted: true,
+          };
+        }
+
         lastError = `HTTP ${response.status}`;
         if (attempt < maxRetries) {
-          const retryAfterRaw = response.headers.get("retry-after");
-          const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : Number.NaN;
           const waitMs =
             Number.isFinite(retryAfterSec) && retryAfterSec > 0
               ? Math.min(retryAfterSec * 1000, 30_000)

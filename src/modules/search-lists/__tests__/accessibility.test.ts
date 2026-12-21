@@ -24,6 +24,10 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
     path.join(root, "src/components/OptimizationPanel.tsx"),
     "utf8"
   );
+  const filtersPanel = fs.readFileSync(
+    path.join(root, "src/components/FiltersPanel.tsx"),
+    "utf8"
+  );
   const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
 
   assert.ok(layout.includes('href="#contenido-principal"'));
@@ -40,7 +44,7 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.ok(css.includes("font-variant-numeric: tabular-nums"));
   assert.ok(css.includes("--text-muted: #475569"));
 
-  // Mini preview de imagen segura y sin CLS en ProductCard + copy 100% online en OptimizationPanel
+  // Mini preview de imagen segura y sin CLS en ProductCard + copy 100% online en OptimizationPanel y FiltersPanel
   assert.ok(productCard.includes('loading="lazy"'));
   assert.ok(productCard.includes('decoding="async"'));
   assert.ok(productCard.includes('referrerPolicy="no-referrer"'));
@@ -48,6 +52,7 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.ok(productCard.includes("setImageFailed(true)"));
   assert.equal(optPanel.includes("Retiro en local"), false);
   assert.equal(optPanel.includes("Retiro a consultar"), false);
+  assert.equal(filtersPanel.includes("Retiro en local"), false);
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {

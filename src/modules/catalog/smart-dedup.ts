@@ -25,10 +25,12 @@ const EXCLUSIVE_MODIFIERS = [
   "con gas",
   "sin gas",
   "sin azucar",
+  "con azucar",
   "sin tacc",
   "sin gluten",
   "sin lactosa",
   "sin sal",
+  "con sal",
   "shampoo",
   "acondicionador",
   "extra virgen",
@@ -113,6 +115,18 @@ export function normalizeDedupTitle(raw: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/(\d),(\d)/g, "$1.$2")
+    // Abreviaturas compuestas argentinas con punto, barra o espacio antes de limpiar puntuación
+    .replace(/\bs[./\s]+sal\b/g, " sin sal ")
+    .replace(/\bc[./\s]+sal\b/g, " con sal ")
+    .replace(/\bs[./\s]+az(?:uc(?:ar)?)?\b/g, " sin azucar ")
+    .replace(/\bc[./\s]+az(?:uc(?:ar)?)?\b/g, " con azucar ")
+    .replace(/\bs[./\s]+tacc\b/g, " sin tacc ")
+    .replace(/\bs[./\s]+lact(?:osa)?\b/g, " sin lactosa ")
+    .replace(/\bc[./\s]+g(?:as)?\b/g, " con gas ")
+    .replace(/\bs[./\s]+g(?:as)?\b/g, " sin gas ")
+    .replace(/\bp(?:arc)?[./\s]+desc(?:rem(?:ada)?)?\.?\b/g, " parcialmente descremada ")
+    .replace(/\bdescrem\.?\b/g, " descremada ")
+    .replace(/\bent\.(?=\s|$)/g, " entera ")
     .replace(/\bc\//g, " con ")
     .replace(/\bs\//g, " sin ")
     .replace(/[^a-z0-9.]+/g, " ")
@@ -246,6 +260,13 @@ export function areProductsHardCompatible(
   }
   if ((sizeA && !sizeB) || (!sizeA && sizeB)) {
     return { compatible: false, reason: "missing_size_on_one_side" };
+  }
+
+  // Bloquear variantes numeradas distintas (ej. 1% vs 2%, Etapa 1 vs Etapa 2, Nutrilon 1 vs 2)
+  const numsA = (normalizeDedupTitle(a.name).match(/\b\d+(?:\.\d+)?\b/g) ?? []).sort().join(",");
+  const numsB = (normalizeDedupTitle(b.name).match(/\b\d+(?:\.\d+)?\b/g) ?? []).sort().join(",");
+  if (numsA !== numsB) {
+    return { compatible: false, reason: `different_numbers:${numsA}!=${numsB}` };
   }
 
   const modA = extractExclusionModifiers(a.name);

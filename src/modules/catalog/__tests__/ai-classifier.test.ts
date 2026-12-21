@@ -106,3 +106,34 @@ test("classifyBatchWithAi retries on HTTP 429 and parses valid Groq response", a
     },
   ]);
 });
+
+test("classifyBatchWithAi aborts immediately with quotaExhausted on daily TPD/RPD or Retry-After > 60s", async () => {
+  let calls = 0;
+  const mockFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(
+      JSON.stringify({
+        error: {
+          message: "Rate limit reached for tokens per day (TPD): Limit 200000",
+        },
+      }),
+      { status: 429, headers: { "Retry-After": "1800" } }
+    );
+  };
+
+  const result = await classifyBatchWithAi(
+    [{ id: "prod-2", title: "Yerba Playadito 1 kg", brand: "Playadito", rawCategory: null }],
+    {
+      provider: "groq",
+      apiKey: "test-key",
+      baseBackoffMs: 10,
+      maxRetries: 3,
+      fetchFn: mockFetch,
+    }
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(result.attempts, 1);
+  assert.equal(result.quotaExhausted, true);
+  assert.ok(result.rawError?.includes("daily_quota_exhausted"));
+});

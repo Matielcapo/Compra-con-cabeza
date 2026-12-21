@@ -106,6 +106,7 @@ export interface SearchResultItem {
   readonly productUrl?: string | null;
   readonly merchantUrl?: string | null;
   readonly cartAddUrl?: string | null;
+  readonly imageUrl?: string | null;
   readonly unitPrice: string;
   readonly packQuantity?: number | null;
   readonly packTotalPrice?: number | null;

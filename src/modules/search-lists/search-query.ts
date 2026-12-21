@@ -900,6 +900,11 @@ export async function searchListings(
       })),
     });
 
+    const rawListingImageUrl =
+      typeof row.rawData?.imageUrl === "string" && row.rawData.imageUrl.trim().length > 0
+        ? row.rawData.imageUrl.trim()
+        : null;
+
     return {
       id: row.listingId,
       rawTitle: row.rawTitle,
@@ -908,6 +913,7 @@ export async function searchListings(
       productUrl,
       merchantUrl,
       cartAddUrl,
+      imageUrl: row.productImageUrl ?? rawListingImageUrl,
       unitPrice: row.unitPrice,
       packQuantity: packInfo?.packQuantity ?? null,
       packTotalPrice: packInfo?.packTotalPrice ?? null,

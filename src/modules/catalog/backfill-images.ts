@@ -89,22 +89,38 @@ async function main() {
   const vtexErrors: string[] = [];
 
   for (const [origin, list] of byOrigin.entries()) {
-    // 40 SKUs por request (corte limpio si 403/429/5xx)
-    for (let i = 0; i < list.length; i += 40) {
-      const chunk = list.slice(i, i + 40);
+    // 25 SKUs por request; si ocurre HTTP 500 puntual, subdividir/saltar en vez de abortar toda la tienda
+    let consecutiveErrors = 0;
+    for (let i = 0; i < list.length; i += 25) {
+      const chunk = list.slice(i, i + 25);
       const fq = chunk.map((c) => `fq=skuId:${encodeURIComponent(c.itemId)}`).join("&");
       const url = `${origin}/api/catalog_system/pub/products/search?${fq}&_from=0&_to=49`;
       if (i > 0) await new Promise((r) => setTimeout(r, 220));
 
       try {
-        const res = await fetch(url, {
+        let res = await fetch(url, {
           headers: { "User-Agent": UA, Accept: "application/json" },
           signal: AbortSignal.timeout(12_000),
         });
-        if (res.status === 403 || res.status === 429 || res.status >= 500) {
+        if (res.status === 403 || res.status === 429) {
           vtexErrors.push(`${origin}: HTTP ${res.status}`);
           break;
         }
+        if (res.status >= 500) {
+          // 1 reintento breve antes de saltar este chunk puntual
+          await new Promise((r) => setTimeout(r, 500));
+          res = await fetch(url, {
+            headers: { "User-Agent": UA, Accept: "application/json" },
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (res.status >= 500) {
+            consecutiveErrors += 1;
+            vtexErrors.push(`${origin}: HTTP ${res.status} (chunk ${i})`);
+            if (consecutiveErrors >= 4) break;
+            continue;
+          }
+        }
+        consecutiveErrors = 0;
         if (!res.ok && res.status !== 206) continue;
 
         const data = (await res.json()) as Array<{
@@ -152,6 +168,7 @@ async function main() {
   }
 
   // 3. Backfill WooCommerce Store API (Kiosco.ar, Dietética Mari, Compañía de Golosinas)
+  // Actualiza tanto `products.image_url` como `listings.raw_data.imageUrl` (para listings con product_id NULL)
   const wcOrigins = [
     "https://kiosco.ar",
     "https://dieteticamari.com",
@@ -159,7 +176,7 @@ async function main() {
   ];
   let updatedFromWc = 0;
   for (const origin of wcOrigins) {
-    for (let page = 1; page <= 2; page += 1) {
+    for (let page = 1; page <= 3; page += 1) {
       try {
         const res = await fetch(
           `${origin}/wp-json/wc/store/v1/products?per_page=100&page=${page}`,
@@ -189,7 +206,18 @@ async function main() {
             `,
               [img, item.permalink]
             );
-            updatedFromWc += resUpd.rows.length;
+            const resListing = await queryRaw<{ id: string }>(
+              `
+              UPDATE listings
+              SET raw_data = jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{imageUrl}', to_jsonb($1::text), true),
+                  updated_at = now()
+              WHERE source_url = $2
+                AND (raw_data->>'imageUrl' IS NULL OR raw_data->>'imageUrl' = '')
+              RETURNING id
+            `,
+              [img, item.permalink]
+            );
+            updatedFromWc += resUpd.rows.length + resListing.rows.length;
           }
         }
         if (arr.length < 100) break;

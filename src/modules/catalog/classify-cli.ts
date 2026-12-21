@@ -150,6 +150,13 @@ async function main() {
       `[catalog:classify] batch ${batchesProcessed}/${Math.ceil(queue.length / batchSize)}: valid=${res.validation.valid.length} invalid=${res.validation.invalidIds.length} missing=${res.validation.missingIds.length} attempts=${res.attempts} tokens=${res.promptTokens + res.completionTokens}${res.rawError ? ` err=${res.rawError}` : ""}`
     );
 
+    if (res.quotaExhausted) {
+      console.error(
+        `[catalog:classify] Corte rápido activado por cuota diaria / Retry-After largo (${res.rawError}).`
+      );
+      break;
+    }
+
     if (!dryRun && res.validation.valid.length > 0) {
       const now = new Date();
       for (const item of res.validation.valid) {

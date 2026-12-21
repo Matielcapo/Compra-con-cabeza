@@ -164,16 +164,6 @@ export function FiltersPanel({
           />
           Incluir envío pago
         </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={filters.soloRetiroEnLocal}
-            onChange={(e) =>
-              onChange({ ...filters, soloRetiroEnLocal: e.target.checked })
-            }
-          />
-          Retiro en local
-        </label>
       </div>
 
       {/* Precio máximo */}

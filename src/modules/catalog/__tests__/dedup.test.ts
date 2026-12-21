@@ -155,7 +155,7 @@ describe("Smart Deduplication — reglas duras, normalización y juez IA", () =>
     });
     assert.equal(areProductsHardCompatible(perro, gato).compatible, false);
 
-    // Con gas vs Sin gas -> BLOQUEADO
+    // Con gas vs Sin gas (incluye abreviaturas c/g vs s/g) -> BLOQUEADO
     const conGas = makeProduct({
       id: "cg",
       name: "Agua Villavicencio Con Gas 1.5 L",
@@ -167,6 +167,95 @@ describe("Smart Deduplication — reglas duras, normalización y juez IA", () =>
       brand: "Villavicencio",
     });
     assert.equal(areProductsHardCompatible(conGas, sinGas).compatible, false);
+
+    const cgAbbr = makeProduct({
+      id: "cga",
+      name: "AGUA BENEDICTINO C/G 1.5 L",
+      brand: "Benedictino",
+    });
+    const sgAbbr = makeProduct({
+      id: "sga",
+      name: "AGUA BENEDICTINO S/G 1.5 L",
+      brand: "Benedictino",
+    });
+    assert.equal(areProductsHardCompatible(cgAbbr, sgAbbr).compatible, false);
+
+    // S.SAL vs SAL (regresión GAL. GRANDIET ARR.S.SAL vs ARR.SAL) -> BLOQUEADO
+    const sinSal = makeProduct({
+      id: "ssal",
+      name: "GAL. GRANDIET ARR.S.SAL 100 gr",
+      brand: "Grandiet",
+      sectorSlug: "galletitas-y-snacks",
+    });
+    const conSal = makeProduct({
+      id: "csal",
+      name: "GAL. GRANDIET ARR.SAL 100 gr",
+      brand: "Grandiet",
+      sectorSlug: "galletitas-y-snacks",
+    });
+    assert.equal(areProductsHardCompatible(sinSal, conSal).compatible, false);
+
+    // s/azucar vs c/azucar -> BLOQUEADO
+    const sAz = makeProduct({
+      id: "saz",
+      name: "Jugo Baggio Naranja S/Azucar 1 L",
+      brand: "Baggio",
+    });
+    const cAz = makeProduct({
+      id: "caz",
+      name: "Jugo Baggio Naranja C/Azucar 1 L",
+      brand: "Baggio",
+    });
+    assert.equal(areProductsHardCompatible(sAz, cAz).compatible, false);
+
+    // s.tacc vs normal -> BLOQUEADO
+    const sTacc = makeProduct({
+      id: "stacc",
+      name: "Premezcla Bizcochuelo S.TACC 500 g",
+      brand: "Exquisita",
+      sectorSlug: "harinas-y-reposteria",
+    });
+    const normalBiz = makeProduct({
+      id: "nbiz",
+      name: "Premezcla Bizcochuelo 500 g",
+      brand: "Exquisita",
+      sectorSlug: "harinas-y-reposteria",
+    });
+    assert.equal(areProductsHardCompatible(sTacc, normalBiz).compatible, false);
+
+    // p.desc vs ent. -> BLOQUEADO
+    const pDesc = makeProduct({
+      id: "pdesc",
+      name: "Leche Ilolay P.Desc 1 L",
+      brand: "Ilolay",
+      sectorSlug: "lacteos-y-huevos",
+    });
+    const ent = makeProduct({
+      id: "ent",
+      name: "Leche Ilolay Ent. 1 L",
+      brand: "Ilolay",
+      sectorSlug: "lacteos-y-huevos",
+    });
+    assert.equal(areProductsHardCompatible(pDesc, ent).compatible, false);
+  });
+
+  it("normalizeDedupTitle expande abreviaturas argentinas s.sal, c/gas, s/azucar, s.tacc y p.desc", () => {
+    assert.equal(
+      normalizeDedupTitle("GAL. GRANDIET ARR.S.SAL 100 gr"),
+      "gal grandiet arr sin sal 100 g"
+    );
+    assert.equal(
+      normalizeDedupTitle("Agua Mineral C/Gas 1,5 Lt"),
+      "agua mineral con gas 1.5 l"
+    );
+    assert.equal(
+      normalizeDedupTitle("Jugo S/Azucar S.TACC 1 Lt"),
+      "jugo sin azucar sin tacc 1 l"
+    );
+    assert.equal(
+      normalizeDedupTitle("Leche P.Desc 1 Lt"),
+      "leche parcialmente descremada 1 l"
+    );
   });
 
   it("findDedupCandidatePairs propone pares genuinos priorizando menor distancia de edición", () => {

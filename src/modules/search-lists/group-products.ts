@@ -161,6 +161,7 @@ export function groupSearchItemsByProduct(
 
     const rawImageUrl =
       offers.find((o) => Boolean(o.product?.imageUrl))?.product?.imageUrl ??
+      offers.find((o) => Boolean(o.imageUrl))?.imageUrl ??
       null;
     const imageUrl = sanitizeExternalUrl(rawImageUrl);
 
