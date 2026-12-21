@@ -209,7 +209,8 @@ export async function classifyBatchWithAi(
         if (!options.apiKey) {
           throw new Error("GROQ_API_KEY no configurada.");
         }
-        const model = options.model || "llama-3.3-70b-versatile";
+        const model = options.model || "openai/gpt-oss-20b";
+        const isReasoningModel = /^openai\/gpt-oss|^qwen\/qwen3/i.test(model);
         response = await fetchFn(
           "https://api.groq.com/openai/v1/chat/completions",
           {
@@ -221,6 +222,8 @@ export async function classifyBatchWithAi(
             body: JSON.stringify({
               model,
               temperature: 0,
+              max_completion_tokens: 4096,
+              ...(isReasoningModel ? { reasoning_effort: "low" } : {}),
               response_format: { type: "json_object" },
               messages: [
                 { role: "system", content: systemPrompt },

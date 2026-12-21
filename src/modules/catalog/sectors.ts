@@ -645,9 +645,11 @@ export function classifyProductSectorAndSubcategory(
     return finish("mascotas");
   }
 
-  // 2. Bebés y Pañales (excluye galletitas "panal" y pañales para adultos)
+  // 2. Bebés y Pañales (excluye galletitas "panal", pañales para adultos y desinfectantes/limpiadores aroma bebé)
   if (
-    !/\b(?:galletitas?|galletas?|adultos?|plenitud)\b/.test(titleNorm) &&
+    !/\b(?:galletitas?|galletas?|adultos?|plenitud|desinf|desinfectante|ayudin|poett|lavandina|limpiador|suavizante|perf\b)\b/.test(
+      titleNorm
+    ) &&
     BABY_REGEX.test(combinedAll)
   ) {
     return finish("bebes-y-panales");
@@ -716,8 +718,13 @@ export function classifyProductSectorAndSubcategory(
     return finish("harinas-y-reposteria");
   }
 
-  // 10. Aceites y Condimentos
-  if (OILS_CONDIMENTS_REGEX.test(combinedTitleBrand)) {
+  // 10. Aceites y Condimentos (excluye snacks saborizados ej. "papas fritas sabor miel y mostaza")
+  if (
+    !/\b(?:papas fritas|snack|snacks|chips|galletit|sabor miel y mostaza|sabor mostaza)\b/.test(
+      titleNorm
+    ) &&
+    OILS_CONDIMENTS_REGEX.test(combinedTitleBrand)
+  ) {
     return finish("aceites-y-condimentos");
   }
 

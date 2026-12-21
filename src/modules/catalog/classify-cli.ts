@@ -39,7 +39,7 @@ async function main() {
   const apiKey = process.env.GROQ_API_KEY?.trim() || "";
   const model =
     provider === "groq"
-      ? process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile"
+      ? process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b"
       : process.env.OLLAMA_MODEL?.trim() || "llama3.1:8b";
   const ollamaBaseUrl =
     process.env.OLLAMA_BASE_URL?.trim() || "http://127.0.0.1:11434";
@@ -146,6 +146,9 @@ async function main() {
     if (res.rawError) {
       batchErrors.push(`batch ${batchesProcessed}: ${res.rawError}`);
     }
+    console.error(
+      `[catalog:classify] batch ${batchesProcessed}/${Math.ceil(queue.length / batchSize)}: valid=${res.validation.valid.length} invalid=${res.validation.invalidIds.length} missing=${res.validation.missingIds.length} attempts=${res.attempts} tokens=${res.promptTokens + res.completionTokens}${res.rawError ? ` err=${res.rawError}` : ""}`
+    );
 
     if (!dryRun && res.validation.valid.length > 0) {
       const now = new Date();

@@ -139,6 +139,9 @@ const VERIFIED_VTEX_CART_HOSTS = new Set([
   "diaonline.supermercadosdia.com.ar",
   "www.masonline.com.ar",
   "www.thefoodmarket.com.ar",
+  "www.farmacity.com",
+  "www.simplicity.com.ar",
+  "www.farmaonline.com",
 ]);
 
 /**
