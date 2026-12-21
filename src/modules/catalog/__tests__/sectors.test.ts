@@ -206,4 +206,160 @@ test("classifyProductSector disambiguates overlapping grocery categories determi
     classifyProductSector({ title: "Anafe a Gas Whirlpool 4 Hornallas" }),
     null
   );
+  assert.equal(
+    classifyProductSector({ title: "Harina De Hueso 1kg" }),
+    null
+  );
+});
+
+test("classifyProductSector prevents polysemic collisions (copa menstrual, harina, pasta dental, cremas, alcohol, jabones, esponjas)", () => {
+  // Copa menstrual vs copa de bazar
+  assert.equal(
+    classifyProductSector({ title: "Copa Menstrual Hipoalergénica Evacopa Talle 1" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Toallitas Femeninas Always Nocturna x 8" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Protector Diario Carefree x 40" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Copa Agua Fiore 400ml" }),
+    "bazar-y-hogar"
+  );
+
+  // Harinas siempre en Almacén (nunca en Perfumería, Pastas, Snacks, Conservas ni Panadería)
+  assert.equal(
+    classifyProductSector({
+      title: "Harina Leudante Pureza 1 Kg Con Vitaminas",
+      rawCategories: ["Almacén", "Harinas"],
+    }),
+    "almacen"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Harina De Almendras 200 g" }),
+    "almacen"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Harina de Arroz Sin TACC 500 g" }),
+    "almacen"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Harina de Avena Sin Gluten 350 g" }),
+    "almacen"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Harina de Arvejas 450 g" }),
+    "almacen"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Harina Chacabuco Especial Pastelería 1kg" }),
+    "almacen"
+  );
+
+  // Snacks sabor queso no caen en Quesos y Fiambres
+  assert.equal(
+    classifyProductSector({
+      title: "Tubitos de harina de maíz sabor queso 3D mega queso 43 g.",
+      rawCategories: ["Almacén", "Snacks"],
+    }),
+    "galletitas-y-snacks"
+  );
+
+  // Pasta/crema dental, cremas cosméticas, leches corporales, aceites cosméticos
+  assert.equal(
+    classifyProductSector({ title: "Pasta Dental Colgate Triple Acción 90 g" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Crema de Enjuague Sedal Ceramidas 340 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Crema Corporal Nivea Soft 200 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Leche Corporal Hidratante Dermaglós 200 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Leche Limpiadora Desmaquillante 150 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Aceite Corporal Bronceador Zanahoria 200 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Aceite para Bebé Johnson's 200 ml" }),
+    "bebes-y-panales"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Aceite en aerosol Mamá Cocina manteca con harina 150 g." }),
+    "aceites-y-aderezos"
+  );
+
+  // Alcohol medicinal vs bebida alcohólica
+  assert.equal(
+    classifyProductSector({ title: "Alcohol en Gel 250 ml" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Alcohol Etílico 96° Porta 500 ml" }),
+    "perfumeria-y-aseo"
+  );
+
+  // Sales de baño vs sal de cocina
+  assert.equal(
+    classifyProductSector({ title: "Sales de Baño Lavanda 500 g" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Sal Fina Celusal Paquete 500 g" }),
+    "almacen"
+  );
+
+  // Esponjas y jabones (aseo personal vs limpieza del hogar)
+  assert.equal(
+    classifyProductSector({ title: "Esponja de Baño Vegetal Exfoliante" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Esponja de Cocina Mortimer Acero x 2" }),
+    "limpieza-del-hogar"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Jabón de Tocador Dove Original 90 g" }),
+    "perfumeria-y-aseo"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Jabón Líquido para Ropa Skip 3 L" }),
+    "limpieza-del-hogar"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Jabón Blanco en Pan Federal 200 g" }),
+    "limpieza-del-hogar"
+  );
+
+  // Micro-colisiones adicionales detectadas en auditoría de muestras reales
+  assert.equal(
+    classifyProductSector({ title: "Fideos al huevo Lucchetti spaghetti 500 g." }),
+    "pastas-y-arroz"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Galletitas Okebon Panal Coco 222g 16u" }),
+    "galletitas-y-snacks"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Barras Arroz Egran 60gr" }),
+    "galletitas-y-snacks"
+  );
+  assert.equal(
+    classifyProductSector({ title: "Aceite Lubricante Puma Super Gd 15w-40 1 Lt" }),
+    null
+  );
 });
