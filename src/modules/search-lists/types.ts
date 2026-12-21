@@ -1,3 +1,4 @@
+import type { CatalogSectorSlug } from "@/modules/catalog/sectors";
 import type {
   AvailabilityStatus,
   ClassificationStatus,
@@ -62,6 +63,8 @@ export interface SearchQueryInput {
   readonly onlyOnlineInStock?: boolean;
   /** Default `false`. Si es `true`, incluye solo cadenas mayoristas / venta por bulto. */
   readonly onlyWholesaleBulk?: boolean;
+  /** Sector canónico opcional (uno de los 20 slugs de `CATALOG_SECTORS`). */
+  readonly sector?: CatalogSectorSlug | null;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;
@@ -177,6 +180,22 @@ export interface EmptySearchDiagnostic {
   readonly label: string;
   readonly matchingWithoutThisFilter: number;
   readonly reason: string;
+}
+
+export interface CatalogSectorSummary {
+  readonly number: string;
+  readonly slug: CatalogSectorSlug;
+  readonly label: string;
+  readonly iconPath: string;
+  readonly productCount: number;
+  readonly enabled: boolean;
+}
+
+export interface SectorsResponse {
+  readonly sectors: readonly CatalogSectorSummary[];
+  readonly totalOnlineProducts: number;
+  readonly activeSectorsCount: number;
+  readonly appliedOrigin: DataOrigin;
 }
 
 export interface SearchResponse {

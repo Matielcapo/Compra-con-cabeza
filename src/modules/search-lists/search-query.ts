@@ -1,5 +1,11 @@
 import { and, asc, desc, eq, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 
+import {
+  CATALOG_SECTORS,
+  classifyProductSector,
+  isValidSectorSlug,
+  type CatalogSectorSlug,
+} from "@/modules/catalog/sectors";
 import type { Database } from "@/modules/db";
 import {
   FTS_SPANISH_CONFIG,
@@ -35,6 +41,7 @@ import {
 import {
   PENDING_CLASSIFICATION_FILTER_VALUE,
   SEARCH_SORT_OPTIONS,
+  type CatalogSectorSummary,
   type EmptySearchDiagnostic,
   type FacetMerchantOption,
   type FacetsResponse,
@@ -46,6 +53,7 @@ import {
   type SearchResultShippingOption,
   type SearchResultVolumeTier,
   type SearchSortOption,
+  type SectorsResponse,
   type SuggestionItem,
   type SuggestionsResponse,
 } from "./types";
@@ -74,6 +82,8 @@ interface NormalizedSearchFilters {
   readonly includeOutOfStock: boolean;
   readonly onlyOnlineInStock: boolean;
   readonly onlyWholesaleBulk: boolean;
+  readonly sector: CatalogSectorSlug | null;
+  readonly sectorGroupKeys?: readonly string[] | null;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
   readonly offset: number;
@@ -129,6 +139,9 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const includeOutOfStock = Boolean(input.includeOutOfStock);
   const onlyOnlineInStock = Boolean(input.onlyOnlineInStock);
   const onlyWholesaleBulk = !onlyOnlineInStock && Boolean(input.onlyWholesaleBulk);
+  const sector: CatalogSectorSlug | null = isValidSectorSlug(input.sector)
+    ? (input.sector.trim().toLowerCase() as CatalogSectorSlug)
+    : null;
 
   return {
     q,
@@ -148,6 +161,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     includeOutOfStock,
     onlyOnlineInStock,
     onlyWholesaleBulk,
+    sector,
     appliedOrigin,
     limit,
     offset,
@@ -194,6 +208,20 @@ function buildWhereClause(
         sql`, `
       )}]::text[])`
     );
+  }
+
+  // Filtro por sector canónico (usando exactamente el mismo conjunto de `group_key` que `GET /api/sectors`)
+  if (filters.sector && filters.sectorGroupKeys) {
+    if (filters.sectorGroupKeys.length === 0) {
+      conditions.push(sql`false`);
+    } else {
+      conditions.push(
+        inArray(
+          sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`,
+          [...filters.sectorGroupKeys]
+        )
+      );
+    }
   }
 
   // Búsqueda abierta con PostgreSQL Full Text Search en español (listings + products)
@@ -515,7 +543,31 @@ export async function searchListings(
   executor: SearchDbExecutor,
   input: SearchQueryInput
 ): Promise<SearchResponse> {
-  const filters = normalizeSearchInput(input);
+  let filters = normalizeSearchInput(input);
+
+  // Resolver `group_key` pertenecientes al sector solicitado con la misma base exacta de `GET /api/sectors`
+  if (filters.sector) {
+    const sectorMap = await resolveSectorGroupKeysMap(executor, {
+      appliedOrigin: filters.appliedOrigin,
+      onlyOnlineInStock: filters.onlyOnlineInStock,
+    });
+    const keys = sectorMap.groupKeysBySector.get(filters.sector) ?? [];
+    if (keys.length === 0) {
+      return {
+        groupBy: filters.groupBy,
+        items: [],
+        ...(filters.groupBy === "product" ? { groups: [] } : {}),
+        total: 0,
+        limit: filters.limit,
+        offset: filters.offset,
+        appliedOrigin: filters.appliedOrigin,
+        sort: filters.sort,
+        emptyDiagnostics: [],
+      };
+    }
+    filters = { ...filters, sectorGroupKeys: keys };
+  }
+
   const whereClause = buildWhereClause(filters);
 
   const total = await countMatching(executor, filters);
@@ -1248,6 +1300,132 @@ export async function getSearchFacets(
     establishmentTypes,
     brands,
     hasPendingClassificationMerchants: hasPending,
+    appliedOrigin,
+  };
+}
+
+/**
+ * Clasifica en una única consulta SQL todos los productos únicos activos del catálogo online
+ * para que `GET /api/sectors` y `GET /api/search?groupBy=product&sector=<slug>` compartan
+ * exactamente el mismo conteo (`total === productCount`).
+ */
+async function resolveSectorGroupKeysMap(
+  executor: SearchDbExecutor,
+  options: {
+    readonly appliedOrigin: DataOrigin;
+    readonly onlyOnlineInStock: boolean;
+  }
+): Promise<{
+  readonly groupKeysBySector: Map<CatalogSectorSlug, string[]>;
+  readonly totalOnlineProducts: number;
+}> {
+  const baseConds: SQL[] = [
+    eq(listings.origen, options.appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+      DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+      sql`, `
+    )}]::text[])`,
+  ];
+
+  if (options.onlyOnlineInStock) {
+    baseConds.push(eq(listings.availabilityStatus, "disponible"));
+    baseConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+  } else {
+    baseConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  }
+
+  const groupKeyExpr = sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`;
+  const rows = await executor
+    .select({
+      groupKey: groupKeyExpr,
+      rawTitle: listings.rawTitle,
+      productBrand: products.brand,
+      productCategory: products.category,
+      rawData: listings.rawData,
+      merchantName: merchants.name,
+    })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .where(and(...baseConds))
+    .orderBy(asc(listings.unitPrice));
+
+  const groupKeysBySector = new Map<CatalogSectorSlug, string[]>();
+  for (const s of CATALOG_SECTORS) {
+    groupKeysBySector.set(s.slug, []);
+  }
+
+  const seenGroups = new Set<string>();
+  for (const row of rows) {
+    if (seenGroups.has(row.groupKey)) continue;
+    seenGroups.add(row.groupKey);
+
+    const rawBrand =
+      typeof row.rawData?.brand === "string" ? row.rawData.brand : null;
+    const rawCategories = Array.isArray(row.rawData?.categories)
+      ? row.rawData.categories.filter(
+          (c): c is string => typeof c === "string"
+        )
+      : [];
+
+    const sectorSlug = classifyProductSector({
+      title: row.rawTitle,
+      brand: row.productBrand ?? rawBrand,
+      category: row.productCategory,
+      rawCategories,
+      merchantName: row.merchantName,
+    });
+    if (sectorSlug) {
+      groupKeysBySector.get(sectorSlug)!.push(row.groupKey);
+    }
+  }
+
+  return {
+    groupKeysBySector,
+    totalOnlineProducts: seenGroups.size,
+  };
+}
+
+/**
+ * Devuelve la grilla ordenada de los 20 sectores canónicos (`GET /api/sectors`)
+ * con conteo real exacto sobre el catálogo 100% online.
+ */
+export async function getCatalogSectors(
+  executor: SearchDbExecutor,
+  input?: {
+    readonly origen?: DataOrigin;
+    readonly onlyOnlineInStock?: boolean;
+  }
+): Promise<SectorsResponse> {
+  const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
+  const onlyOnlineInStock = input?.onlyOnlineInStock !== false;
+
+  const { groupKeysBySector, totalOnlineProducts } =
+    await resolveSectorGroupKeysMap(executor, {
+      appliedOrigin,
+      onlyOnlineInStock,
+    });
+
+  const sectors: CatalogSectorSummary[] = CATALOG_SECTORS.map((def) => {
+    const productCount = groupKeysBySector.get(def.slug)?.length ?? 0;
+    return {
+      number: def.number,
+      slug: def.slug,
+      label: def.label,
+      iconPath: def.iconPath,
+      productCount,
+      enabled: productCount > 0,
+    };
+  });
+
+  const activeSectorsCount = sectors.filter((s) => s.enabled).length;
+
+  return {
+    sectors,
+    totalOnlineProducts,
+    activeSectorsCount,
     appliedOrigin,
   };
 }

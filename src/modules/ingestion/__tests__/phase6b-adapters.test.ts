@@ -276,11 +276,13 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     assert.equal(normalizeGtin("11111111111111"), null);
     assert.equal(normalizeGtin("7790070411710"), "7790070411710");
 
+    const freshTs = new Date().toISOString();
+
     const chainA = buildSubZipBuffer({
       "comercio.csv": [
         "id_comercio|id_bandera|comercio_cuit|comercio_razon_social|comercio_bandera_nombre|comercio_bandera_url|comercio_ultima_actualizacion|comercio_version_sepa",
-        "10|1|30589621499|MAYORISTA ALFA S.A.|Mayorista Alfa|https://alfa.invalid|2026-12-18T08:00:00Z|1.0",
-        "última actualización: 2026-12-18T08:00:00Z",
+        `10|1|30589621499|MAYORISTA ALFA S.A.|Mayorista Alfa|https://alfa.invalid|${freshTs}|1.0`,
+        `última actualización: ${freshTs}`,
       ].join("\n"),
       "sucursales.csv": [
         "id_comercio|id_bandera|id_sucursal|sucursales_nombre|sucursales_tipo|sucursales_calle|sucursales_numero|sucursales_latitud|sucursales_longitud|sucursales_localidad|sucursales_provincia|sucursales_codigo_postal",
@@ -288,7 +290,7 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
         "10|1|101|Alfa CABA Sin Long|Mayorista|Av. San Juan|1000|-34.621||CABA|AR-C|1147",
         // Sucursal 2: coordenadas válidas CABA (preferida cuando maxBranchesPerChain=1)
         "10|1|102|Alfa CABA Valida|Mayorista|Av. Rivadavia|5000|-34.6186|-58.4362|CABALLITO|AR-C|1405",
-        "última actualización: 2026-12-18T08:00:00Z",
+        `última actualización: ${freshTs}`,
       ].join("\n"),
       "productos.csv": [
         "id_comercio|id_bandera|id_sucursal|id_producto|productos_ean|productos_descripcion|productos_cantidad_presentacion|productos_unidad_medida_presentacion|productos_marca|productos_precio_lista|productos_precio_unitario_con_iva|productos_precio_unitario_sin_iva|productos_precio_bulto_con_iva|productos_precio_bulto_sin_iva|productos_unidad_venta|productos_precio_unitario_bulto_por_unidad_venta_con_iva|productos_leyenda_promo1",
@@ -300,14 +302,14 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
         "10|1|102|7790060043118|1|LUCCHETTI arroz parboil estuche 1KG. (z)|1.00|KG|LUCCHETTI|312.89|312.89|258.59|3128.90|2585.87|10|312.89|",
         // Sucursal sin longitud (si maxBranchesPerChain=2 también la probamos abajo)
         "10|1|101|7790070411710|1|ARROZ LARGO FINO 1 KG|1.00|KG|MARCA ALFA|1890.00|1890.00|1561.98|0|0|1|0|",
-        "última actualización: 2026-12-18T08:00:00Z",
+        `última actualización: ${freshTs}`,
       ].join("\n"),
     });
 
     const chainB = buildSubZipBuffer({
       "comercio.csv": [
         "id_comercio|id_bandera|comercio_cuit|comercio_razon_social|comercio_bandera_nombre|comercio_bandera_url|comercio_ultima_actualizacion|comercio_version_sepa",
-        "20|1|30600000001|MAYORISTA BETA S.A.|Mayorista Beta|https://beta.invalid|2026-12-18T07:00:00Z|1.0",
+        `20|1|30600000001|MAYORISTA BETA S.A.|Mayorista Beta|https://beta.invalid|${freshTs}|1.0`,
       ].join("\n"),
       "sucursales.csv": [
         "id_comercio|id_bandera|id_sucursal|sucursales_nombre|sucursales_tipo|sucursales_calle|sucursales_numero|sucursales_latitud|sucursales_longitud|sucursales_localidad|sucursales_provincia|sucursales_codigo_postal",

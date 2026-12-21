@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isValidSectorSlug, type CatalogSectorSlug } from "@/modules/catalog";
 import { db } from "@/modules/db";
 import { MAX_RADIUS_KM, MIN_RADIUS_KM, validateGeoRadius } from "@/modules/geo-shipping";
 import {
@@ -130,6 +131,18 @@ export async function GET(request: NextRequest) {
     const onlyOnlineInStock = parseBooleanParam(sp, "onlyOnlineInStock", true);
     const onlyWholesaleBulk = parseBooleanParam(sp, "onlyWholesaleBulk", false);
 
+    const rawSector = sp.get("sector")?.trim() ?? "";
+    let sector: CatalogSectorSlug | null = null;
+    if (rawSector.length > 0) {
+      if (!isValidSectorSlug(rawSector)) {
+        return NextResponse.json(
+          { error: `Sector inválido: '${rawSector}'.` },
+          { status: 400 }
+        );
+      }
+      sector = rawSector.toLowerCase() as CatalogSectorSlug;
+    }
+
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
     const offset = parseOptionalNumberParam(sp, "offset") ?? undefined;
     const origen = resolveRequestedOrigin(sp);
@@ -152,6 +165,7 @@ export async function GET(request: NextRequest) {
       includeOutOfStock,
       onlyOnlineInStock,
       onlyWholesaleBulk,
+      sector,
       origen,
       limit,
       offset,

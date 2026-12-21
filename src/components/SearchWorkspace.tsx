@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  getSectorBySlug,
+  isValidSectorSlug,
+  type CatalogSectorSlug,
+} from "@/modules/catalog/sectors";
 import type { DeliveryModality } from "@/modules/db/schema/enums";
 import {
   OPTIMIZER_PRIMARY_COVERAGE_RULE,
@@ -19,6 +24,7 @@ import type {
   SearchResponse,
   SearchResultItem,
   SearchSortOption,
+  SectorsResponse,
   ShoppingList,
   SuggestionItem,
 } from "@/modules/search-lists";
@@ -49,6 +55,7 @@ import { OfferCard } from "./OfferCard";
 import { OptimizationPanel } from "./OptimizationPanel";
 import { PriceHistoryModal } from "./PriceHistoryModal";
 import { ProductCard } from "./ProductCard";
+import { SectorGrid } from "./SectorGrid";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const SUGGESTIONS_DEBOUNCE_MS = 160;
@@ -77,6 +84,12 @@ export function SearchWorkspace() {
 
   const [facets, setFacets] = useState<FacetsResponse | null>(null);
   const [loadingFacets, setLoadingFacets] = useState(true);
+  const [sectorsData, setSectorsData] = useState<SectorsResponse | null>(null);
+  const [loadingSectors, setLoadingSectors] = useState(true);
+  const [activeSector, setActiveSector] = useState<CatalogSectorSlug | null>(
+    null
+  );
+  const [browseAllMode, setBrowseAllMode] = useState(false);
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(
     null
   );
@@ -153,7 +166,38 @@ export function SearchWorkspace() {
     void saveBudgetConfigToIndexedDb(nextBudget);
   }, []);
 
-  // 2. Cargar comercios, rubros y marcas disponibles
+  // 2. Sincronizar ?sector=<slug> con la URL y el botón Atrás/Adelante
+  useEffect(() => {
+    const readSectorFromUrl = () => {
+      const param = new URLSearchParams(window.location.search).get("sector");
+      if (isValidSectorSlug(param)) {
+        setActiveSector(param);
+        setBrowseAllMode(false);
+      } else {
+        setActiveSector(null);
+      }
+    };
+
+    readSectorFromUrl();
+    window.addEventListener("popstate", readSectorFromUrl);
+    return () => window.removeEventListener("popstate", readSectorFromUrl);
+  }, []);
+
+  const navigateToSector = useCallback((slug: CatalogSectorSlug | null) => {
+    setActiveSector(slug);
+    if (slug) {
+      setBrowseAllMode(false);
+    }
+    const url = new URL(window.location.href);
+    if (slug) {
+      url.searchParams.set("sector", slug);
+    } else {
+      url.searchParams.delete("sector");
+    }
+    window.history.pushState({}, "", url.toString());
+  }, []);
+
+  // 2b. Cargar comercios, rubros, marcas y sectores disponibles
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/facets", { signal: controller.signal })
@@ -164,6 +208,16 @@ export function SearchWorkspace() {
       .catch(() => undefined)
       .finally(() => {
         if (!controller.signal.aborted) setLoadingFacets(false);
+      });
+
+    fetch("/api/sectors", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: SectorsResponse | null) => {
+        if (data) setSectorsData(data);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSectors(false);
       });
 
     return () => controller.abort();
@@ -208,13 +262,21 @@ export function SearchWorkspace() {
     };
   }, [queryInput]);
 
+  const showingSectorGrid =
+    !activeSector && !browseAllMode && debouncedQuery.length === 0;
+  const activeSectorDef = activeSector ? getSectorBySlug(activeSector) : null;
+
   // 5. Consulta principal `/api/search` con AbortController
   useEffect(() => {
+    if (showingSectorGrid) {
+      return;
+    }
     const controller = new AbortController();
     const seq = ++searchSeqRef.current;
 
     const params = new URLSearchParams();
     if (debouncedQuery.length > 0) params.set("q", debouncedQuery);
+    if (activeSector) params.set("sector", activeSector);
     if (filters.merchantIds.length > 0) {
       params.set("merchantIds", filters.merchantIds.join(","));
     }
@@ -281,7 +343,15 @@ export function SearchWorkspace() {
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, filters, sort, viewMode, location]);
+  }, [
+    debouncedQuery,
+    filters,
+    sort,
+    viewMode,
+    location,
+    activeSector,
+    showingSectorGrid,
+  ]);
 
   const handleClearDiagnosticFilter = (
     filterKey: EmptySearchDiagnostic["filterKey"]
@@ -568,6 +638,35 @@ export function SearchWorkspace() {
             Buscar
           </button>
         </div>
+
+        <div className="browse-tabs-row" role="tablist" aria-label="Modo de navegación">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={showingSectorGrid}
+            className={`browse-tab-btn ${showingSectorGrid ? "active" : ""}`}
+            onClick={() => {
+              setQueryInput("");
+              setDebouncedQuery("");
+              setBrowseAllMode(false);
+              navigateToSector(null);
+            }}
+          >
+            Sectores
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!showingSectorGrid}
+            className={`browse-tab-btn ${!showingSectorGrid ? "active" : ""}`}
+            onClick={() => {
+              navigateToSector(null);
+              setBrowseAllMode(true);
+            }}
+          >
+            Ver todos
+          </button>
+        </div>
       </section>
 
       {/* Comparativa de la lista activa */}
@@ -602,20 +701,79 @@ export function SearchWorkspace() {
         </div>
       )}
 
-      <div className="workspace-grid">
-        <FiltersPanel
-          filters={filters}
-          facets={facets}
-          loadingFacets={loadingFacets}
-          onChange={setFilters}
-          onResetAll={() => {
-            setFilters(INITIAL_UI_FILTERS);
-            setLocation(null);
-          }}
-        />
+      <div
+        className={
+          showingSectorGrid
+            ? "workspace-grid workspace-grid-sectors"
+            : "workspace-grid"
+        }
+      >
+        {!showingSectorGrid && (
+          <FiltersPanel
+            filters={filters}
+            facets={facets}
+            loadingFacets={loadingFacets}
+            onChange={setFilters}
+            onResetAll={() => {
+              setFilters(INITIAL_UI_FILTERS);
+              setLocation(null);
+            }}
+          />
+        )}
 
-        <main aria-label="Resultados">
-          <div className="results-toolbar">
+        <main aria-label={showingSectorGrid ? "Sectores" : "Resultados"}>
+          {showingSectorGrid ? (
+            <SectorGrid
+              data={sectorsData}
+              loading={loadingSectors}
+              onSelectSector={(slug) => navigateToSector(slug)}
+              onShowAllProducts={() => {
+                navigateToSector(null);
+                setBrowseAllMode(true);
+              }}
+            />
+          ) : (
+            <>
+              {activeSectorDef && (
+                <div className="sector-breadcrumb-bar">
+                  <div className="sector-breadcrumb-nav">
+                    <button
+                      type="button"
+                      className="btn-link sector-back-btn"
+                      onClick={() => {
+                        setBrowseAllMode(false);
+                        navigateToSector(null);
+                      }}
+                    >
+                      ← Sectores
+                    </button>
+                    <span aria-hidden="true" className="sector-breadcrumb-sep">
+                      ›
+                    </span>
+                    <strong className="sector-breadcrumb-current">
+                      {activeSectorDef.label}
+                    </strong>
+                  </div>
+
+                  {debouncedQuery.length > 0 && (
+                    <button
+                      type="button"
+                      className="filter-remove-chip"
+                      onClick={() => {
+                        navigateToSector(null);
+                        setBrowseAllMode(true);
+                      }}
+                    >
+                      <span>
+                        Buscando en {activeSectorDef.label} · Buscar en todos
+                      </span>
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="results-toolbar">
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <strong>
                 {loadingSearch || !searchResponse
@@ -714,6 +872,8 @@ export function SearchWorkspace() {
                       setDebouncedQuery("");
                       setFilters(INITIAL_UI_FILTERS);
                       setLocation(null);
+                      navigateToSector(null);
+                      setBrowseAllMode(true);
                     }}
                   >
                     Limpiar todo
@@ -753,6 +913,8 @@ export function SearchWorkspace() {
                 ))}
               </div>
             )}
+            </>
+          )}
         </main>
 
         {hydratedLocal && (

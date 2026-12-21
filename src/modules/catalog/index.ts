@@ -41,6 +41,16 @@ export {
 } from "./shipping";
 
 export {
+  CATALOG_SECTORS,
+  classifyProductSector,
+  getSectorBySlug,
+  isValidSectorSlug,
+  type CatalogSectorDefinition,
+  type CatalogSectorSlug,
+  type SectorClassificationInput,
+} from "./sectors";
+
+export {
   findConfidentProductMatch,
   type ProductMatchResult,
 } from "./dedup";

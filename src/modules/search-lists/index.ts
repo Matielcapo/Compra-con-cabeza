@@ -42,6 +42,7 @@ export {
   hasExcludedQualityFlag,
 } from "./group-products";
 export {
+  getCatalogSectors,
   getSearchFacets,
   getSearchSuggestions,
   searchListings,
