@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { toComparableKey } from "@/modules/catalog";
+import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
 import type { Database } from "@/modules/db";
 import {
   FTS_SPANISH_CONFIG,
@@ -1291,15 +1292,24 @@ export async function optimizeShoppingList(
     for (const line of input.items) {
       const pid = line.productId ?? referenceProductByLineId.get(line.lineId)?.id ?? null;
       const meta = pid ? prodSectorById.get(pid) : undefined;
+      const fallbackClassified =
+        meta?.sectorSlug && meta?.subcategorySlug
+          ? { sector: meta.sectorSlug, subcategory: meta.subcategorySlug }
+          : classifyProductSectorAndSubcategory({
+              title: line.query,
+              brand: meta?.brand ?? line.preferredBrand ?? null,
+            });
+      const resolvedSector = meta?.sectorSlug ?? fallbackClassified.sector ?? null;
+      const resolvedSub = meta?.subcategorySlug ?? fallbackClassified.subcategory ?? null;
       missingLineRefProducts.set(line.lineId, {
-        sectorSlug: meta?.sectorSlug ?? null,
-        subcategorySlug: meta?.subcategorySlug ?? null,
+        sectorSlug: resolvedSector,
+        subcategorySlug: resolvedSub,
         brand: meta?.brand ?? line.preferredBrand ?? null,
         presentationUnit: meta?.presentationUnit ?? null,
         quantity: meta?.quantity ?? null,
         productId: pid,
       });
-      if (meta?.sectorSlug) neededSectors.add(meta.sectorSlug);
+      if (resolvedSector) neededSectors.add(resolvedSector);
     }
 
     const enrichMerchantIds = [...storesToEnrich];
@@ -1346,7 +1356,7 @@ export async function optimizeShoppingList(
       .innerJoin(merchants, eq(listings.merchantId, merchants.id))
       .leftJoin(products, eq(listings.productId, products.id))
       .where(and(...nearbyConds))
-      .limit(1800);
+      .limit(5000);
 
     const poolByMerchant = new Map<string, NearbyCandidatePoolItem[]>();
     for (const r of rawNearbyRows) {
