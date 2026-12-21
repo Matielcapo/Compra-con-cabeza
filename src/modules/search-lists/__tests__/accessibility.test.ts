@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only, and reduced-motion exist", () => {
+  const root = process.cwd();
+  const layout = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
+  const workspace = fs.readFileSync(
+    path.join(root, "src/components/SearchWorkspace.tsx"),
+    "utf8"
+  );
+  const subGrid = fs.readFileSync(
+    path.join(root, "src/components/SubcategoryGrid.tsx"),
+    "utf8"
+  );
+  const productCard = fs.readFileSync(
+    path.join(root, "src/components/ProductCard.tsx"),
+    "utf8"
+  );
+  const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
+
+  assert.ok(layout.includes('href="#contenido-principal"'));
+  assert.ok(layout.includes("Ir al contenido principal"));
+  assert.ok(workspace.includes('id="contenido-principal"'));
+  assert.ok(workspace.includes('aria-live="polite"'));
+  assert.ok(workspace.includes('aria-current="page"'));
+  assert.ok(workspace.includes('aria-label="Ruta de navegación"'));
+  assert.ok(workspace.includes("mobile-list-fab-bar"));
+  assert.ok(subGrid.includes('aria-current="page"'));
+  assert.ok(productCard.includes("se abre en una pestaña nueva"));
+  assert.ok(css.includes(":focus-visible"));
+  assert.ok(css.includes("prefers-reduced-motion: reduce"));
+  assert.ok(css.includes("font-variant-numeric: tabular-nums"));
+  assert.ok(css.includes("--text-muted: #475569"));
+});

@@ -20,7 +20,11 @@ export function SubcategoryGrid({
       className="sector-section"
       aria-label={`Subcategorías de ${sector.label}`}
     >
-      <div className="sector-breadcrumb-bar" style={{ marginBottom: "0.75rem" }}>
+      <nav
+        className="sector-breadcrumb-bar"
+        aria-label="Ruta de navegación"
+        style={{ marginBottom: "0.75rem" }}
+      >
         <div className="sector-breadcrumb-nav">
           <button
             type="button"
@@ -32,7 +36,9 @@ export function SubcategoryGrid({
           <span aria-hidden="true" className="sector-breadcrumb-sep">
             ›
           </span>
-          <strong className="sector-breadcrumb-current">{sector.label}</strong>
+          <strong className="sector-breadcrumb-current" aria-current="page">
+            {sector.label}
+          </strong>
         </div>
 
         <button
@@ -42,7 +48,7 @@ export function SubcategoryGrid({
         >
           Ver todos los {sector.productCount.toLocaleString("es-AR")} productos
         </button>
-      </div>
+      </nav>
 
       <div className="sector-section-head">
         <div>

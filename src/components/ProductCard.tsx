@@ -383,8 +383,13 @@ export function ProductCard({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn-buy-inline btn-buy-cart"
+                        title={`Agrega directo al carrito de ${storeName}`}
                       >
                         Agregar al carrito ↗
+                        <span className="sr-only">
+                          {" "}
+                          en {storeName} (se abre en una pestaña nueva)
+                        </span>
                       </a>
                     )}
                     {safeOfferProductUrl && (
@@ -393,8 +398,13 @@ export function ProductCard({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn-buy-inline"
+                        title={`Abre la página del producto en ${storeName}`}
                       >
                         Comprar ↗
+                        <span className="sr-only">
+                          {" "}
+                          en {storeName} (se abre en una pestaña nueva)
+                        </span>
                       </a>
                     )}
                     <button

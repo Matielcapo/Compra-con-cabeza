@@ -102,6 +102,8 @@ export function SearchWorkspace() {
   );
   const [loadingSearch, setLoadingSearch] = useState(true);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetryTick, setSearchRetryTick] = useState(0);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [historyItem, setHistoryItem] = useState<SearchResultItem | null>(null);
 
   const [lists, setLists] = useState<ShoppingList[]>([]);
@@ -420,6 +422,7 @@ export function SearchWorkspace() {
     loadingSectors,
     showingSectorGrid,
     showingSubcategoryGrid,
+    searchRetryTick,
   ]);
 
   const handleClearDiagnosticFilter = (
@@ -630,17 +633,22 @@ export function SearchWorkspace() {
       unitHint: offer.product?.presentationUnit ?? null,
     });
     commitLists(next);
+    setLiveAnnouncement(`Agregado a Mi lista: ${formatProductTitle(offer.rawTitle)}`);
   };
 
   const totalResults = searchResponse?.total ?? 0;
 
   return (
     <div className="app-shell">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       <header className="top-header">
         <div>
           <h1 className="brand-title">Comparador de Precios</h1>
           <p className="brand-subtitle">
-            Armá tu lista y encontrá dónde te sale más barato en CABA y AMBA
+            Buscá o elegí un sector, sumá productos a Mi lista y compará dónde te sale más barato en CABA y AMBA.
           </p>
         </div>
         <LocationSelector location={location} onChange={setLocation} />
@@ -791,6 +799,8 @@ export function SearchWorkspace() {
         )}
 
         <main
+          id="contenido-principal"
+          tabIndex={-1}
           aria-label={
             showingSectorGrid
               ? "Sectores"
@@ -826,7 +836,10 @@ export function SearchWorkspace() {
           ) : (
             <>
               {activeSectorDef && (
-                <div className="sector-breadcrumb-bar">
+                <nav
+                  className="sector-breadcrumb-bar"
+                  aria-label="Ruta de navegación"
+                >
                   <div className="sector-breadcrumb-nav">
                     <button
                       type="button"
@@ -852,7 +865,10 @@ export function SearchWorkspace() {
                         {activeSectorDef.label}
                       </button>
                     ) : (
-                      <strong className="sector-breadcrumb-current">
+                      <strong
+                        className="sector-breadcrumb-current"
+                        aria-current="page"
+                      >
                         {activeSectorDef.label}
                       </strong>
                     )}
@@ -864,7 +880,10 @@ export function SearchWorkspace() {
                         >
                           ›
                         </span>
-                        <strong className="sector-breadcrumb-current">
+                        <strong
+                          className="sector-breadcrumb-current"
+                          aria-current="page"
+                        >
                           {activeSubcategoryDef.label}
                         </strong>
                       </>
@@ -886,7 +905,7 @@ export function SearchWorkspace() {
                       <span aria-hidden="true">×</span>
                     </button>
                   )}
-                </div>
+                </nav>
               )}
 
               {activeSectorSummary &&
@@ -931,7 +950,11 @@ export function SearchWorkspace() {
                 )}
 
               <div className="results-toolbar">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+            <div
+              style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}
+              role="status"
+              aria-live="polite"
+            >
               <strong>
                 {loadingSearch || !searchResponse
                   ? "Cargando productos..."
@@ -988,7 +1011,18 @@ export function SearchWorkspace() {
             </div>
           </div>
 
-          {searchError && <div className="error-box">{searchError}</div>}
+          {searchError && (
+            <div className="error-box" role="alert">
+              <span>{searchError}</span>{" "}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSearchRetryTick((n) => n + 1)}
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
 
           {/* Estado vacío / sin coincidencias */}
           {!loadingSearch &&
@@ -1033,7 +1067,20 @@ export function SearchWorkspace() {
                       setBrowseAllMode(true);
                     }}
                   >
-                    Limpiar todo
+                    Limpiar filtros
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => {
+                      setQueryInput("");
+                      setDebouncedQuery("");
+                      setFilters(INITIAL_UI_FILTERS);
+                      setBrowseAllMode(false);
+                      navigateSectorState(null);
+                    }}
+                  >
+                    Volver a Sectores
                   </button>
                 </div>
               </div>
@@ -1119,6 +1166,23 @@ export function SearchWorkspace() {
           />
         )}
       </div>
+
+      {hydratedLocal && activeList && activeList.items.length > 0 && (
+        <div className="mobile-list-fab-bar" role="region" aria-label="Acceso rápido a Mi lista">
+          <button
+            type="button"
+            className="btn btn-primary mobile-list-fab-btn"
+            onClick={() => {
+              void runOptimize();
+            }}
+            disabled={optLoading}
+          >
+            {optLoading
+              ? "Comparando comercios..."
+              : `Mi lista (${activeList.items.length}) · Comparar`}
+          </button>
+        </div>
+      )}
 
       <PriceHistoryModal
         item={historyItem}

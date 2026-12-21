@@ -14,7 +14,12 @@ export default function RootLayout({
 }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="es-AR">
-      <body>{children}</body>
+      <body>
+        <a href="#contenido-principal" className="skip-link">
+          Ir al contenido principal
+        </a>
+        {children}
+      </body>
     </html>
   );
 }
