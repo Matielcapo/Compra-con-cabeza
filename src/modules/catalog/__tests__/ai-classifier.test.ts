@@ -11,7 +11,7 @@ test("validateAiClassificationPayload accepts valid closed-enum pairs and null, 
   const expectedIds = ["p1", "p2", "p3", "p4", "p5"];
   const raw = JSON.stringify({
     items: [
-      { id: "p1", sector: "perfumeria-y-aseo", subcategory: "higiene-intima" },
+      { id: "p1", sector: "salud-e-higiene", subcategory: "higiene-intima" },
       { id: "p2", sector: null, subcategory: null },
       { id: "p3", sector: "almacen", subcategory: "harinas-y-premezclas" }, // sector eliminado -> inválido
       { id: "p4", sector: "harinas-y-reposteria", subcategory: "cuidado-bucal" }, // sub de otro sector -> inválido
@@ -21,7 +21,7 @@ test("validateAiClassificationPayload accepts valid closed-enum pairs and null, 
 
   const res = validateAiClassificationPayload(raw, expectedIds);
   assert.deepEqual(res.valid, [
-    { id: "p1", sector: "perfumeria-y-aseo", subcategory: "higiene-intima" },
+    { id: "p1", sector: "salud-e-higiene", subcategory: "higiene-intima" },
     { id: "p2", sector: null, subcategory: null },
   ]);
   assert.deepEqual(res.invalidIds, ["p3", "p4"]);

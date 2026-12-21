@@ -45,7 +45,7 @@ export function SectorGrid({
 
       {loading || !data ? (
         <div className="sector-grid" aria-busy="true">
-          {Array.from({ length: 20 }).map((_, idx) => (
+          {Array.from({ length: 19 }).map((_, idx) => (
             <div key={idx} className="sector-card sector-card-skeleton">
               <span className="sector-skeleton-bar" />
               <span className="sector-skeleton-art" />

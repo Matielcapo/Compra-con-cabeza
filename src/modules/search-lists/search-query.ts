@@ -3,8 +3,8 @@ import { and, asc, desc, eq, inArray, notInArray, or, sql, type SQL } from "driz
 import {
   CATALOG_SECTORS,
   classifyProductSectorAndSubcategory,
-  isValidSectorSlug,
   isValidSubcategoryForSector,
+  resolveSectorSlugAlias,
   type CatalogSectorSlug,
 } from "@/modules/catalog/sectors";
 import type { Database } from "@/modules/db";
@@ -142,9 +142,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const includeOutOfStock = Boolean(input.includeOutOfStock);
   const onlyOnlineInStock = Boolean(input.onlyOnlineInStock);
   const onlyWholesaleBulk = !onlyOnlineInStock && Boolean(input.onlyWholesaleBulk);
-  const sector: CatalogSectorSlug | null = isValidSectorSlug(input.sector)
-    ? (input.sector.trim().toLowerCase() as CatalogSectorSlug)
-    : null;
+  const sector: CatalogSectorSlug | null = resolveSectorSlugAlias(input.sector);
   const sub: string | null =
     sector && isValidSubcategoryForSector(sector, input.sub)
       ? input.sub!.trim().toLowerCase()
@@ -1400,11 +1398,9 @@ async function resolveSectorGroupKeysMap(
     if (seenGroups.has(row.groupKey)) continue;
     seenGroups.add(row.groupKey);
 
-    let sectorSlug: CatalogSectorSlug | null = isValidSectorSlug(
+    let sectorSlug: CatalogSectorSlug | null = resolveSectorSlugAlias(
       row.productSectorSlug
-    )
-      ? row.productSectorSlug
-      : null;
+    );
     let subSlug: string | null =
       sectorSlug &&
       isValidSubcategoryForSector(sectorSlug, row.productSubcategorySlug)

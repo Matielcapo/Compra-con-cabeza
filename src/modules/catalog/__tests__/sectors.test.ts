@@ -11,6 +11,7 @@ import {
   getSubcategoryBySlug,
   isValidSectorSlug,
   isValidSubcategoryForSector,
+  resolveSectorSlugAlias,
 } from "../sectors";
 
 const EXPECTED_SLUGS = [
@@ -29,21 +30,26 @@ const EXPECTED_SLUGS = [
   "aceites-y-condimentos",
   "conservas-y-enlatados",
   "limpieza-del-hogar",
-  "perfumeria-y-aseo",
-  "bebes-y-panales",
+  "salud-e-higiene",
   "mascotas",
   "bazar-y-hogar",
   "descartables-y-embalaje",
 ] as const;
 
-test("CATALOG_SECTORS defines exactly 20 sectors without 'almacen' and with unique subcategories", () => {
-  assert.equal(CATALOG_SECTORS.length, 20);
+test("CATALOG_SECTORS defines exactly 19 sectors without 'almacen' and with unique subcategories", () => {
+  assert.equal(CATALOG_SECTORS.length, 19);
   const actualSlugs = CATALOG_SECTORS.map((s) => s.slug);
   assert.deepEqual(actualSlugs, [...EXPECTED_SLUGS]);
   assert.equal(isValidSectorSlug("almacen"), false);
+  assert.equal(isValidSectorSlug("perfumeria-y-aseo"), false);
+  assert.equal(isValidSectorSlug("bebes-y-panales"), false);
+  assert.equal(resolveSectorSlugAlias("perfumeria-y-aseo"), "salud-e-higiene");
+  assert.equal(resolveSectorSlugAlias("bebes-y-panales"), "salud-e-higiene");
+  assert.equal(resolveSectorSlugAlias("salud-e-higiene"), "salud-e-higiene");
+  assert.equal(resolveSectorSlugAlias("invalido"), null);
 
   const uniqueSlugs = new Set(actualSlugs);
-  assert.equal(uniqueSlugs.size, 20);
+  assert.equal(uniqueSlugs.size, 19);
 
   CATALOG_SECTORS.forEach((sector, index) => {
     assert.equal(sector.number, String(index + 1).padStart(2, "0"));
@@ -69,7 +75,7 @@ test("CATALOG_SECTORS defines exactly 20 sectors without 'almacen' and with uniq
   assert.equal(getSectorBySlug("invalido"), null);
 });
 
-test("all 20 local SVG icons exist, are lightweight (< 6 KB), and contain no <text>, <image>, or external URLs", () => {
+test("all 19 local SVG icons exist, are lightweight (< 6 KB), and contain no <text>, <image>, or external URLs", () => {
   const sectorsDir = path.resolve(process.cwd(), "public", "sectors");
   assert.equal(fs.existsSync(sectorsDir), true);
 
@@ -102,7 +108,7 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({
       title: "Copa Menstrual Hipoalergénica Evacopa Talle 1",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "higiene-intima" }
+    { sector: "salud-e-higiene", subcategory: "higiene-intima" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({ title: "Copa Agua Fiore 400ml" }),
@@ -123,23 +129,23 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({
       title: "Pasta Dental Colgate Triple Acción 90 g",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "cuidado-bucal" }
+    { sector: "salud-e-higiene", subcategory: "cuidado-bucal" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
       title: "Crema de Enjuague Sedal Ceramidas 340 ml",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "cabello" }
+    { sector: "salud-e-higiene", subcategory: "cabello" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({ title: "Alcohol en Gel 250 ml" }),
-    { sector: "perfumeria-y-aseo", subcategory: "higiene-corporal-y-jabones" }
+    { sector: "salud-e-higiene", subcategory: "higiene-corporal-y-jabones" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
       title: "Aceite Bronceador Cocoa Beach 250 cc",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "cuidado-facial-y-solar" }
+    { sector: "salud-e-higiene", subcategory: "cuidado-facial-y-solar" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
@@ -155,7 +161,7 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({
       title: "Papel Higiénico Higienol Doble Hoja x 4",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "papel-higienico" }
+    { sector: "salud-e-higiene", subcategory: "papel-higienico" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
@@ -178,15 +184,84 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     }),
     { sector: "galletitas-y-snacks", subcategory: "galletitas-dulces" }
   );
-  assert.equal(
-    classifyProductSector({ title: "Aceite Lubricante Puma Super Gd 15w-40 1 Lt" }),
-    null
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Aceite Lubricante Puma Super Gd 15w-40 1 Lt",
+    }),
+    { sector: "bazar-y-hogar", subcategory: "automotor-y-ferreteria" }
   );
   assert.equal(
     classifyProductSector({ title: "Tabaco Red Field Vainilla 30 g" }),
     null
   );
-  assert.equal(classifyProductSector({ title: "Harina De Hueso 1kg" }), null);
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Harina De Hueso 1kg" }),
+    { sector: "bazar-y-hogar", subcategory: "jardin-y-fertilizantes" }
+  );
+
+  // Suplementos y fitness (incluye los 4 casos que antes caían en verdulería)
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Proteina Whey Star Nutrition Banana 1 Kg",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Star Nutrition Frutilla 908 g",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Espinaca 50gs Organikal",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Remolacha 50gs Organikal",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Barra Proteica ENA Chocolate 46 g",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Levadura de Cerveza en Polvo Natufarma 100 g",
+    }),
+    { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
+  );
+
+  // Nuevas subcategorías de bazar-y-hogar
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Cuaderno Universitario Rayado 80 Hojas",
+    }),
+    { sector: "bazar-y-hogar", subcategory: "libros-y-libreria" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Agua Desmineralizada 1 Lt",
+    }),
+    { sector: "bazar-y-hogar", subcategory: "automotor-y-ferreteria" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Pelota Inflable Infantil",
+    }),
+    { sector: "bazar-y-hogar", subcategory: "juguetes-y-tiempo-libre" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Toallon de Algodon 500 g",
+    }),
+    { sector: "bazar-y-hogar", subcategory: "indumentaria-y-textil" }
+  );
 
   // Casos nuevos auditados en Tanda 3 / Fase 6C
   assert.deepEqual(
@@ -199,7 +274,7 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({
       title: "Gel Dental Colgate Triple Accion 70 g",
     }),
-    { sector: "perfumeria-y-aseo", subcategory: "cuidado-bucal" }
+    { sector: "salud-e-higiene", subcategory: "cuidado-bucal" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({

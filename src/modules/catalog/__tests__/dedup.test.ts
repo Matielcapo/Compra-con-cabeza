@@ -130,13 +130,13 @@ describe("Smart Deduplication — reglas duras, normalización y juez IA", () =>
       id: "sh1",
       name: "Shampoo Sedal Hialuronico 340 ml",
       brand: "Sedal",
-      sectorSlug: "perfumeria-y-aseo",
+      sectorSlug: "salud-e-higiene",
     });
     const ac = makeProduct({
       id: "ac1",
       name: "Acondicionador Sedal Hialuronico 340 ml",
       brand: "Sedal",
-      sectorSlug: "perfumeria-y-aseo",
+      sectorSlug: "salud-e-higiene",
     });
     assert.equal(areProductsHardCompatible(sh, ac).compatible, false);
 

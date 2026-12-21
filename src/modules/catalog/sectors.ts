@@ -1,5 +1,5 @@
 /**
- * Taxonomía cerrada de 20 sectores mutuamente excluyentes + subcategorías reales
+ * Taxonomía cerrada de 19 sectores mutuamente excluyentes + subcategorías reales
  * para el comparador 100% online (sin sector ambiguo «Almacén»).
  * Fuente única de verdad compartida entre backend (`GET /api/sectors`, `GET /api/search`),
  * clasificador IA/reglas (`ai-classifier.ts`, `backfill-sectors.ts`) y frontend (`SectorGrid`, `SubcategoryGrid`, `SearchWorkspace`).
@@ -224,9 +224,9 @@ export const CATALOG_SECTORS = [
   },
   {
     number: "16",
-    slug: "perfumeria-y-aseo",
-    label: "Perfumería y Aseo",
-    iconPath: "/sectors/perfumeria-y-aseo.svg",
+    slug: "salud-e-higiene",
+    label: "Salud e Higiene",
+    iconPath: "/sectors/salud-e-higiene.svg",
     subcategories: [
       { slug: "cabello", label: "Cabello" },
       { slug: "higiene-corporal-y-jabones", label: "Higiene Corporal y Jabones" },
@@ -236,23 +236,16 @@ export const CATALOG_SECTORS = [
       { slug: "cuidado-facial-y-solar", label: "Cuidado Facial y Solar" },
       { slug: "higiene-intima", label: "Higiene Íntima" },
       { slug: "afeitado-y-depilacion", label: "Afeitado y Depilación" },
-    ],
-  },
-  {
-    number: "17",
-    slug: "bebes-y-panales",
-    label: "Bebés y Pañales",
-    iconPath: "/sectors/bebes-y-panales.svg",
-    subcategories: [
       { slug: "panales", label: "Pañales" },
       { slug: "toallitas-humedas", label: "Toallitas Húmedas" },
       { slug: "alimentacion-y-formulas", label: "Alimentación y Fórmulas" },
       { slug: "higiene-y-cuidado-bebe", label: "Higiene y Cuidado Bebé" },
       { slug: "accesorios-bebe", label: "Accesorios Bebé" },
+      { slug: "suplementos-y-fitness", label: "Suplementos, Proteínas y Dietética" },
     ],
   },
   {
-    number: "18",
+    number: "17",
     slug: "mascotas",
     label: "Mascotas",
     iconPath: "/sectors/mascotas.svg",
@@ -266,7 +259,7 @@ export const CATALOG_SECTORS = [
     ],
   },
   {
-    number: "19",
+    number: "18",
     slug: "bazar-y-hogar",
     label: "Bazar y Hogar",
     iconPath: "/sectors/bazar-y-hogar.svg",
@@ -276,10 +269,15 @@ export const CATALOG_SECTORS = [
       { slug: "conservacion-y-tuppers", label: "Conservación y Tuppers" },
       { slug: "organizacion-y-hogar", label: "Organización y Hogar" },
       { slug: "pilas-y-electricos-chicos", label: "Pilas y Eléctricos Chicos" },
+      { slug: "libros-y-libreria", label: "Libros y Librería" },
+      { slug: "jardin-y-fertilizantes", label: "Jardín y Fertilizantes" },
+      { slug: "automotor-y-ferreteria", label: "Automotor y Ferretería" },
+      { slug: "juguetes-y-tiempo-libre", label: "Juguetes y Tiempo Libre" },
+      { slug: "indumentaria-y-textil", label: "Indumentaria y Textil" },
     ],
   },
   {
-    number: "20",
+    number: "19",
     slug: "descartables-y-embalaje",
     label: "Descartables y Embalaje",
     iconPath: "/sectors/descartables-y-embalaje.svg",
@@ -315,11 +313,31 @@ const SUBCATEGORY_MAP_BY_SECTOR = new Map<
   ])
 );
 
+export const SECTOR_SLUG_ALIASES: Readonly<Record<string, CatalogSectorSlug>> = {
+  "perfumeria-y-aseo": "salud-e-higiene",
+  "bebes-y-panales": "salud-e-higiene",
+};
+
 export function isValidSectorSlug(
   value: string | null | undefined
 ): value is CatalogSectorSlug {
   if (!value) return false;
   return SECTOR_BY_SLUG.has(value.trim().toLowerCase());
+}
+
+/**
+ * Resuelve un slug de sector canónico o alias histórico (`perfumeria-y-aseo`, `bebes-y-panales`)
+ * hacia su `CatalogSectorSlug` vigente, o `null` si no existe.
+ */
+export function resolveSectorSlugAlias(
+  value: string | null | undefined
+): CatalogSectorSlug | null {
+  if (!value) return null;
+  const normalized = value.trim().toLowerCase();
+  if (SECTOR_BY_SLUG.has(normalized)) {
+    return normalized as CatalogSectorSlug;
+  }
+  return SECTOR_SLUG_ALIASES[normalized] ?? null;
 }
 
 export function getSectorBySlug(
@@ -369,7 +387,25 @@ function norm(text: string): string {
 }
 
 const EXCLUDED_NON_GROCERY_REGEX =
-  /\b(?:tabaco|cigarrillos?|papelillos?|blunt|encendedor(?:es)?|clipper|papel ocb|papel smoking|papel stamps|papel zeus|papel gizeh|papel celulosa|papel de arroz zeus|bandeja 3rayos|picador|grinder|pipa|bong|filtros? gizeh|filtros? ocb|filtros? slim|filtros? regulares|anafe|heladera|lavarropas|secarropas|televisor|smart tv|microondas|aire acondicionado|notebook|celular|smartphone|colchon|sommier|neumatico|bordeadora|taladro|amoladora|bicicleta|campera|zapatillas?|harina de hueso|tierra fertil|fertilizante|maceta|aceite lubricante|aceite de motor|aceite motor|15w 40|10w 40|5w 30|5w 40)\b/;
+  /\b(?:tabaco|cigarrillos?|papelillos?|blunt|encendedor(?:es)?|clipper|papel ocb|papel smoking|papel stamps|papel zeus|papel gizeh|papel celulosa|papel de arroz zeus|bandeja 3rayos|picador|grinder|pipa|bong|filtros? gizeh|filtros? ocb|filtros? slim|filtros? regulares|anafe|heladera|lavarropas|secarropas|televisor|smart tv|microondas|aire acondicionado|notebook|celular|smartphone|colchon|sommier|neumatico|bordeadora|taladro|amoladora|bicicleta)\b/;
+
+const SUPPLEMENTS_FITNESS_REGEX =
+  /\b(?:proteina|proteinas|whey|whey protein|star nutrition|ena sport|ena proteina|ampk|natier|natufarma|organikal|tintura madre|levadura de cerveza|barra proteica|barras proteicas|barrita proteica|suplemento dietario|multivitaminico|colageno|triptofano|creatina|bcaa|glutamina|pre entreno|pre workout|omega 3|espirulina|spirulina|clorofila|vitamina c comprimidos|vitamina d comprimidos|magnesio comprimidos|capsulas de magnesio|extracto liquido)\b/;
+
+const GARDEN_FERTILIZER_REGEX =
+  /\b(?:fertilizante|tierra fertil|sustrato|compost|humus de lombriz|harina de hueso|maceta|macetero|semillas cesped|abono|regadera|manguera de riego|pala de jardin|rastrillo|tijera de podar|jardineria)\b/;
+
+const AUTO_HARDWARE_REGEX =
+  /\b(?:aceite lubricante|aceite de motor|aceite motor|lubricante motor|15w 40|10w 40|5w 30|5w 40|20w 50|aditivo|refrigerante|liquido de frenos|agua desmineralizada|agua destilada|silicona en aerosol|silicona tablero|revividor|cera para auto|shampoo para auto|linga|cinta aisladora|cinta teflon|destornillador|pinza|martillo|llave inglesa|candado|precinto|pegamento instantaneo|la gotita|poxipol|poxiran|suprabond|wd 40|ferreteria|automotor)\b/;
+
+const BOOKS_STATIONERY_REGEX =
+  /\b(?:libro|libros|cuaderno|cuadernos|lapicera|boligrafo|marcador|resaltador|lapiz|lapices|sacapuntas|goma de borrar|carpeta escolar|repuesto escolar|block de hojas|hojas a4|resma|tijera escolar|plasticola|adhesivo escolar|corrector|regla escolar|cartuchera|agenda|post it|libreria)\b/;
+
+const TOYS_LEISURE_REGEX =
+  /\b(?:juguete|juguetes|muneca|muneco|peluche|rompecabezas|puzzle|juego de mesa|naipes|cartas espanolas|cartas poker|pelota|inflable|flotador|mancuerna|pesa|pesas|colchoneta yoga|mat yoga|banda elastica|soga de saltar|set infantil|masa para modelar|play doh|plastilina|autito|bloques para armar|lego)\b/;
+
+const APPAREL_TEXTILE_REGEX =
+  /\b(?:remera|pantalon|short|buzo|campera|medias|soquetes|calzoncillo|boxer|bombacha|corpino|corpinos|pijama|zapatillas?|ojotas?|chinelas?|pantuflas?|toalla de bano|toallon|sabana|sabanas|funda de almohada|almohada|frazada|acolchado|repasador|delantal|mantel|cortina de bano|indumentaria)\b/;
 
 const FOOD_CATEGORY_HINT_REGEX =
   /\b(?:almacen|harinas?|despensa|dietetica|bebidas?|lacteos?|quesos?|fiambres?|pastas?|arroz|golosinas?|galletitas?|snacks?|panaderia|congelados?|carniceria|verduleria|frutas?|verduras?|conservas?|aderezos?|desayuno|merienda|infusiones|yerbas?|reposteria|kiosco)\b/;
@@ -572,7 +608,13 @@ function pickSubcategory(
       if (/\b(?:insecticida|espiral|mosquito|raid|desodorante de ambiente|desodorante ambiente|aerosol ambiente|aromatizante|glade)\b/.test(t)) return "insecticidas-y-aromatizantes";
       return "pisos-y-superficies";
 
-    case "perfumeria-y-aseo":
+    case "salud-e-higiene":
+      if (SUPPLEMENTS_FITNESS_REGEX.test(t)) return "suplementos-y-fitness";
+      if (/\b(?:panal|panales|pampers|huggies|babysec|estrella baby|goodnites)\b/.test(t) && !/\b(?:adultos?|plenitud)\b/.test(t)) return "panales";
+      if (/\b(?:toallitas? humedas|toallitas? bebe)\b/.test(t)) return "toallitas-humedas";
+      if (/\b(?:leche infantil|formula infantil|nutrilon|sancor bebe|enfabebe|papilla|leche bebe)\b/.test(t)) return "alimentacion-y-formulas";
+      if (/\b(?:mamadera|chupete|mordillo|biberon)\b/.test(t)) return "accesorios-bebe";
+      if (/\b(?:oleo calcareo|aceite para bebe|aceite bebe|shampoo bebe|colonia bebe|jabon bebe|crema bebe)\b/.test(t)) return "higiene-y-cuidado-bebe";
       if (/\b(?:papel higienico)\b/.test(t)) return "papel-higienico";
       if (/\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud)\b/.test(t)) return "higiene-intima";
       if (/\b(?:pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental)\b/.test(t)) return "cuidado-bucal";
@@ -581,13 +623,6 @@ function pickSubcategory(
       if (/\b(?:prestobarba|maquina de afeitar|espuma de afeitar|crema de afeitar|after shave|depilatoria|barba)\b/.test(t)) return "afeitado-y-depilacion";
       if (/\b(?:protector solar|bronceador|crema facial|mascarilla facial|serum facial|agua micelar|desmaquillante|leche limpiadora|leche desmaquillante|crema hialuro|crema antiage|balsamo labial|quitaesmalte|esmalte)\b/.test(t)) return "cuidado-facial-y-solar";
       return "higiene-corporal-y-jabones";
-
-    case "bebes-y-panales":
-      if (/\b(?:toallitas?)\b/.test(t)) return "toallitas-humedas";
-      if (/\b(?:leche infantil|formula|nutrilon|sancor bebe|enfabebe|papilla|leche bebe)\b/.test(t)) return "alimentacion-y-formulas";
-      if (/\b(?:mamadera|chupete|mordillo|biberon)\b/.test(t)) return "accesorios-bebe";
-      if (/\b(?:shampoo|crema|colonia|oleo calcareo|aceite|jabon)\b/.test(t)) return "higiene-y-cuidado-bebe";
-      return "panales";
 
     case "mascotas":
       if (/\b(?:snack|dentastix|premio|hueso|galletit)\b/.test(t)) return "snacks-y-premios";
@@ -598,6 +633,11 @@ function pickSubcategory(
       return "alimento-perro";
 
     case "bazar-y-hogar":
+      if (GARDEN_FERTILIZER_REGEX.test(t)) return "jardin-y-fertilizantes";
+      if (AUTO_HARDWARE_REGEX.test(t)) return "automotor-y-ferreteria";
+      if (BOOKS_STATIONERY_REGEX.test(t)) return "libros-y-libreria";
+      if (TOYS_LEISURE_REGEX.test(t)) return "juguetes-y-tiempo-libre";
+      if (APPAREL_TEXTILE_REGEX.test(t)) return "indumentaria-y-textil";
       if (/\b(?:pilas?|lampara|foco|alargue|fosforos?)\b/.test(t)) return "pilas-y-electricos-chicos";
       if (/\b(?:tupper|hermetico|azucarera|frasco)\b/.test(t)) return "conservacion-y-tuppers";
       if (/\b(?:taza|tazon|vaso|copa|jarra|termo|mate|bombilla|plato|bowl|botella)\b/.test(t)) return "vajilla-y-vasos";
@@ -651,20 +691,42 @@ export function classifyProductSectorAndSubcategory(
     return finish("mascotas");
   }
 
-  // 2. Bebés y Pañales (excluye galletitas "panal", pañales para adultos y desinfectantes/limpiadores aroma bebé)
+  // 1b. Suplementos, proteínas y dietética funcional -> salud-e-higiene / suplementos-y-fitness
+  if (SUPPLEMENTS_FITNESS_REGEX.test(combinedTitleBrand)) {
+    return {
+      sector: "salud-e-higiene",
+      subcategory: "suplementos-y-fitness",
+    };
+  }
+
+  // 1c. Jardín/fertilizantes y Automotor/ferretería -> bazar-y-hogar (antes de aceites, harinas y perfumería)
+  if (GARDEN_FERTILIZER_REGEX.test(combinedTitleBrand)) {
+    return {
+      sector: "bazar-y-hogar",
+      subcategory: "jardin-y-fertilizantes",
+    };
+  }
+  if (AUTO_HARDWARE_REGEX.test(combinedTitleBrand)) {
+    return {
+      sector: "bazar-y-hogar",
+      subcategory: "automotor-y-ferreteria",
+    };
+  }
+
+  // 2. Bebés y Pañales -> salud-e-higiene (excluye galletitas "panal", pañales para adultos y desinfectantes/limpiadores aroma bebé)
   if (
     !/\b(?:galletitas?|galletas?|adultos?|plenitud|desinf|desinfectante|ayudin|poett|lavandina|limpiador|suavizante|perf\b)\b/.test(
       titleNorm
     ) &&
     BABY_REGEX.test(combinedAll)
   ) {
-    return finish("bebes-y-panales");
+    return finish("salud-e-higiene");
   }
 
   // 3. Alcohol medicinal / en gel
   if (MEDICINAL_ALCOHOL_REGEX.test(titleNorm)) {
     return {
-      sector: "perfumeria-y-aseo",
+      sector: "salud-e-higiene",
       subcategory: "higiene-corporal-y-jabones",
     };
   }
@@ -685,9 +747,12 @@ export function classifyProductSectorAndSubcategory(
     return finish("descartables-y-embalaje");
   }
 
-  // 6. Perfumería y Aseo — reglas compuestas inequívocas
-  if (PERSONAL_CARE_EXPLICIT_REGEX.test(titleNorm)) {
-    return finish("perfumeria-y-aseo");
+  // 6. Salud e Higiene — reglas compuestas inequívocas (evita capturar indumentaria/textiles "de algodón")
+  if (
+    !APPAREL_TEXTILE_REGEX.test(titleNorm) &&
+    PERSONAL_CARE_EXPLICIT_REGEX.test(titleNorm)
+  ) {
+    return finish("salud-e-higiene");
   }
 
   // 7. Limpieza del Hogar
@@ -697,10 +762,10 @@ export function classifyProductSectorAndSubcategory(
 
   // 7b. Jabón líquido/barra y desodorante personal
   if (PERSONAL_CARE_SOAP_AND_DEO_REGEX.test(titleNorm)) {
-    return finish("perfumeria-y-aseo");
+    return finish("salud-e-higiene");
   }
 
-  // 7c. Perfumería / suplementos (nunca si categoría de origen es alimentos)
+  // 7c. Perfumería / cuidado personal por categoría (nunca si categoría de origen es alimentos)
   if (
     !hasFoodCategoryHint &&
     (PERSONAL_CARE_SUPPLEMENTS_REGEX.test(titleNorm) ||
@@ -708,7 +773,7 @@ export function classifyProductSectorAndSubcategory(
         catNorm
       ))
   ) {
-    return finish("perfumeria-y-aseo");
+    return finish("salud-e-higiene");
   }
 
   // 8. Congelados
@@ -818,10 +883,13 @@ export function classifyProductSectorAndSubcategory(
     return finish("verduleria-y-fruteria");
   }
 
-  // 21. Bazar y Hogar (excluye copa menstrual)
+  // 21. Bazar y Hogar (excluye copa menstrual; incluye librería, juguetes e indumentaria)
   if (
     !/\bcopa menstrual\b/.test(titleNorm) &&
-    HOME_BAZAAR_REGEX.test(combinedTitleBrand)
+    (HOME_BAZAAR_REGEX.test(combinedTitleBrand) ||
+      BOOKS_STATIONERY_REGEX.test(combinedTitleBrand) ||
+      TOYS_LEISURE_REGEX.test(combinedTitleBrand) ||
+      APPAREL_TEXTILE_REGEX.test(combinedTitleBrand))
   ) {
     return finish("bazar-y-hogar");
   }

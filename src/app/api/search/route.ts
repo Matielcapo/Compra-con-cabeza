@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import {
-  isValidSectorSlug,
   isValidSubcategoryForSector,
+  resolveSectorSlugAlias,
   type CatalogSectorSlug,
 } from "@/modules/catalog";
 import { db } from "@/modules/db";
@@ -138,13 +138,14 @@ export async function GET(request: NextRequest) {
     const rawSector = sp.get("sector")?.trim() ?? "";
     let sector: CatalogSectorSlug | null = null;
     if (rawSector.length > 0) {
-      if (!isValidSectorSlug(rawSector)) {
+      const resolvedSector = resolveSectorSlugAlias(rawSector);
+      if (!resolvedSector) {
         return NextResponse.json(
           { error: `Sector inválido: '${rawSector}'.` },
           { status: 400 }
         );
       }
-      sector = rawSector.toLowerCase() as CatalogSectorSlug;
+      sector = resolvedSector;
     }
 
     const rawSub = sp.get("sub")?.trim() ?? "";

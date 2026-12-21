@@ -48,6 +48,8 @@ export {
   getSubcategoryBySlug,
   isValidSectorSlug,
   isValidSubcategoryForSector,
+  resolveSectorSlugAlias,
+  SECTOR_SLUG_ALIASES,
   type CatalogSectorDefinition,
   type CatalogSectorSlug,
   type CatalogSubcategoryDefinition,
