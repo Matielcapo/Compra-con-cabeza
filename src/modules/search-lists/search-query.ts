@@ -184,6 +184,8 @@ function buildWhereClause(
     eq(listings.origen, filters.appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
   ];
 
   // Solo compra online con stock confirmado y URL real de producto (no portada raíz ni null)
@@ -1191,6 +1193,7 @@ export async function getSearchFacets(
     eq(listings.merchantId, merchants.id),
     eq(listings.isActive, true),
     eq(listings.origen, appliedOrigin),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
   ];
   if (onlyOnlineInStock) {
     onlineJoinConds.push(eq(listings.availabilityStatus, "disponible"));
@@ -1216,7 +1219,13 @@ export async function getSearchFacets(
     })
     .from(merchants)
     .innerJoin(listings, and(...onlineJoinConds))
-    .where(eq(merchants.isActive, true))
+    .leftJoin(products, eq(listings.productId, products.id))
+    .where(
+      and(
+        eq(merchants.isActive, true),
+        sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`
+      )
+    )
     .groupBy(
       merchants.id,
       merchants.name,
@@ -1274,6 +1283,8 @@ export async function getSearchFacets(
     eq(listings.origen, appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
     sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`,
   ];
   if (onlyOnlineInStock) {
@@ -1342,6 +1353,8 @@ async function resolveSectorGroupKeysMap(
     eq(listings.origen, options.appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
     sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
       DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
       sql`, `

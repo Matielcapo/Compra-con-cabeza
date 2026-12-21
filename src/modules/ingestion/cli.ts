@@ -145,21 +145,31 @@ async function main(): Promise<void> {
         "Debe indicar --source-id=<uuid-valido>. Ejemplo: npm run ingestion:run-source -- --source-id=<uuid>"
       );
     }
+    const runMode = rest.includes("--price-only")
+      ? ("price_only" as const)
+      : rest.includes("--new-as-pending")
+        ? ("new_as_pending" as const)
+        : undefined;
 
     const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
-    const report = await runner.runSource(sourceId);
+    const report = await runner.runSource(sourceId, { runMode });
     console.log(JSON.stringify(report, null, 2));
     return;
   }
 
   if (command === "run-all") {
+    const runMode = rest.includes("--price-only")
+      ? ("price_only" as const)
+      : rest.includes("--new-as-pending")
+        ? ("new_as_pending" as const)
+        : undefined;
     const activeSources = await sourceRegistry.listActive();
     const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
     const reports: Array<Record<string, unknown>> = [];
 
     for (const source of activeSources) {
       try {
-        const report = await runner.runSource(source.id);
+        const report = await runner.runSource(source.id, { runMode });
         reports.push({
           ok: true,
           sourceName: source.name,

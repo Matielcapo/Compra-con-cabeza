@@ -92,6 +92,91 @@ interface ValidatedListingPayload {
   readonly rawData: Record<string, unknown>;
 }
 
+export type IngestionRunMode = "default" | "price_only" | "new_as_pending";
+
+export function resolveIngestionRunMode(
+  explicitMode?: IngestionRunMode
+): IngestionRunMode {
+  if (explicitMode) return explicitMode;
+  const envVal = (process.env.INGEST_MODE ?? "").trim().toLowerCase();
+  if (envVal === "price_only" || envVal === "price-only") return "price_only";
+  if (envVal === "new_as_pending" || envVal === "new-as-pending") {
+    return "new_as_pending";
+  }
+  return "default";
+}
+
+export type ListingPersistenceAction =
+  | { readonly action: "skip_new" }
+  | { readonly action: "insert_pending" }
+  | { readonly action: "insert_default" }
+  | { readonly action: "update_locked_price"; readonly recordHistory: boolean }
+  | { readonly action: "update_full"; readonly recordHistory: boolean }
+  | { readonly action: "refresh_observed_at" }
+  | { readonly action: "touch_only" };
+
+export function planListingPersistenceAction(
+  existing: {
+    readonly productId: string | null;
+    readonly rawTitle: string;
+    readonly merchantBranchId: string | null;
+    readonly sourceUrl: string | null;
+    readonly unitPrice: string;
+    readonly currency: string;
+    readonly verificacion: VerificationStatus;
+    readonly availabilityStatus: AvailabilityStatus;
+    readonly observedAt: Date;
+    readonly mappingLocked: boolean;
+    readonly productLockedByMaster: boolean;
+  } | null,
+  incoming: {
+    readonly productId: string | null;
+    readonly rawTitle: string;
+    readonly merchantBranchId: string | null;
+    readonly sourceUrl: string | null;
+    readonly unitPrice: string;
+    readonly currency: string;
+    readonly verificacion: VerificationStatus;
+    readonly availabilityStatus: AvailabilityStatus;
+    readonly observedAt: Date;
+  },
+  runMode: IngestionRunMode = "default"
+): ListingPersistenceAction {
+  if (!existing) {
+    if (runMode === "price_only") return { action: "skip_new" };
+    if (runMode === "new_as_pending") return { action: "insert_pending" };
+    return { action: "insert_default" };
+  }
+
+  const historyChanged = shouldRecordPriceHistoryOnUpdate(existing, incoming);
+  const isLocked = existing.mappingLocked || existing.productLockedByMaster;
+
+  if (isLocked) {
+    if (historyChanged) {
+      return { action: "update_locked_price", recordHistory: true };
+    }
+    if (existing.observedAt.getTime() !== incoming.observedAt.getTime()) {
+      return { action: "refresh_observed_at" };
+    }
+    return { action: "touch_only" };
+  }
+
+  const coreOrMetaChanged =
+    historyChanged ||
+    existing.rawTitle !== incoming.rawTitle ||
+    existing.productId !== incoming.productId ||
+    existing.merchantBranchId !== incoming.merchantBranchId ||
+    existing.sourceUrl !== incoming.sourceUrl;
+
+  if (coreOrMetaChanged) {
+    return { action: "update_full", recordHistory: historyChanged };
+  }
+  if (existing.observedAt.getTime() !== incoming.observedAt.getTime()) {
+    return { action: "refresh_observed_at" };
+  }
+  return { action: "touch_only" };
+}
+
 interface ExistingListingRow {
   readonly id: string;
   readonly merchantId: string;
@@ -105,6 +190,10 @@ interface ExistingListingRow {
   readonly verificacion: VerificationStatus;
   readonly availabilityStatus: AvailabilityStatus;
   readonly observedAt: Date;
+  readonly mappingStatus: string;
+  readonly mappingLocked: boolean;
+  readonly productLockedByMaster: boolean;
+  readonly productImageUrl: string | null;
 }
 
 interface PreparedListingWork {
@@ -115,6 +204,7 @@ interface PreparedListingWork {
   readonly merchantBranchId: string | null;
   readonly productId: string | null;
   readonly existing: ExistingListingRow | null;
+  readonly insertAsPending?: boolean;
 }
 
 function chunkArray<T>(items: readonly T[], size: number): T[][] {
@@ -279,7 +369,11 @@ export class IngestionRunner {
    */
   public async runSource(
     sourceId: string,
-    options?: { readonly abortSignal?: AbortSignal; readonly cursor?: string | null }
+    options?: {
+      readonly abortSignal?: AbortSignal;
+      readonly cursor?: string | null;
+      readonly runMode?: IngestionRunMode;
+    }
   ): Promise<IngestionRunReport> {
     const source = await this.sourceRegistry.getById(sourceId);
     if (!source) {
@@ -352,7 +446,9 @@ export class IngestionRunner {
       cursor: options?.cursor ?? null,
     });
 
-    return this.persistBatch(batch, startedAt);
+    return this.persistBatch(batch, startedAt, {
+      runMode: options?.runMode,
+    });
   }
 
   /**
@@ -360,8 +456,10 @@ export class IngestionRunner {
    */
   public async persistBatch(
     batch: IngestionBatch,
-    startedAt: Date = new Date()
+    startedAt: Date = new Date(),
+    options?: { readonly runMode?: IngestionRunMode }
   ): Promise<IngestionRunReport> {
+    const runMode = resolveIngestionRunMode(options?.runMode);
     if (!isValidOrigin(batch.origen)) {
       throw new Error(
         `El lote de ingesta no declara un 'origen' válido (${String(batch.origen)}).`
@@ -781,7 +879,8 @@ export class IngestionRunner {
       }
 
       const missingGtins = uniqueGtins.filter((g) => !productIdByGtin.has(g));
-      if (missingGtins.length > 0) {
+      // En modos `price_only` / `new_as_pending` el Catálogo Maestro controla la creación de `products`
+      if (missingGtins.length > 0 && runMode === "default") {
         const newProductPayloads = missingGtins.map((gtin) => {
           const sample = gtinSampleMap.get(gtin)!;
           const candidate = buildNormalizedProductCandidate({
@@ -850,11 +949,51 @@ export class IngestionRunner {
           verificacion: listings.verificacion,
           availabilityStatus: listings.availabilityStatus,
           observedAt: listings.observedAt,
+          mappingStatus: listings.mappingStatus,
+          mappingLocked: listings.mappingLocked,
         })
         .from(listings)
         .where(eq(listings.sourceId, batch.sourceId));
 
-      for (const row of existingListingRows) {
+      const existingProductIds = [
+        ...new Set(
+          existingListingRows
+            .map((r) => r.productId)
+            .filter((id): id is string => typeof id === "string" && id.length > 0)
+        ),
+      ];
+      const productLockInfo = new Map<
+        string,
+        { readonly lockedByMaster: boolean; readonly imageUrl: string | null }
+      >();
+      for (const pidChunk of chunkArray(existingProductIds, GTIN_QUERY_CHUNK_SIZE)) {
+        const prodRows = await this.executor
+          .select({
+            id: products.id,
+            lockedByMaster: products.lockedByMaster,
+            imageUrl: products.imageUrl,
+          })
+          .from(products)
+          .where(inArray(products.id, pidChunk));
+        for (const pr of prodRows) {
+          productLockInfo.set(pr.id, {
+            lockedByMaster: Boolean(pr.lockedByMaster),
+            imageUrl: pr.imageUrl ?? null,
+          });
+        }
+      }
+
+      for (const rawRow of existingListingRows) {
+        const lockInfo = rawRow.productId
+          ? productLockInfo.get(rawRow.productId)
+          : undefined;
+        const row: ExistingListingRow = {
+          ...rawRow,
+          mappingStatus: rawRow.mappingStatus ?? "auto",
+          mappingLocked: Boolean(rawRow.mappingLocked),
+          productLockedByMaster: lockInfo?.lockedByMaster ?? false,
+          productImageUrl: lockInfo?.imageUrl ?? null,
+        };
         if (row.externalId) {
           existingByMerchantExt.set(`${row.merchantId}::${row.externalId}`, row);
         }
@@ -868,6 +1007,8 @@ export class IngestionRunner {
     const ftsMatchCache = new Map<string, string | null>();
     const toInsert: PreparedListingWork[] = [];
     const toUpdateFull: PreparedListingWork[] = [];
+    const toUpdateLockedPrice: PreparedListingWork[] = [];
+    const productImageBackfill = new Map<string, string>();
     const toRefreshObservedAtByIso = new Map<
       string,
       { readonly observedAt: Date; readonly ids: string[] }
@@ -877,24 +1018,39 @@ export class IngestionRunner {
     for (const entry of validatedEntries) {
       const { data, merchantId, rawListing, index } = entry;
       try {
-        let productId: string | null = null;
-        if (data.gtin) {
-          productId = productIdByGtin.get(data.gtin) ?? null;
-        } else {
-          const candidate = buildNormalizedProductCandidate({
-            rawTitle: data.rawTitle,
-            brand: data.brand,
-          });
-          const cacheKey = `${candidate.normalizedKey}|${candidate.brand ?? ""}|${candidate.presentationUnit ?? ""}|${candidate.quantity ?? ""}`;
-          if (ftsMatchCache.has(cacheKey)) {
-            productId = ftsMatchCache.get(cacheKey) ?? null;
-          } else {
-            const productMatch = await findConfidentProductMatch(
-              this.executor,
-              candidate
-            );
-            productId = productMatch?.productId ?? null;
-            ftsMatchCache.set(cacheKey, productId);
+        const existing =
+          (data.externalId
+            ? existingByMerchantExt.get(`${merchantId}::${data.externalId}`)
+            : undefined) ??
+          (!data.externalId && data.sourceUrl
+            ? existingByMerchantUrl.get(`${merchantId}::${data.sourceUrl}`)
+            : undefined) ??
+          null;
+
+        const isExistingLocked = Boolean(
+          existing && (existing.mappingLocked || existing.productLockedByMaster)
+        );
+
+        let productId: string | null = existing?.productId ?? null;
+        if (!isExistingLocked && !(runMode === "new_as_pending" && !existing)) {
+          if (data.gtin) {
+            productId = productIdByGtin.get(data.gtin) ?? null;
+          } else if (runMode === "default") {
+            const candidate = buildNormalizedProductCandidate({
+              rawTitle: data.rawTitle,
+              brand: data.brand,
+            });
+            const cacheKey = `${candidate.normalizedKey}|${candidate.brand ?? ""}|${candidate.presentationUnit ?? ""}|${candidate.quantity ?? ""}`;
+            if (ftsMatchCache.has(cacheKey)) {
+              productId = ftsMatchCache.get(cacheKey) ?? null;
+            } else {
+              const productMatch = await findConfidentProductMatch(
+                this.executor,
+                candidate
+              );
+              productId = productMatch?.productId ?? null;
+              ftsMatchCache.set(cacheKey, productId);
+            }
           }
         }
 
@@ -906,14 +1062,32 @@ export class IngestionRunner {
           firstBranchIdByMerchantId.get(merchantId) ??
           null;
 
-        const existing =
-          (data.externalId
-            ? existingByMerchantExt.get(`${merchantId}::${data.externalId}`)
-            : undefined) ??
-          (!data.externalId && data.sourceUrl
-            ? existingByMerchantUrl.get(`${merchantId}::${data.sourceUrl}`)
-            : undefined) ??
-          null;
+        // Backfill no destructivo de image_url en producto bloqueado si estaba NULL
+        if (
+          existing &&
+          existing.productId &&
+          !existing.productImageUrl &&
+          data.imageUrl &&
+          !productImageBackfill.has(existing.productId)
+        ) {
+          productImageBackfill.set(existing.productId, data.imageUrl);
+        }
+
+        const decision = planListingPersistenceAction(
+          existing,
+          {
+            productId,
+            rawTitle: data.rawTitle,
+            merchantBranchId,
+            sourceUrl: data.sourceUrl,
+            unitPrice: data.unitPrice,
+            currency: data.currency,
+            verificacion: data.verificacion,
+            availabilityStatus: data.availabilityStatus,
+            observedAt: data.observedAt,
+          },
+          runMode
+        );
 
         const work: PreparedListingWork = {
           index,
@@ -921,36 +1095,40 @@ export class IngestionRunner {
           data,
           merchantId,
           merchantBranchId,
-          productId,
+          productId:
+            decision.action === "insert_pending"
+              ? null
+              : isExistingLocked
+                ? existing!.productId
+                : productId,
           existing,
+          insertAsPending: decision.action === "insert_pending",
         };
 
-        if (!existing) {
+        if (decision.action === "skip_new") {
+          listingsSkipped += 1;
+        } else if (
+          decision.action === "insert_default" ||
+          decision.action === "insert_pending"
+        ) {
           toInsert.push(work);
-        } else {
-          const coreOrMetaChanged =
-            shouldRecordPriceHistoryOnUpdate(existing, data) ||
-            existing.rawTitle !== data.rawTitle ||
-            existing.productId !== productId ||
-            existing.merchantBranchId !== merchantBranchId ||
-            existing.sourceUrl !== data.sourceUrl;
-
-          if (coreOrMetaChanged) {
-            toUpdateFull.push(work);
-          } else if (existing.observedAt.getTime() !== data.observedAt.getTime()) {
-            const isoKey = data.observedAt.toISOString();
-            const bucket = toRefreshObservedAtByIso.get(isoKey);
-            if (bucket) {
-              bucket.ids.push(existing.id);
-            } else {
-              toRefreshObservedAtByIso.set(isoKey, {
-                observedAt: data.observedAt,
-                ids: [existing.id],
-              });
-            }
+        } else if (decision.action === "update_locked_price") {
+          toUpdateLockedPrice.push(work);
+        } else if (decision.action === "update_full") {
+          toUpdateFull.push(work);
+        } else if (decision.action === "refresh_observed_at") {
+          const isoKey = data.observedAt.toISOString();
+          const bucket = toRefreshObservedAtByIso.get(isoKey);
+          if (bucket) {
+            bucket.ids.push(existing!.id);
           } else {
-            toTouchOnlyIds.push(existing.id);
+            toRefreshObservedAtByIso.set(isoKey, {
+              observedAt: data.observedAt,
+              ids: [existing!.id],
+            });
           }
+        } else {
+          toTouchOnlyIds.push(existing!.id);
         }
       } catch (error: unknown) {
         listingsFailed += 1;
@@ -1057,6 +1235,8 @@ export class IngestionRunner {
               observedAt: w.data.observedAt,
               fetchedAt: batch.fetchedAt,
               isActive: true,
+              mappingStatus: w.insertAsPending ? "pendiente" : "auto",
+              mappingLocked: false,
             }))
           )
           .returning({ id: listings.id });
@@ -1101,6 +1281,8 @@ export class IngestionRunner {
                 observedAt: work.data.observedAt,
                 fetchedAt: batch.fetchedAt,
                 isActive: true,
+                mappingStatus: work.insertAsPending ? "pendiente" : "auto",
+                mappingLocked: false,
               })
               .returning({ id: listings.id });
 
@@ -1199,6 +1381,55 @@ export class IngestionRunner {
           reason: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+
+    // 7B-Lock. Actualizar SOLO precio/stock/fechas en publicaciones bloqueadas por Catálogo Maestro
+    for (const work of toUpdateLockedPrice) {
+      const existing = work.existing!;
+      try {
+        await this.executor
+          .update(listings)
+          .set({
+            unitPrice: work.data.unitPrice,
+            currency: work.data.currency,
+            verificacion: work.data.verificacion,
+            availabilityStatus: work.data.availabilityStatus,
+            observedAt: work.data.observedAt,
+            fetchedAt: batch.fetchedAt,
+            isActive: true,
+            updatedAt: now,
+          })
+          .where(eq(listings.id, existing.id));
+
+        listingsUpdated += 1;
+
+        pendingHistoryRows.push({
+          listingId: existing.id,
+          productId: existing.productId,
+          sourceId: batch.sourceId,
+          price: work.data.unitPrice,
+          currency: work.data.currency,
+          origen: work.data.origen,
+          verificacion: work.data.verificacion,
+          recordedAt: work.data.observedAt,
+        });
+      } catch (error: unknown) {
+        listingsFailed += 1;
+        errors.push({
+          entity: "listing",
+          index: work.index,
+          externalRef: work.data.externalId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    // Backfill no destructivo de `products.image_url` si estaba NULL
+    for (const [prodId, imgUrl] of productImageBackfill.entries()) {
+      await this.executor
+        .update(products)
+        .set({ imageUrl: imgUrl, updatedAt: now })
+        .where(and(eq(products.id, prodId), sql`${products.imageUrl} IS NULL`));
     }
 
     // 7C. Refrescar observedAt y fetchedAt en bloque cuando precio/stock/verificación no cambiaron

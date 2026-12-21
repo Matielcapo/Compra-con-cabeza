@@ -164,6 +164,8 @@ function buildFilterWhereClauses(
     eq(listings.origen, appliedOrigin),
     eq(listings.isActive, true),
     eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
     // Excluir por defecto publicaciones con anomalías confirmadas (sin borrar ni alterar montos en DB)
     sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
       DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
@@ -1317,6 +1319,8 @@ export async function optimizeShoppingList(
       eq(listings.origen, appliedOrigin),
       eq(listings.isActive, true),
       eq(listings.availabilityStatus, "disponible"),
+      sql`${listings.mappingStatus} <> 'ignorado'`,
+      sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
       inArray(listings.merchantId, enrichMerchantIds),
       sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`,
       sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(

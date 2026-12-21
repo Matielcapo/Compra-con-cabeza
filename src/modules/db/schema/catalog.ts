@@ -1,5 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   jsonb,
@@ -28,6 +29,10 @@ export const products = pgTable(
     subcategorySlug: text("subcategory_slug"),
     classificationSource: text("classification_source"),
     classifiedAt: timestamp("classified_at", { withTimezone: true }),
+    masterSku: text("master_sku"),
+    catalogStatus: text("catalog_status").notNull().default("borrador"),
+    lockedByMaster: boolean("locked_by_master").notNull().default(false),
+    curatedAt: timestamp("curated_at", { withTimezone: true }),
     imageUrl: text("image_url"),
     productType: text("product_type"),
     brand: text("brand"),
@@ -61,9 +66,17 @@ export const products = pgTable(
     index("idx_products_brand").on(table.brand),
     index("idx_products_product_type").on(table.productType),
     index("idx_products_search_vector_gin").using("gin", table.searchVector),
+    uniqueIndex("uq_products_master_sku")
+      .on(table.masterSku)
+      .where(sql`${table.masterSku} IS NOT NULL`),
+    index("idx_products_catalog_status").on(table.catalogStatus),
     check(
       "chk_products_quantity_positive",
       sql`${table.quantity} IS NULL OR ${table.quantity} > 0`
+    ),
+    check(
+      "chk_products_catalog_status",
+      sql`${table.catalogStatus} IN ('borrador', 'curado', 'ignorado')`
     ),
   ]
 );

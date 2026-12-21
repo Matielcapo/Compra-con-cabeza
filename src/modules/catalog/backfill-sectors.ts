@@ -28,7 +28,7 @@ async function main() {
     .innerJoin(merchants, eq(listings.merchantId, merchants.id))
     .innerJoin(sources, eq(listings.sourceId, sources.id))
     .where(
-      sql`${listings.origen} = 'real' AND ${sources.sourceType} <> 'sepa_mayoristas_zip'`
+      sql`${listings.origen} = 'real' AND ${sources.sourceType} <> 'sepa_mayoristas_zip' AND ${products.lockedByMaster} = false AND ${products.catalogStatus} NOT IN ('curado', 'ignorado')`
     );
 
   const bestByProduct = new Map<
@@ -116,6 +116,8 @@ async function main() {
           .where(
             and(
               inArray(products.id, chunk),
+              eq(products.lockedByMaster, false),
+              sql`${products.catalogStatus} NOT IN ('curado', 'ignorado')`,
               sql`COALESCE(${products.classificationSource}, '') NOT IN ('manual', 'ai')`
             )
           );

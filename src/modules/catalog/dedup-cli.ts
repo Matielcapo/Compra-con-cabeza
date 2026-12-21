@@ -55,6 +55,10 @@ async function main() {
       AND s.source_type <> 'sepa_mayoristas_zip'
       AND l.source_url ~ '^https?://[^/]+/.+'
       AND p.sector_slug IS NOT NULL
+      AND p.locked_by_master = false
+      AND p.catalog_status NOT IN ('curado', 'ignorado')
+      AND l.mapping_locked = false
+      AND l.mapping_status <> 'ignorado'
     GROUP BY p.id, p.name, p.brand, p.sector_slug, p.attributes
   `);
 
@@ -130,7 +134,7 @@ async function main() {
       });
 
       await queryRaw(
-        `UPDATE listings SET product_id = $2, updated_at = now() WHERE product_id = $1`,
+        `UPDATE listings SET product_id = $2, updated_at = now() WHERE product_id = $1 AND mapping_locked = false`,
         [duplicate.id, canonical.id]
       );
       appliedCount += 1;

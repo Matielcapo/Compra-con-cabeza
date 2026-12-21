@@ -33,16 +33,22 @@ function parseArgs(argv: readonly string[]): {
   readonly dryRun: boolean;
   readonly skipIngestion: boolean;
   readonly staleHours: number;
+  readonly runMode?: "price_only" | "new_as_pending";
 } {
   let dryRun = false;
   let skipIngestion = false;
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
+  let runMode: "price_only" | "new_as_pending" | undefined;
 
   for (const arg of argv) {
     if (arg === "--dry-run") {
       dryRun = true;
     } else if (arg === "--skip-ingestion") {
       skipIngestion = true;
+    } else if (arg === "--price-only") {
+      runMode = "price_only";
+    } else if (arg === "--new-as-pending") {
+      runMode = "new_as_pending";
     } else if (arg.startsWith("--hours=")) {
       const parsed = Number(arg.slice("--hours=".length));
       if (Number.isFinite(parsed) && parsed > 0) {
@@ -51,7 +57,7 @@ function parseArgs(argv: readonly string[]): {
     }
   }
 
-  return { dryRun, skipIngestion, staleHours };
+  return { dryRun, skipIngestion, staleHours, runMode };
 }
 
 async function main(): Promise<void> {
@@ -75,7 +81,9 @@ async function main(): Promise<void> {
     for (const source of activeSources) {
       const t0 = Date.now();
       try {
-        const report = await runner.runSource(source.id);
+        const report = await runner.runSource(source.id, {
+          runMode: args.runMode,
+        });
         sourceLogs.push({
           sourceId: source.id,
           sourceName: source.name,

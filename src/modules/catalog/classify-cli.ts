@@ -72,7 +72,10 @@ async function main() {
         eq(listings.isActive, true),
         eq(listings.availabilityStatus, "disponible"),
         eq(sources.status, "activo"),
-        sql`${sources.sourceType} <> 'sepa_mayoristas_zip'`
+        sql`${sources.sourceType} <> 'sepa_mayoristas_zip'`,
+        eq(products.lockedByMaster, false),
+        sql`${products.catalogStatus} NOT IN ('curado', 'ignorado')`,
+        sql`COALESCE(${products.classificationSource}, '') <> 'manual'`
       )
     );
 
@@ -172,6 +175,8 @@ async function main() {
           .where(
             and(
               eq(products.id, item.id),
+              eq(products.lockedByMaster, false),
+              sql`${products.catalogStatus} NOT IN ('curado', 'ignorado')`,
               sql`COALESCE(${products.classificationSource}, '') <> 'manual'`
             )
           );

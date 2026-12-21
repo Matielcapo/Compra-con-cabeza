@@ -28,6 +28,8 @@
     "catalog:classify": "tsx src/modules/catalog/classify-cli.ts",
     "catalog:dedup": "tsx src/modules/catalog/dedup-cli.ts",
     "catalog:backfill-images": "tsx src/modules/catalog/backfill-images.ts",
+    "catalog:export-master": "tsx src/modules/catalog/master-export-cli.ts",
+    "catalog:import-master": "tsx src/modules/catalog/master-import-cli.ts",
     "store:probe": "tsx src/modules/ingestion/store-probe-cli.ts"
   },
   "dependencies": {

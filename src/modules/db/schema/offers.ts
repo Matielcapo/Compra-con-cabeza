@@ -46,6 +46,8 @@ export const listings = pgTable(
     productId: uuid("product_id").references(() => products.id, {
       onDelete: "set null",
     }),
+    mappingStatus: text("mapping_status").notNull().default("auto"),
+    mappingLocked: boolean("mapping_locked").notNull().default(false),
     externalId: text("external_id"),
     rawTitle: text("raw_title").notNull(),
     rawDescription: text("raw_description"),
@@ -91,7 +93,14 @@ export const listings = pgTable(
     index("idx_listings_availability_status").on(table.availabilityStatus),
     index("idx_listings_observed_at").on(table.observedAt),
     index("idx_listings_search_vector_gin").using("gin", table.searchVector),
+    index("idx_listings_mapping_pending")
+      .on(table.mappingStatus)
+      .where(sql`${table.mappingStatus} = 'pendiente'`),
     check("chk_listings_unit_price_non_negative", sql`${table.unitPrice} >= 0`),
+    check(
+      "chk_listings_mapping_status",
+      sql`${table.mappingStatus} IN ('auto', 'curado', 'pendiente', 'ignorado')`
+    ),
   ]
 );
 
