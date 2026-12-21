@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { sanitizeExternalUrl } from "../external-links";
+
 test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only, and reduced-motion exist", () => {
   const root = process.cwd();
   const layout = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
@@ -16,6 +18,10 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   );
   const productCard = fs.readFileSync(
     path.join(root, "src/components/ProductCard.tsx"),
+    "utf8"
+  );
+  const optPanel = fs.readFileSync(
+    path.join(root, "src/components/OptimizationPanel.tsx"),
     "utf8"
   );
   const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
@@ -33,4 +39,24 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.ok(css.includes("prefers-reduced-motion: reduce"));
   assert.ok(css.includes("font-variant-numeric: tabular-nums"));
   assert.ok(css.includes("--text-muted: #475569"));
+
+  // Mini preview de imagen segura y sin CLS en ProductCard + copy 100% online en OptimizationPanel
+  assert.ok(productCard.includes('loading="lazy"'));
+  assert.ok(productCard.includes('decoding="async"'));
+  assert.ok(productCard.includes('referrerPolicy="no-referrer"'));
+  assert.ok(productCard.includes('alt=""'));
+  assert.ok(productCard.includes("setImageFailed(true)"));
+  assert.equal(optPanel.includes("Retiro en local"), false);
+  assert.equal(optPanel.includes("Retiro a consultar"), false);
+});
+
+test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {
+  assert.equal(
+    sanitizeExternalUrl("https://carrefourar.vtexassets.com/arquivos/ids/1234/img.jpg"),
+    "https://carrefourar.vtexassets.com/arquivos/ids/1234/img.jpg"
+  );
+  assert.equal(sanitizeExternalUrl("javascript:alert(1)"), null);
+  assert.equal(sanitizeExternalUrl("data:image/svg+xml;base64,PHN2Zz4="), null);
+  assert.equal(sanitizeExternalUrl(""), null);
+  assert.equal(sanitizeExternalUrl(null), null);
 });

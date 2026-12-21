@@ -748,6 +748,7 @@ export async function searchListings(
       productCategory: products.category,
       productPresentationUnit: products.presentationUnit,
       productQuantity: products.quantity,
+      productImageUrl: products.imageUrl,
       distanceMeters: distanceExpr,
     })
     .from(listings)
@@ -961,6 +962,7 @@ export async function searchListings(
             category: row.productCategory,
             presentationUnit: row.productPresentationUnit,
             quantity: row.productQuantity,
+            imageUrl: row.productImageUrl ?? null,
           }
         : null,
       brand,

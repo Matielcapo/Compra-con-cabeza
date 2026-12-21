@@ -391,7 +391,7 @@ const DISPOSABLES_REGEX =
   /\b(?:servilletas?|rollo de cocina|rollo cocina|papel de cocina|papel cocina|papel aluminio|papel manteca|film adherente|film pvc|bolsas? de residuos?|bolsas? residuos?|bolsa consorcio|bolsa arranque|vasos? descartables?|platos? descartables?|cubiertos? descartables?|bandejas? descartables?|cinta de embalar|cinta embalar|escarbadientes|palillos|sorbetes?|guantes descartables?|filtros? de cafe|filtro de cafe)\b/;
 
 const PERSONAL_CARE_EXPLICIT_REGEX =
-  /\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud|papel higienico|pasta dental|crema dental|dentifrico|cepillo dental|enjuague bucal|hilo dental|shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|mascarilla facial|crema facial|crema corporal|crema hidratante|crema nutritiva|crema antiage|crema para manos|crema manos|crema de manos|crema de afeitar|crema depilatoria|crema hialuro|protector solar|bronceador|leche corporal|leche limpiadora|leche desmaquillante|leche reafirmante|leche ultra reafirmante|leche solar|leche hidratante|aceite corporal|aceite bronceador|aceite esencial|aceite capilar|aceite para cabello|aceite para barba|aceite de jojoba|aceite de rosa mosqueta|aceite de ricino|sales? de bano|sal de bano|esponja de bano|esponja vegetal|esponja corporal|esponja exfoliante|esponja marina|jabon de tocador|jabon tocador|jabon liquido manos|jabon liquido para manos|jabon para manos|jabon liquido corporal|jabon corporal|jabon de glicerina|jabon glicerina|jabon cremoso|jabon facial|jabon antibacterial|gel de ducha|desodorante corporal|desodorante aerosol|desodorante roll on|desodorante barra|antitranspirante|agua micelar|desmaquillante|quitaesmalte|esmalte de unas|prestobarba|maquina de afeitar|espuma de afeitar|after shave|algodon|hisopos?|cotonetes?|repelente|perfume|colonia|body splash|serum facial|balsamo labial|talco|higiene personal|cosmetica)\b/;
+  /\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud|papel higienico|pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental|shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|mascarilla facial|crema facial|crema corporal|crema hidratante|crema nutritiva|crema antiage|crema para manos|crema manos|crema de manos|crema de afeitar|crema depilatoria|crema hialuro|protector solar|bronceador|leche corporal|leche limpiadora|leche desmaquillante|leche reafirmante|leche ultra reafirmante|leche solar|leche hidratante|aceite corporal|aceite bronceador|aceite esencial|aceite capilar|aceite para cabello|aceite para barba|aceite de jojoba|aceite de rosa mosqueta|aceite de ricino|sales? de bano|sal de bano|esponja de bano|esponja vegetal|esponja corporal|esponja exfoliante|esponja marina|jabon de tocador|jabon tocador|jabon liquido manos|jabon liquido para manos|jabon para manos|jabon liquido corporal|jabon corporal|jabon de glicerina|jabon glicerina|jabon cremoso|jabon facial|jabon antibacterial|gel de ducha|desodorante corporal|desodorante aerosol|desodorante roll on|desodorante barra|antitranspirante|agua micelar|desmaquillante|quitaesmalte|esmalte de unas|prestobarba|maquina de afeitar|espuma de afeitar|after shave|algodon|hisopos?|cotonetes?|repelente|perfume|colonia|body splash|serum facial|balsamo labial|talco|higiene personal|cosmetica)\b/;
 
 const CLEANING_REGEX =
   /\b(?:lavandina|detergente|lavavajilla|jabon liquido para ropa|jabon liquido ropa|jabon para la ropa|jabon en polvo|jabon polvo|jabon ropa|jabon blanco|jabon en pan|jabon pan|jabon platos|jabon baja espuma|jabon para diluir|suavizante|quitamanchas|desinfectante|limpiador|limpiavidrios|desodorante de ambiente|desodorante ambiente|aerosol ambiente|aromatizante|glade|insecticida|espiral|tableta mosquito|raid|lysoform|ayudin|procenex|poett|cif|magistral|skip|ariel|downy|vivere|comfort|blem|esponja de cocina|esponja cocina|esponja de acero|esponja acero|esponja fibra|esponja doble uso|esponja abrasiva|esponja limpieza|esponja|escoba|secador de piso|trapo de piso|trapo piso|rejilla|balde|mopa|lustramuebles|cera para piso|destapacanerias|pastilla inodoro|canasta inodoro|guantes de limpieza|virulana|lana de acero|desengrasante|antisarro|cloro)\b/;
@@ -419,7 +419,7 @@ const NOT_CHEESE_DELI_REGEX =
   /\b(?:sabor queso|sabor jamon|sabor panceta|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
 
 const DAIRY_EGGS_REGEX =
-  /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|crema de leche|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
+  /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
 
 const MEAT_POULTRY_REGEX =
   /\b(?:pollo fresco|pechuga de pollo|pata muslo|suprema de pollo|milanesa de pollo|carne vacuna|asado|vacio|bife|nalga|peceto|cuadril|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|carne picada|chorizo fresco|morcilla|filet de merluza|merluza|salmon rosado|pescado fresco|pollo entero)\b/;
@@ -440,10 +440,10 @@ const BAKERY_REGEX =
   /\b(?:pan lactal|pan de molde|pan integral|pan salvado|pan blanco|pan hamburguesa|pan pancho|mignon|baguette|figazza|flautita|grisines|marineras|tostadas?|tostaditas|bizcochuelo|budin|magdalena|madalena|muffin|medialuna|factura|croissant|torta|tartaleta|pionono|pan dulce|rosca|pasteleria|panificado|prepizza|chipa|pan pita|pan arabe|fajitas?|tortillas? de trigo|rapiditas)\b/;
 
 const BREAKFAST_REGEX =
-  /\b(?:cafe|nescafe|dolca|arlistan|cabrales|la virginia|capsulas? de cafe|te verde|te rojo|te negro|te de|te en hebras|te clasico|te boldo|te manzanilla|te tilo|hojas de te|infusion|infusiones|tisana|hierbas para|mate cocido|yerba|taragui|playadito|cbse|rosamonte|amanda|cruz de malta|mananita|canarias|cacao|nesquik|toddy|chocolatada en polvo|mermelada|dulce de leche|dulce de batata|dulce de membrillo|miel|jalea|mantequilla de mani|pasta de mani|cereales?|copos de maiz|avena|granola|muesli)\b/;
+  /\b(?:cafe|nescafe|dolca|arlistan|cabrales|la virginia|capsulas? de cafe|te verde|te rojo|te negro|te de|te en hebras|te clasico|te boldo|te manzanilla|te tilo|te check|boldo|hojas de te|infusion|infusiones|tisana|hierbas para|mate cocido|yerba|taragui|playadito|cbse|rosamonte|amanda|cruz de malta|mananita|canarias|cacao|nesquik|toddy|chocolatada en polvo|mermelada|dulce de leche|dulce de batata|dulce de membrillo|miel|jalea|mantequilla de mani|pasta de mani|cereales?|copos de maiz|avena|granola|muesli)\b/;
 
 const PRODUCE_REGEX =
-  /\b(?:manzana roja|manzana verde|banana|naranja ombligo|mandarina|limon fresco|pera|uva|frutilla|palta|tomate redondo|papa negra|papa blanca|papa cepillada|batata|cebolla|ajo fresco|zanahoria|lechuga|espinaca|acelga|zapallo|calabaza|zapallito|berenjena|morron rojo|morron verde|pepino|brocoli|coliflor|rucula|radicheta|perejil|cebolla de verdeo|ensalada|verdura|fruta fresca|espinaca deshidratada)\b/;
+  /\b(?:manzana roja|manzana verde|banana|naranja ombligo|mandarina|limon fresco|pera|uva|frutilla|palta|tomate redondo|tomate cherry|tomate perita fresco|papa negra|papa blanca|papa cepillada|batata|cebolla|ajo fresco|zanahoria|lechuga|espinaca|acelga|zapallo|calabaza|zapallito|berenjena|morron rojo|morron verde|pepino|brocoli|coliflor|rucula|radicheta|perejil|cebolla de verdeo|ensalada|verdura|fruta fresca|espinaca deshidratada)\b/;
 
 const HOME_BAZAAR_REGEX =
   /\b(?:taza|tazon|vaso|copa|jarra|termo|mate|bombilla|tupper|hermetico|bowl|plato|cubiertos?|cuchillo|tenedor|cuchara|azucarera|olla|sarten|cacerola|pava|fuente|molde|tabla de picar|colador|rallador|abrelatas|sacacorchos|vela|velas|sahumerio|difusor|percha|broche|pilas?|lampara|foco|alargue|cesto|canasto|organizador|botella deportiva|botella termica|fosforos?|bazar)\b/;
@@ -478,7 +478,7 @@ function pickSubcategory(
     case "lacteos-y-huevos":
       if (/\b(?:bebida de|bebida vegetal|ades)\b/.test(t)) return "bebidas-vegetales";
       if (/\b(?:yogur|yogurt|actimel)\b/.test(t)) return "yogures";
-      if (/\b(?:manteca|margarina|crema de leche|ghee)\b/.test(t)) return "manteca-crema-y-margarina";
+      if (/\b(?:manteca|margarina|crema de leche|crema para batir|crema chantilly|ghee)\b/.test(t)) return "manteca-crema-y-margarina";
       if (/\b(?:huevos?|maple|clara de huevo)\b/.test(t)) return "huevos";
       if (/\b(?:postre lacteo|serenito|danette|danonino)\b/.test(t)) return "postres-lacteos";
       return "leches";
@@ -518,6 +518,7 @@ function pickSubcategory(
 
     case "desayuno-y-merienda":
       if (/\b(?:yerba|taragui|playadito|cbse|rosamonte|amanda|cruz de malta|mananita|canarias)\b/.test(t)) return "yerba-mate";
+      if (/\b(?:te|mate cocido|saquitos?|manzanilla|boldo|tilo|infusion|infusiones|tisana)\b/.test(t) && !/\bcafe\b/.test(t)) return "te-e-infusiones";
       if (/\b(?:cafe|nescafe|dolca|arlistan|cabrales|la virginia)\b/.test(t)) return "cafe";
       if (/\b(?:cacao|nesquik|toddy|chocolatada)\b/.test(t)) return "cacao-y-chocolatadas";
       if (/\b(?:mermelada|dulce de leche|dulce de batata|dulce de membrillo|miel|jalea|mantequilla de mani|pasta de mani)\b/.test(t)) return "mermeladas-miel-y-dulce";
@@ -569,7 +570,7 @@ function pickSubcategory(
     case "perfumeria-y-aseo":
       if (/\b(?:papel higienico)\b/.test(t)) return "papel-higienico";
       if (/\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud)\b/.test(t)) return "higiene-intima";
-      if (/\b(?:pasta dental|crema dental|dentifrico|cepillo dental|enjuague bucal|hilo dental)\b/.test(t)) return "cuidado-bucal";
+      if (/\b(?:pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental)\b/.test(t)) return "cuidado-bucal";
       if (/\b(?:shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|aceite capilar|aceite para cabello)\b/.test(t)) return "cabello";
       if (/\b(?:desodorante|antitranspirante)\b/.test(t)) return "desodorantes";
       if (/\b(?:prestobarba|maquina de afeitar|espuma de afeitar|crema de afeitar|after shave|depilatoria|barba)\b/.test(t)) return "afeitado-y-depilacion";

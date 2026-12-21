@@ -194,8 +194,22 @@ export async function classifyBatchWithAi(
   const baseBackoffMs = Math.max(10, options.baseBackoffMs ?? 1000);
   const timeoutMs = options.timeoutMs ?? 45_000;
   const systemPrompt = buildClassifierSystemPrompt();
-  const userContent = JSON.stringify({ items: batch });
+
+  // Mapear UUIDs largos a índices cortos ("0", "1", ...) para reducir ~35-40% de tokens por lote
+  const shortToRealId = new Map<string, string>();
+  const compactItems = batch.map((b, idx) => {
+    const shortId = String(idx);
+    shortToRealId.set(shortId, b.id);
+    return {
+      id: shortId,
+      title: b.title,
+      ...(b.brand ? { brand: b.brand } : {}),
+      ...(b.rawCategory ? { rawCategory: b.rawCategory } : {}),
+    };
+  });
+  const userContent = JSON.stringify({ items: compactItems });
   const expectedIds = batch.map((b) => b.id);
+  const expectedShortIds = compactItems.map((b) => b.id);
 
   let attempts = 0;
   let lastError = "";
@@ -311,7 +325,25 @@ export async function classifyBatchWithAi(
           typeof json.eval_count === "number" ? json.eval_count : 0;
       }
 
-      const validation = validateAiClassificationPayload(content, expectedIds);
+      const shortValidation = validateAiClassificationPayload(
+        content,
+        expectedShortIds
+      );
+      const validation: AiBatchValidationResult =
+        shortValidation.valid.length > 0
+          ? {
+              valid: shortValidation.valid.map((item) => ({
+                ...item,
+                id: shortToRealId.get(item.id) ?? item.id,
+              })),
+              invalidIds: shortValidation.invalidIds.map(
+                (id) => shortToRealId.get(id) ?? id
+              ),
+              missingIds: shortValidation.missingIds.map(
+                (id) => shortToRealId.get(id) ?? id
+              ),
+            }
+          : validateAiClassificationPayload(content, expectedIds);
       return {
         validation,
         attempts,

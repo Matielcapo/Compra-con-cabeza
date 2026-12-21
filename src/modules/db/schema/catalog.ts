@@ -28,6 +28,7 @@ export const products = pgTable(
     subcategorySlug: text("subcategory_slug"),
     classificationSource: text("classification_source"),
     classifiedAt: timestamp("classified_at", { withTimezone: true }),
+    imageUrl: text("image_url"),
     productType: text("product_type"),
     brand: text("brand"),
     presentationUnit: text("presentation_unit"),
@@ -100,5 +101,32 @@ export const productRelations = pgTable(
       "chk_product_relations_not_self",
       sql`${table.productId} <> ${table.relatedProductId}`
     ),
+  ]
+);
+
+/**
+ * Auditoría reversible de fusiones de productos duplicados (`0004_images_and_dedup.sql`).
+ */
+export const productMergeLog = pgTable(
+  "product_merge_log",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    mergedProductId: uuid("merged_product_id").notNull(),
+    canonicalProductId: uuid("canonical_product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    method: text("method").notNull(),
+    snapshotJsonb: jsonb("snapshot_jsonb")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_product_merge_log_canonical").on(table.canonicalProductId),
+    index("idx_product_merge_log_merged").on(table.mergedProductId),
   ]
 );

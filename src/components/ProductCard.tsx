@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import type {
   SearchProductGroup,
   SearchResultItem,
@@ -36,6 +38,8 @@ export function ProductCard({
   onAddProductToList,
   onOpenHistory,
 }: ProductCardProps) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const safeImageUrl = !imageFailed ? sanitizeExternalUrl(group.imageUrl) : null;
   const displayTitle = formatProductTitle(group.title);
   const displayBrand = formatBrandName(group.brand);
   const minNum = Number(group.minPrice);
@@ -165,14 +169,15 @@ export function ProductCard({
         </div>
       </div>
 
-      {/* Desplegable discreto de precios por comercio (colapsado por defecto) */}
-      <details className="product-offers-details">
-        <summary>
-          Ver precios por comercio
-          {hasRange
-            ? ` (${formatArs(group.minPrice, group.currency)} a ${formatArs(group.maxPrice, group.currency)})`
-            : ""}
-        </summary>
+      {/* Pie de tarjeta: desplegable de precios por comercio + mini preview discreta a la derecha */}
+      <div className="product-card-footer-row">
+        <details className="product-offers-details">
+          <summary>
+            Ver precios por comercio
+            {hasRange
+              ? ` (${formatArs(group.minPrice, group.currency)} a ${formatArs(group.maxPrice, group.currency)})`
+              : ""}
+          </summary>
 
         <div className="product-offers-list">
           {group.offers.map((offer) => {
@@ -426,7 +431,25 @@ export function ProductCard({
             );
           })}
         </div>
-      </details>
+        </details>
+
+        {safeImageUrl && (
+          <div className="product-thumb-wrap" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={safeImageUrl}
+              alt=""
+              width={56}
+              height={56}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="product-thumb-img"
+              onError={() => setImageFailed(true)}
+            />
+          </div>
+        )}
+      </div>
     </article>
   );
 }

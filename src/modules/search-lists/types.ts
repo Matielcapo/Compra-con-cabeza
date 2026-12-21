@@ -144,6 +144,7 @@ export interface SearchResultItem {
     readonly category: string | null;
     readonly presentationUnit: string | null;
     readonly quantity: string | null;
+    readonly imageUrl?: string | null;
   } | null;
   readonly brand: string | null;
   readonly qualityFlags?: readonly string[];
@@ -156,6 +157,7 @@ export interface SearchProductGroup {
   readonly productId: string | null;
   readonly title: string;
   readonly brand: string | null;
+  readonly imageUrl?: string | null;
   readonly presentationUnit: string | null;
   readonly quantity: string | null;
   readonly merchantCount: number;

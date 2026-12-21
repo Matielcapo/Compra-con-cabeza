@@ -187,4 +187,55 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     null
   );
   assert.equal(classifyProductSector({ title: "Harina De Hueso 1kg" }), null);
+
+  // Casos nuevos auditados en Tanda 3 / Fase 6C
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Leche Uat Descremada La Serenisima Liviana 1 L",
+    }),
+    { sector: "lacteos-y-huevos", subcategory: "leches" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Gel Dental Colgate Triple Accion 70 g",
+    }),
+    { sector: "perfumeria-y-aseo", subcategory: "cuidado-bucal" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Crema para Batir La Serenisima Chantilly 200 ml",
+    }),
+    { sector: "lacteos-y-huevos", subcategory: "manteca-crema-y-margarina" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Tomate Cherry Bandeja 250 g",
+    }),
+    { sector: "verduleria-y-fruteria", subcategory: "verduras-y-hortalizas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Te Boldo La Virginia 25 Saquitos",
+    }),
+    { sector: "desayuno-y-merienda", subcategory: "te-e-infusiones" }
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Ropa Blanca Ayudin Bebe 1 L",
+      rawCategories: ["Limpieza", "Lavado"],
+    }),
+    "limpieza-del-hogar"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Limpiador Liquido Poett Seda-Bebe 900 ml",
+    }),
+    "limpieza-del-hogar"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Papas Fritas Lays Miel y Mostaza 134 g",
+    }),
+    "galletitas-y-snacks"
+  );
 });

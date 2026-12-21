@@ -385,7 +385,7 @@ export function formatShippingBadge(shipping: {
   }
 
   return {
-    label: isPickup ? "Retiro a consultar" : "Envío a consultar",
+    label: "Envío a consultar",
     tone: "neutral",
   };
 }

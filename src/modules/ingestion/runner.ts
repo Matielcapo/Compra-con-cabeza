@@ -82,6 +82,7 @@ interface ValidatedListingPayload {
   readonly brand: string | null;
   readonly gtin: string | null;
   readonly sourceUrl: string | null;
+  readonly imageUrl: string | null;
   readonly unitPrice: string;
   readonly currency: string;
   readonly origen: DataOrigin;
@@ -220,6 +221,11 @@ function validateListingRecord(
     asNonEmptyString(record.brand) ?? asNonEmptyString(rawData.brand);
   const gtin = normalizeGtin(record.gtin ?? rawData.gtin);
 
+  const rawImageUrl =
+    asNonEmptyString(record.imageUrl) ?? asNonEmptyString(rawData.imageUrl);
+  const imageUrl =
+    rawImageUrl && /^https?:\/\//i.test(rawImageUrl) ? rawImageUrl : null;
+
   return {
     valid: true,
     data: {
@@ -230,6 +236,7 @@ function validateListingRecord(
       brand,
       gtin,
       sourceUrl: record.sourceUrl?.trim() || null,
+      imageUrl,
       unitPrice,
       currency,
       origen: record.origen,
@@ -802,6 +809,7 @@ export class IngestionRunner {
               classifiedAt: new Date(),
               presentationUnit: candidate.presentationUnit,
               quantity: candidate.quantity,
+              imageUrl: sample.imageUrl,
               attributes: { gtin },
             },
           };

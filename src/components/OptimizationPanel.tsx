@@ -546,7 +546,7 @@ export function OptimizationPanel({
             }
           >
             <option value="envio">Con envío</option>
-            <option value="retiro_en_local">Retiro en local</option>
+            <option value="retiro_en_local">Compra online (solo productos)</option>
           </select>
 
           <label className="opt-cov-control">

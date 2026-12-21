@@ -62,6 +62,7 @@ interface VtexSkuItem {
   readonly name?: string;
   readonly nameComplete?: string;
   readonly ean?: string;
+  readonly images?: ReadonlyArray<{ readonly imageUrl?: string }>;
   readonly sellers?: readonly VtexSeller[];
 }
 
@@ -342,6 +343,10 @@ export class VtexCatalogApiAdapter
             const categories = normalizeVtexCategories(entry.categories);
             const productUrl = asNonEmptyString(entry.link);
             if (!productUrl || !/^https?:\/\//i.test(productUrl)) continue;
+            const rawImg = Array.isArray(sku.images)
+              ? asNonEmptyString(sku.images[0]?.imageUrl)
+              : null;
+            const imageUrl = rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
 
             const externalId = itemId ?? entry.productId ?? productUrl;
             const dedupKey = `${merchant.externalRef}::${externalId}`;
@@ -355,6 +360,7 @@ export class VtexCatalogApiAdapter
               rawTitle,
               rawDescription: null,
               sourceUrl: productUrl,
+              imageUrl,
               unitPrice,
               currency: "ARS",
               origen: cfg.origen,

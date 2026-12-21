@@ -92,6 +92,30 @@ export function extractJsonLdBlocksFromHtml(html: string): unknown[] {
   return blocks;
 }
 
+function extractImageUrlFromJsonLd(rawImage: unknown): string | null {
+  if (!rawImage) return null;
+  if (typeof rawImage === "string") {
+    const t = rawImage.trim();
+    if (/^https?:\/\//i.test(t)) return t;
+    if (t.startsWith("//")) return `https:${t}`;
+    return null;
+  }
+  if (Array.isArray(rawImage)) {
+    for (const item of rawImage) {
+      const url = extractImageUrlFromJsonLd(item);
+      if (url) return url;
+    }
+    return null;
+  }
+  if (isPlainObject(rawImage)) {
+    return (
+      extractImageUrlFromJsonLd(rawImage.url) ??
+      extractImageUrlFromJsonLd(rawImage.contentUrl)
+    );
+  }
+  return null;
+}
+
 function flattenJsonLdNodes(root: unknown): Record<string, unknown>[] {
   const nodes: Record<string, unknown>[] = [];
   const visit = (item: unknown): void => {
@@ -438,6 +462,7 @@ export class SchemaOrgJsonLdAdapter
       const rawProductDesc = asNonEmptyString(node.description);
       const productDesc = rawProductDesc ? decodeHtmlEntities(rawProductDesc) : null;
       const productUrl = asNonEmptyString(node.url) ?? cfg.sourceUrl ?? cfg.url ?? null;
+      const productImageUrl = extractImageUrlFromJsonLd(node.image);
       const rawBrand = isPlainObject(node.brand)
         ? asNonEmptyString(node.brand.name)
         : asNonEmptyString(node.brand);
@@ -521,6 +546,7 @@ export class SchemaOrgJsonLdAdapter
           brand,
           gtin,
           sourceUrl: offerUrl,
+          imageUrl: productImageUrl,
           unitPrice,
           currency,
           origen: cfg.origen,

@@ -29,6 +29,13 @@
       "when": 1797886000000,
       "tag": "0003_subcategories_and_ai_classification",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797892000000,
+      "tag": "0004_images_and_dedup",
+      "breakpoints": true
     }
   ]
 }

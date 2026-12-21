@@ -1,3 +1,4 @@
+import { sanitizeExternalUrl } from "./external-links";
 import type {
   ComparableUnitPrice,
   SearchProductGroup,
@@ -158,11 +159,17 @@ export function groupSearchItemsByProduct(
       offers.find((o) => Boolean(o.brand))?.brand ??
       null;
 
+    const rawImageUrl =
+      offers.find((o) => Boolean(o.product?.imageUrl))?.product?.imageUrl ??
+      null;
+    const imageUrl = sanitizeExternalUrl(rawImageUrl);
+
     groups.push({
       groupId: groupKey,
       productId: firstWithProduct?.id ?? null,
       title: representativeTitle,
       brand,
+      imageUrl,
       presentationUnit: firstWithProduct?.presentationUnit ?? null,
       quantity: firstWithProduct?.quantity ?? null,
       merchantCount,

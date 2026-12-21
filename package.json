@@ -26,6 +26,8 @@
     "sync:daily": "tsx src/modules/ingestion/daily-sync.ts",
     "catalog:backfill-sectors": "tsx src/modules/catalog/backfill-sectors.ts",
     "catalog:classify": "tsx src/modules/catalog/classify-cli.ts",
+    "catalog:dedup": "tsx src/modules/catalog/dedup-cli.ts",
+    "catalog:backfill-images": "tsx src/modules/catalog/backfill-images.ts",
     "store:probe": "tsx src/modules/ingestion/store-probe-cli.ts"
   },
   "dependencies": {

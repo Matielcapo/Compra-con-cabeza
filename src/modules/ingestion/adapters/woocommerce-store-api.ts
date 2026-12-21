@@ -63,6 +63,10 @@ interface WooStoreProduct {
   readonly permalink?: string;
   readonly is_in_stock?: boolean;
   readonly prices?: WooStoreProductPrice;
+  readonly images?: ReadonlyArray<{
+    readonly src?: string;
+    readonly thumbnail?: string;
+  }>;
   readonly categories?: ReadonlyArray<{ readonly name?: string }>;
   readonly brands?: ReadonlyArray<{ readonly name?: string }>;
   readonly attributes?: ReadonlyArray<{
@@ -336,6 +340,12 @@ export class WooCommerceStoreApiAdapter
             ? stripBasicHtmlTags(rawItem.short_description).slice(0, 400)
             : null;
 
+        const rawImg = Array.isArray(rawItem.images)
+          ? asNonEmptyString(rawItem.images[0]?.thumbnail) ??
+            asNonEmptyString(rawItem.images[0]?.src)
+          : null;
+        const imageUrl = rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
+
         listings.push({
           externalId,
           merchantExternalRef: merchantRef,
@@ -344,6 +354,7 @@ export class WooCommerceStoreApiAdapter
           rawTitle: cleanedTitle,
           rawDescription: shortDesc,
           sourceUrl: asNonEmptyString(rawItem.permalink),
+          imageUrl,
           unitPrice,
           currency,
           origen: cfg.origen,

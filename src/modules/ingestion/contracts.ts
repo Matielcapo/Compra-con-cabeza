@@ -136,6 +136,7 @@ export interface RawListingRecord {
   readonly rawTitle: string;
   readonly rawDescription?: string | null;
   readonly sourceUrl?: string | null;
+  readonly imageUrl?: string | null;
   readonly unitPrice: string;
   readonly currency?: string;
   readonly origen: DataOrigin;
