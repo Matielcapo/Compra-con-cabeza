@@ -65,6 +65,8 @@ export interface SearchQueryInput {
   readonly onlyWholesaleBulk?: boolean;
   /** Sector canónico opcional (uno de los 20 slugs de `CATALOG_SECTORS`). */
   readonly sector?: CatalogSectorSlug | null;
+  /** Subcategoría canónica opcional dentro del sector indicado. */
+  readonly sub?: string | null;
   /** Por defecto siempre `'real'`. Nunca mezcla `'prueba'` con `'real'`. */
   readonly origen?: DataOrigin;
   readonly limit?: number;
@@ -182,6 +184,12 @@ export interface EmptySearchDiagnostic {
   readonly reason: string;
 }
 
+export interface CatalogSubcategorySummary {
+  readonly slug: string;
+  readonly label: string;
+  readonly productCount: number;
+}
+
 export interface CatalogSectorSummary {
   readonly number: string;
   readonly slug: CatalogSectorSlug;
@@ -189,6 +197,7 @@ export interface CatalogSectorSummary {
   readonly iconPath: string;
   readonly productCount: number;
   readonly enabled: boolean;
+  readonly subcategories: readonly CatalogSubcategorySummary[];
 }
 
 export interface SectorsResponse {

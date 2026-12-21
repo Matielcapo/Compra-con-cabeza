@@ -43,11 +43,17 @@ export {
 export {
   CATALOG_SECTORS,
   classifyProductSector,
+  classifyProductSectorAndSubcategory,
   getSectorBySlug,
+  getSubcategoryBySlug,
   isValidSectorSlug,
+  isValidSubcategoryForSector,
   type CatalogSectorDefinition,
   type CatalogSectorSlug,
+  type CatalogSubcategoryDefinition,
+  type ClassificationSource,
   type SectorClassificationInput,
+  type SectorClassificationResult,
 } from "./sectors";
 
 export {

@@ -1521,3 +1521,97 @@ textarea {
   font-size: 0.82rem;
   margin-top: 0.55rem;
 }
+
+/* Nivel 2: Subcategorías (compactas, neutras, sin pared de productos) */
+.subcategory-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 767px) {
+  .subcategory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+.subcategory-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.78rem 0.9rem;
+  min-height: 54px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.subcategory-card:hover {
+  border-color: var(--accent);
+  background: #fafcfb;
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.07);
+}
+
+.subcategory-card-all {
+  background: #faf8f4;
+  border-style: dashed;
+}
+
+.subcategory-card-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Nivel 3: Tira horizontal scrolleable de chips de subcategorías hermanas */
+.subcategory-chips-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow-x: auto;
+  max-width: 100%;
+  padding: 0.15rem 0 0.55rem;
+  margin-bottom: 0.45rem;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.subcategory-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.34rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.subcategory-chip:hover {
+  border-color: var(--accent);
+}
+
+.subcategory-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.subcategory-chip-count {
+  font-size: 0.72rem;
+  opacity: 0.8;
+}

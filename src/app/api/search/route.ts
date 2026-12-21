@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isValidSectorSlug, type CatalogSectorSlug } from "@/modules/catalog";
+import {
+  isValidSectorSlug,
+  isValidSubcategoryForSector,
+  type CatalogSectorSlug,
+} from "@/modules/catalog";
 import { db } from "@/modules/db";
 import { MAX_RADIUS_KM, MIN_RADIUS_KM, validateGeoRadius } from "@/modules/geo-shipping";
 import {
@@ -143,6 +147,29 @@ export async function GET(request: NextRequest) {
       sector = rawSector.toLowerCase() as CatalogSectorSlug;
     }
 
+    const rawSub = sp.get("sub")?.trim() ?? "";
+    let sub: string | null = null;
+    if (rawSub.length > 0) {
+      if (!sector) {
+        return NextResponse.json(
+          {
+            error:
+              "Para filtrar por subcategoría ('sub') debe indicar también un 'sector' válido.",
+          },
+          { status: 400 }
+        );
+      }
+      if (!isValidSubcategoryForSector(sector, rawSub)) {
+        return NextResponse.json(
+          {
+            error: `Subcategoría inválida '${rawSub}' para el sector '${sector}'.`,
+          },
+          { status: 400 }
+        );
+      }
+      sub = rawSub.toLowerCase();
+    }
+
     const limit = parseOptionalNumberParam(sp, "limit") ?? undefined;
     const offset = parseOptionalNumberParam(sp, "offset") ?? undefined;
     const origen = resolveRequestedOrigin(sp);
@@ -166,6 +193,7 @@ export async function GET(request: NextRequest) {
       onlyOnlineInStock,
       onlyWholesaleBulk,
       sector,
+      sub,
       origen,
       limit,
       offset,

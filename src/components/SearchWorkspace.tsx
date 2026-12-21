@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   getSectorBySlug,
+  getSubcategoryBySlug,
   isValidSectorSlug,
+  isValidSubcategoryForSector,
   type CatalogSectorSlug,
 } from "@/modules/catalog/sectors";
 import type { DeliveryModality } from "@/modules/db/schema/enums";
@@ -56,6 +58,7 @@ import { OptimizationPanel } from "./OptimizationPanel";
 import { PriceHistoryModal } from "./PriceHistoryModal";
 import { ProductCard } from "./ProductCard";
 import { SectorGrid } from "./SectorGrid";
+import { SubcategoryGrid } from "./SubcategoryGrid";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const SUGGESTIONS_DEBOUNCE_MS = 160;
@@ -89,6 +92,10 @@ export function SearchWorkspace() {
   const [activeSector, setActiveSector] = useState<CatalogSectorSlug | null>(
     null
   );
+  const [activeSubcategory, setActiveSubcategory] = useState<string | null>(
+    null
+  );
+  const [sectorShowAll, setSectorShowAll] = useState(false);
   const [browseAllMode, setBrowseAllMode] = useState(false);
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(
     null
@@ -166,36 +173,69 @@ export function SearchWorkspace() {
     void saveBudgetConfigToIndexedDb(nextBudget);
   }, []);
 
-  // 2. Sincronizar ?sector=<slug> con la URL y el botón Atrás/Adelante
+  // 2. Sincronizar ?sector=<slug>&sub=<subSlug>&all=1 con la URL y el botón Atrás/Adelante
   useEffect(() => {
-    const readSectorFromUrl = () => {
-      const param = new URLSearchParams(window.location.search).get("sector");
-      if (isValidSectorSlug(param)) {
-        setActiveSector(param);
+    const readNavFromUrl = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const sectorParam = sp.get("sector");
+      const subParam = sp.get("sub");
+      const allParam = sp.get("all");
+      if (isValidSectorSlug(sectorParam)) {
+        setActiveSector(sectorParam);
         setBrowseAllMode(false);
+        if (isValidSubcategoryForSector(sectorParam, subParam)) {
+          setActiveSubcategory(subParam!.trim().toLowerCase());
+          setSectorShowAll(false);
+        } else {
+          setActiveSubcategory(null);
+          setSectorShowAll(allParam === "1");
+        }
       } else {
         setActiveSector(null);
+        setActiveSubcategory(null);
+        setSectorShowAll(false);
       }
     };
 
-    readSectorFromUrl();
-    window.addEventListener("popstate", readSectorFromUrl);
-    return () => window.removeEventListener("popstate", readSectorFromUrl);
+    readNavFromUrl();
+    window.addEventListener("popstate", readNavFromUrl);
+    return () => window.removeEventListener("popstate", readNavFromUrl);
   }, []);
 
-  const navigateToSector = useCallback((slug: CatalogSectorSlug | null) => {
-    setActiveSector(slug);
-    if (slug) {
-      setBrowseAllMode(false);
-    }
-    const url = new URL(window.location.href);
-    if (slug) {
-      url.searchParams.set("sector", slug);
-    } else {
-      url.searchParams.delete("sector");
-    }
-    window.history.pushState({}, "", url.toString());
-  }, []);
+  const navigateSectorState = useCallback(
+    (
+      slug: CatalogSectorSlug | null,
+      subSlug: string | null = null,
+      showAll = false
+    ) => {
+      setActiveSector(slug);
+      setActiveSubcategory(slug ? subSlug : null);
+      setSectorShowAll(Boolean(slug && !subSlug && showAll));
+      if (slug) {
+        setBrowseAllMode(false);
+      }
+      const url = new URL(window.location.href);
+      if (slug) {
+        url.searchParams.set("sector", slug);
+        if (subSlug) {
+          url.searchParams.set("sub", subSlug);
+          url.searchParams.delete("all");
+        } else if (showAll) {
+          url.searchParams.delete("sub");
+          url.searchParams.set("all", "1");
+        } else {
+          url.searchParams.delete("sub");
+          url.searchParams.delete("all");
+        }
+      } else {
+        url.searchParams.delete("sector");
+        url.searchParams.delete("sub");
+        url.searchParams.delete("all");
+      }
+      window.history.pushState({}, "", url.toString());
+    },
+    []
+  );
 
   // 2b. Cargar comercios, rubros, marcas y sectores disponibles
   useEffect(() => {
@@ -265,10 +305,34 @@ export function SearchWorkspace() {
   const showingSectorGrid =
     !activeSector && !browseAllMode && debouncedQuery.length === 0;
   const activeSectorDef = activeSector ? getSectorBySlug(activeSector) : null;
+  const activeSectorSummary = activeSector
+    ? sectorsData?.sectors.find((s) => s.slug === activeSector) ?? null
+    : null;
+  const activeSubcategoryDef =
+    activeSector && activeSubcategory
+      ? getSubcategoryBySlug(activeSector, activeSubcategory)
+      : null;
+
+  const hasSubcategoryStep = Boolean(
+    activeSectorSummary &&
+      activeSectorSummary.productCount > 12 &&
+      activeSectorSummary.subcategories.length >= 2
+  );
+  const showingSubcategoryGrid = Boolean(
+    activeSector &&
+      !activeSubcategory &&
+      !sectorShowAll &&
+      debouncedQuery.length === 0 &&
+      hasSubcategoryStep
+  );
+  const hidingFiltersColumn = showingSectorGrid || showingSubcategoryGrid;
 
   // 5. Consulta principal `/api/search` con AbortController
   useEffect(() => {
-    if (showingSectorGrid) {
+    if (showingSectorGrid || showingSubcategoryGrid) {
+      return;
+    }
+    if (activeSector && loadingSectors && !activeSubcategory && !sectorShowAll) {
       return;
     }
     const controller = new AbortController();
@@ -277,6 +341,7 @@ export function SearchWorkspace() {
     const params = new URLSearchParams();
     if (debouncedQuery.length > 0) params.set("q", debouncedQuery);
     if (activeSector) params.set("sector", activeSector);
+    if (activeSector && activeSubcategory) params.set("sub", activeSubcategory);
     if (filters.merchantIds.length > 0) {
       params.set("merchantIds", filters.merchantIds.join(","));
     }
@@ -350,7 +415,11 @@ export function SearchWorkspace() {
     viewMode,
     location,
     activeSector,
+    activeSubcategory,
+    sectorShowAll,
+    loadingSectors,
     showingSectorGrid,
+    showingSubcategoryGrid,
   ]);
 
   const handleClearDiagnosticFilter = (
@@ -649,7 +718,7 @@ export function SearchWorkspace() {
               setQueryInput("");
               setDebouncedQuery("");
               setBrowseAllMode(false);
-              navigateToSector(null);
+              navigateSectorState(null);
             }}
           >
             Sectores
@@ -657,10 +726,10 @@ export function SearchWorkspace() {
           <button
             type="button"
             role="tab"
-            aria-selected={!showingSectorGrid}
-            className={`browse-tab-btn ${!showingSectorGrid ? "active" : ""}`}
+            aria-selected={!showingSectorGrid && !showingSubcategoryGrid}
+            className={`browse-tab-btn ${!showingSectorGrid && !showingSubcategoryGrid ? "active" : ""}`}
             onClick={() => {
-              navigateToSector(null);
+              navigateSectorState(null);
               setBrowseAllMode(true);
             }}
           >
@@ -703,12 +772,12 @@ export function SearchWorkspace() {
 
       <div
         className={
-          showingSectorGrid
+          hidingFiltersColumn
             ? "workspace-grid workspace-grid-sectors"
             : "workspace-grid"
         }
       >
-        {!showingSectorGrid && (
+        {!hidingFiltersColumn && (
           <FiltersPanel
             filters={filters}
             facets={facets}
@@ -721,15 +790,37 @@ export function SearchWorkspace() {
           />
         )}
 
-        <main aria-label={showingSectorGrid ? "Sectores" : "Resultados"}>
+        <main
+          aria-label={
+            showingSectorGrid
+              ? "Sectores"
+              : showingSubcategoryGrid
+                ? "Subcategorías"
+                : "Resultados"
+          }
+        >
           {showingSectorGrid ? (
             <SectorGrid
               data={sectorsData}
               loading={loadingSectors}
-              onSelectSector={(slug) => navigateToSector(slug)}
+              onSelectSector={(slug) => navigateSectorState(slug)}
               onShowAllProducts={() => {
-                navigateToSector(null);
+                navigateSectorState(null);
                 setBrowseAllMode(true);
+              }}
+            />
+          ) : showingSubcategoryGrid && activeSectorSummary ? (
+            <SubcategoryGrid
+              sector={activeSectorSummary}
+              onSelectSubcategory={(subSlug) =>
+                navigateSectorState(activeSectorSummary.slug, subSlug, false)
+              }
+              onViewAllInSector={() =>
+                navigateSectorState(activeSectorSummary.slug, null, true)
+              }
+              onBackToSectors={() => {
+                setBrowseAllMode(false);
+                navigateSectorState(null);
               }}
             />
           ) : (
@@ -742,7 +833,7 @@ export function SearchWorkspace() {
                       className="btn-link sector-back-btn"
                       onClick={() => {
                         setBrowseAllMode(false);
-                        navigateToSector(null);
+                        navigateSectorState(null);
                       }}
                     >
                       ← Sectores
@@ -750,9 +841,34 @@ export function SearchWorkspace() {
                     <span aria-hidden="true" className="sector-breadcrumb-sep">
                       ›
                     </span>
-                    <strong className="sector-breadcrumb-current">
-                      {activeSectorDef.label}
-                    </strong>
+                    {activeSubcategoryDef || hasSubcategoryStep ? (
+                      <button
+                        type="button"
+                        className="btn-link sector-back-btn"
+                        onClick={() =>
+                          navigateSectorState(activeSectorDef.slug, null, false)
+                        }
+                      >
+                        {activeSectorDef.label}
+                      </button>
+                    ) : (
+                      <strong className="sector-breadcrumb-current">
+                        {activeSectorDef.label}
+                      </strong>
+                    )}
+                    {activeSubcategoryDef && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="sector-breadcrumb-sep"
+                        >
+                          ›
+                        </span>
+                        <strong className="sector-breadcrumb-current">
+                          {activeSubcategoryDef.label}
+                        </strong>
+                      </>
+                    )}
                   </div>
 
                   {debouncedQuery.length > 0 && (
@@ -760,7 +876,7 @@ export function SearchWorkspace() {
                       type="button"
                       className="filter-remove-chip"
                       onClick={() => {
-                        navigateToSector(null);
+                        navigateSectorState(null);
                         setBrowseAllMode(true);
                       }}
                     >
@@ -772,6 +888,47 @@ export function SearchWorkspace() {
                   )}
                 </div>
               )}
+
+              {activeSectorSummary &&
+                activeSectorSummary.subcategories.length >= 2 && (
+                  <div
+                    className="subcategory-chips-strip"
+                    role="navigation"
+                    aria-label={`Subcategorías de ${activeSectorSummary.label}`}
+                  >
+                    <button
+                      type="button"
+                      className={`subcategory-chip ${!activeSubcategory ? "active" : ""}`}
+                      onClick={() =>
+                        navigateSectorState(activeSectorSummary.slug, null, true)
+                      }
+                    >
+                      <span>Todas</span>
+                      <span className="subcategory-chip-count">
+                        {activeSectorSummary.productCount.toLocaleString("es-AR")}
+                      </span>
+                    </button>
+                    {activeSectorSummary.subcategories.map((sub) => (
+                      <button
+                        key={sub.slug}
+                        type="button"
+                        className={`subcategory-chip ${activeSubcategory === sub.slug ? "active" : ""}`}
+                        onClick={() =>
+                          navigateSectorState(
+                            activeSectorSummary.slug,
+                            sub.slug,
+                            false
+                          )
+                        }
+                      >
+                        <span>{sub.label}</span>
+                        <span className="subcategory-chip-count">
+                          {sub.productCount.toLocaleString("es-AR")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
               <div className="results-toolbar">
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
@@ -872,7 +1029,7 @@ export function SearchWorkspace() {
                       setDebouncedQuery("");
                       setFilters(INITIAL_UI_FILTERS);
                       setLocation(null);
-                      navigateToSector(null);
+                      navigateSectorState(null);
                       setBrowseAllMode(true);
                     }}
                   >

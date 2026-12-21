@@ -2,8 +2,9 @@ import { and, asc, desc, eq, inArray, notInArray, or, sql, type SQL } from "driz
 
 import {
   CATALOG_SECTORS,
-  classifyProductSector,
+  classifyProductSectorAndSubcategory,
   isValidSectorSlug,
+  isValidSubcategoryForSector,
   type CatalogSectorSlug,
 } from "@/modules/catalog/sectors";
 import type { Database } from "@/modules/db";
@@ -42,6 +43,7 @@ import {
   PENDING_CLASSIFICATION_FILTER_VALUE,
   SEARCH_SORT_OPTIONS,
   type CatalogSectorSummary,
+  type CatalogSubcategorySummary,
   type EmptySearchDiagnostic,
   type FacetMerchantOption,
   type FacetsResponse,
@@ -83,6 +85,7 @@ interface NormalizedSearchFilters {
   readonly onlyOnlineInStock: boolean;
   readonly onlyWholesaleBulk: boolean;
   readonly sector: CatalogSectorSlug | null;
+  readonly sub: string | null;
   readonly sectorGroupKeys?: readonly string[] | null;
   readonly appliedOrigin: DataOrigin;
   readonly limit: number;
@@ -142,6 +145,10 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
   const sector: CatalogSectorSlug | null = isValidSectorSlug(input.sector)
     ? (input.sector.trim().toLowerCase() as CatalogSectorSlug)
     : null;
+  const sub: string | null =
+    sector && isValidSubcategoryForSector(sector, input.sub)
+      ? input.sub!.trim().toLowerCase()
+      : null;
 
   return {
     q,
@@ -162,6 +169,7 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     onlyOnlineInStock,
     onlyWholesaleBulk,
     sector,
+    sub,
     appliedOrigin,
     limit,
     offset,
@@ -545,13 +553,15 @@ export async function searchListings(
 ): Promise<SearchResponse> {
   let filters = normalizeSearchInput(input);
 
-  // Resolver `group_key` pertenecientes al sector solicitado con la misma base exacta de `GET /api/sectors`
+  // Resolver `group_key` pertenecientes al sector (y subcategoría) solicitado con la misma base exacta de `GET /api/sectors`
   if (filters.sector) {
     const sectorMap = await resolveSectorGroupKeysMap(executor, {
       appliedOrigin: filters.appliedOrigin,
       onlyOnlineInStock: filters.onlyOnlineInStock,
     });
-    const keys = sectorMap.groupKeysBySector.get(filters.sector) ?? [];
+    const keys = filters.sub
+      ? sectorMap.groupKeysBySectorSub.get(`${filters.sector}::${filters.sub}`) ?? []
+      : sectorMap.groupKeysBySector.get(filters.sector) ?? [];
     if (keys.length === 0) {
       return {
         groupBy: filters.groupBy,
@@ -1317,6 +1327,7 @@ async function resolveSectorGroupKeysMap(
   }
 ): Promise<{
   readonly groupKeysBySector: Map<CatalogSectorSlug, string[]>;
+  readonly groupKeysBySectorSub: Map<string, string[]>;
   readonly totalOnlineProducts: number;
 }> {
   const baseConds: SQL[] = [
@@ -1344,6 +1355,7 @@ async function resolveSectorGroupKeysMap(
       productBrand: products.brand,
       productCategory: products.category,
       productSectorSlug: products.sectorSlug,
+      productSubcategorySlug: products.subcategorySlug,
       rawData: listings.rawData,
       merchantName: merchants.name,
     })
@@ -1354,8 +1366,12 @@ async function resolveSectorGroupKeysMap(
     .orderBy(asc(listings.unitPrice));
 
   const groupKeysBySector = new Map<CatalogSectorSlug, string[]>();
+  const groupKeysBySectorSub = new Map<string, string[]>();
   for (const s of CATALOG_SECTORS) {
     groupKeysBySector.set(s.slug, []);
+    for (const subDef of s.subcategories) {
+      groupKeysBySectorSub.set(`${s.slug}::${subDef.slug}`, []);
+    }
   }
 
   const seenGroups = new Set<string>();
@@ -1368,8 +1384,13 @@ async function resolveSectorGroupKeysMap(
     )
       ? row.productSectorSlug
       : null;
+    let subSlug: string | null =
+      sectorSlug &&
+      isValidSubcategoryForSector(sectorSlug, row.productSubcategorySlug)
+        ? row.productSubcategorySlug!.trim().toLowerCase()
+        : null;
 
-    if (!sectorSlug) {
+    if (!sectorSlug || !subSlug) {
       const rawBrand =
         typeof row.rawData?.brand === "string" ? row.rawData.brand : null;
       const rawCategories = Array.isArray(row.rawData?.categories)
@@ -1378,28 +1399,43 @@ async function resolveSectorGroupKeysMap(
           )
         : [];
 
-      sectorSlug = classifyProductSector({
+      const classified = classifyProductSectorAndSubcategory({
         title: row.rawTitle,
         brand: row.productBrand ?? rawBrand,
         category: row.productCategory,
         rawCategories,
         merchantName: row.merchantName,
       });
+      if (!sectorSlug) {
+        sectorSlug = classified.sector;
+        subSlug = classified.subcategory;
+      } else if (classified.sector === sectorSlug && classified.subcategory) {
+        subSlug = classified.subcategory;
+      }
     }
+
     if (sectorSlug) {
       groupKeysBySector.get(sectorSlug)!.push(row.groupKey);
+      if (subSlug) {
+        const subKey = `${sectorSlug}::${subSlug}`;
+        const bucket = groupKeysBySectorSub.get(subKey);
+        if (bucket) {
+          bucket.push(row.groupKey);
+        }
+      }
     }
   }
 
   return {
     groupKeysBySector,
+    groupKeysBySectorSub,
     totalOnlineProducts: seenGroups.size,
   };
 }
 
 /**
  * Devuelve la grilla ordenada de los 20 sectores canónicos (`GET /api/sectors`)
- * con conteo real exacto sobre el catálogo 100% online.
+ * con subcategorías activas (`productCount > 0`) y conteo real exacto sobre el catálogo 100% online.
  */
 export async function getCatalogSectors(
   executor: SearchDbExecutor,
@@ -1411,7 +1447,7 @@ export async function getCatalogSectors(
   const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
   const onlyOnlineInStock = input?.onlyOnlineInStock !== false;
 
-  const { groupKeysBySector, totalOnlineProducts } =
+  const { groupKeysBySector, groupKeysBySectorSub, totalOnlineProducts } =
     await resolveSectorGroupKeysMap(executor, {
       appliedOrigin,
       onlyOnlineInStock,
@@ -1419,6 +1455,16 @@ export async function getCatalogSectors(
 
   const sectors: CatalogSectorSummary[] = CATALOG_SECTORS.map((def) => {
     const productCount = groupKeysBySector.get(def.slug)?.length ?? 0;
+    const subcategories: CatalogSubcategorySummary[] = def.subcategories
+      .map((subDef) => ({
+        slug: subDef.slug,
+        label: subDef.label,
+        productCount:
+          groupKeysBySectorSub.get(`${def.slug}::${subDef.slug}`)?.length ?? 0,
+      }))
+      .filter((s) => s.productCount > 0)
+      .sort((a, b) => b.productCount - a.productCount);
+
     return {
       number: def.number,
       slug: def.slug,
@@ -1426,6 +1472,7 @@ export async function getCatalogSectors(
       iconPath: def.iconPath,
       productCount,
       enabled: productCount > 0,
+      subcategories,
     };
   });
 

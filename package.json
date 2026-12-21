@@ -25,6 +25,7 @@
     "ingestion:run-all": "tsx src/modules/ingestion/cli.ts run-all",
     "sync:daily": "tsx src/modules/ingestion/daily-sync.ts",
     "catalog:backfill-sectors": "tsx src/modules/catalog/backfill-sectors.ts",
+    "catalog:classify": "tsx src/modules/catalog/classify-cli.ts",
     "store:probe": "tsx src/modules/ingestion/store-probe-cli.ts"
   },
   "dependencies": {

@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
   buildNormalizedProductCandidate,
-  classifyProductSector,
+  classifyProductSectorAndSubcategory,
   findConfidentProductMatch,
   normalizeShippingOption,
 } from "@/modules/catalog";
@@ -786,7 +786,7 @@ export class IngestionRunner {
                 (c): c is string => typeof c === "string"
               )
             : [];
-          const sectorSlug = classifyProductSector({
+          const classified = classifyProductSectorAndSubcategory({
             title: candidate.cleanedTitle || sample.rawTitle,
             brand: candidate.brand,
             rawCategories,
@@ -796,7 +796,10 @@ export class IngestionRunner {
             values: {
               name: candidate.cleanedTitle || sample.rawTitle,
               brand: candidate.brand,
-              sectorSlug,
+              sectorSlug: classified.sector,
+              subcategorySlug: classified.subcategory,
+              classificationSource: "rule",
+              classifiedAt: new Date(),
               presentationUnit: candidate.presentationUnit,
               quantity: candidate.quantity,
               attributes: { gtin },
