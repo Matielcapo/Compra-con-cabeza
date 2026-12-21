@@ -76,6 +76,10 @@ export interface FlagQualityOutliersOptions {
   readonly maxRatio?: number;
   readonly historicalMinRatio?: number;
   readonly historicalMaxRatio?: number;
+  /** Si se indica (> 0), evalúa solo publicaciones actualizadas en las últimas N horas (y sus pares del mismo product_id) para escalar a 50k+ filas sin cargar toda la tabla. */
+  readonly sinceHours?: number;
+  /** Si es true, limita la evaluación a publicaciones online activas (`availability_status = 'disponible'`). */
+  readonly onlyAvailable?: boolean;
 }
 
 export interface FlagQualityOutliersResult {
@@ -773,20 +777,95 @@ export async function flagQualityOutliers(
 ): Promise<FlagQualityOutliersResult> {
   const origen: DataOrigin = options?.origen ?? "real";
   const dryRun = Boolean(options?.dryRun);
+  const sinceHours =
+    typeof options?.sinceHours === "number" &&
+    Number.isFinite(options.sinceHours) &&
+    options.sinceHours > 0
+      ? options.sinceHours
+      : null;
 
-  const dbRows = await executor
-    .select({
-      id: listings.id,
-      productId: listings.productId,
-      merchantId: listings.merchantId,
-      rawTitle: listings.rawTitle,
-      unitPrice: listings.unitPrice,
-      verificacion: listings.verificacion,
-      observedAt: listings.observedAt,
-      rawData: listings.rawData,
-    })
-    .from(listings)
-    .where(and(eq(listings.origen, origen), eq(listings.isActive, true)));
+  const baseWhere = [eq(listings.origen, origen), eq(listings.isActive, true)];
+  if (options?.onlyAvailable) {
+    baseWhere.push(eq(listings.availabilityStatus, "disponible"));
+  }
+
+  let dbRows: Array<{
+    id: string;
+    productId: string | null;
+    merchantId: string;
+    rawTitle: string;
+    unitPrice: string;
+    verificacion: string;
+    observedAt: Date;
+    rawData: Record<string, unknown>;
+  }>;
+
+  if (sinceHours !== null) {
+    const cutoff = new Date(Date.now() - sinceHours * 3_600_000);
+    const recentRows = await executor
+      .select({
+        id: listings.id,
+        productId: listings.productId,
+      })
+      .from(listings)
+      .where(and(...baseWhere, sql`${listings.updatedAt} >= ${cutoff}`));
+
+    if (recentRows.length === 0) {
+      return {
+        dryRun,
+        origen,
+        placeholders: [],
+        crossMerchantOutliers: [],
+        discrepantPairs: [],
+        historicalJumps: [],
+        singleMerchantUnitOutliers: [],
+        atypicalOriginUnits: [],
+        updatedByFlag: {},
+      };
+    }
+
+    const recentIds = recentRows.map((r) => r.id);
+    const affectedProductIds = [
+      ...new Set(
+        recentRows
+          .map((r) => r.productId)
+          .filter((pid): pid is string => Boolean(pid))
+      ),
+    ];
+
+    const scopeCond =
+      affectedProductIds.length > 0
+        ? sql`(${inArray(listings.id, recentIds)} OR ${inArray(listings.productId, affectedProductIds)})`
+        : inArray(listings.id, recentIds);
+
+    dbRows = await executor
+      .select({
+        id: listings.id,
+        productId: listings.productId,
+        merchantId: listings.merchantId,
+        rawTitle: listings.rawTitle,
+        unitPrice: listings.unitPrice,
+        verificacion: listings.verificacion,
+        observedAt: listings.observedAt,
+        rawData: listings.rawData,
+      })
+      .from(listings)
+      .where(and(...baseWhere, scopeCond));
+  } else {
+    dbRows = await executor
+      .select({
+        id: listings.id,
+        productId: listings.productId,
+        merchantId: listings.merchantId,
+        rawTitle: listings.rawTitle,
+        unitPrice: listings.unitPrice,
+        verificacion: listings.verificacion,
+        observedAt: listings.observedAt,
+        rawData: listings.rawData,
+      })
+      .from(listings)
+      .where(and(...baseWhere));
+  }
 
   const candidates: OutlierCandidateRow[] = dbRows.map((r) => ({
     id: r.id,
@@ -805,18 +884,34 @@ export async function flagQualityOutliers(
       : [],
   }));
 
-  // Cargar el último precio previo distinto/anterior en `price_history` por listing
+  // Cargar el último precio previo distinto/anterior en `price_history` por listing (acotado al lote evaluado)
   const previousByListingId = new Map<string, PreviousPricePoint>();
   if (candidates.length > 0) {
-    const historyRows = await executor
-      .select({
-        listingId: priceHistory.listingId,
-        price: priceHistory.price,
-        verificacion: priceHistory.verificacion,
-        recordedAt: priceHistory.recordedAt,
-      })
-      .from(priceHistory)
-      .where(eq(priceHistory.origen, origen));
+    const candidateIds = candidates.map((c) => c.id);
+    const historyRows: Array<{
+      listingId: string | null;
+      price: string;
+      verificacion: string;
+      recordedAt: Date;
+    }> = [];
+    for (let i = 0; i < candidateIds.length; i += 1000) {
+      const idChunk = candidateIds.slice(i, i + 1000);
+      const chunkRows = await executor
+        .select({
+          listingId: priceHistory.listingId,
+          price: priceHistory.price,
+          verificacion: priceHistory.verificacion,
+          recordedAt: priceHistory.recordedAt,
+        })
+        .from(priceHistory)
+        .where(
+          and(
+            eq(priceHistory.origen, origen),
+            inArray(priceHistory.listingId, idChunk)
+          )
+        );
+      historyRows.push(...chunkRows);
+    }
 
     // Agrupar por listing y buscar la observación previa más reciente antes de la actual
     const historyMap = new Map<string, Array<{ price: number; verificacion: string; recordedAt: Date }>>();

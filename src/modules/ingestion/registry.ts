@@ -14,6 +14,7 @@ import {
   SepaZipAdapter,
   SitemapJsonLdAdapter,
   StructuredFeedAdapter,
+  VtexCatalogApiAdapter,
   WooCommerceStoreApiAdapter,
 } from "./adapters";
 import type {
@@ -83,6 +84,7 @@ export function createDefaultConnectorRegistry(deps?: {
   registry.register(new SepaZipAdapter(deps));
   registry.register(new WooCommerceStoreApiAdapter(deps));
   registry.register(new SitemapJsonLdAdapter(deps));
+  registry.register(new VtexCatalogApiAdapter(deps));
   return registry;
 }
 

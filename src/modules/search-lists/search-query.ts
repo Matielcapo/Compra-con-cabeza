@@ -1343,6 +1343,7 @@ async function resolveSectorGroupKeysMap(
       rawTitle: listings.rawTitle,
       productBrand: products.brand,
       productCategory: products.category,
+      productSectorSlug: products.sectorSlug,
       rawData: listings.rawData,
       merchantName: merchants.name,
     })
@@ -1362,21 +1363,29 @@ async function resolveSectorGroupKeysMap(
     if (seenGroups.has(row.groupKey)) continue;
     seenGroups.add(row.groupKey);
 
-    const rawBrand =
-      typeof row.rawData?.brand === "string" ? row.rawData.brand : null;
-    const rawCategories = Array.isArray(row.rawData?.categories)
-      ? row.rawData.categories.filter(
-          (c): c is string => typeof c === "string"
-        )
-      : [];
+    let sectorSlug: CatalogSectorSlug | null = isValidSectorSlug(
+      row.productSectorSlug
+    )
+      ? row.productSectorSlug
+      : null;
 
-    const sectorSlug = classifyProductSector({
-      title: row.rawTitle,
-      brand: row.productBrand ?? rawBrand,
-      category: row.productCategory,
-      rawCategories,
-      merchantName: row.merchantName,
-    });
+    if (!sectorSlug) {
+      const rawBrand =
+        typeof row.rawData?.brand === "string" ? row.rawData.brand : null;
+      const rawCategories = Array.isArray(row.rawData?.categories)
+        ? row.rawData.categories.filter(
+            (c): c is string => typeof c === "string"
+          )
+        : [];
+
+      sectorSlug = classifyProductSector({
+        title: row.rawTitle,
+        brand: row.productBrand ?? rawBrand,
+        category: row.productCategory,
+        rawCategories,
+        merchantName: row.merchantName,
+      });
+    }
     if (sectorSlug) {
       groupKeysBySector.get(sectorSlug)!.push(row.groupKey);
     }

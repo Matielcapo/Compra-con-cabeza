@@ -497,6 +497,22 @@ export class SchemaOrgJsonLdAdapter
             : baseExternalId
           : null;
 
+        const rawCategory = asNonEmptyString(node.category);
+        const sellerName =
+          isPlainObject(offer.seller) ? asNonEmptyString(offer.seller.name) : null;
+        const compactProduct: Record<string, unknown> = {
+          "@type": node["@type"] ?? "Product",
+          ...(externalId ? { sku: externalId } : {}),
+          ...(asNonEmptyString(node.mpn) ? { mpn: asNonEmptyString(node.mpn) } : {}),
+          ...(rawCategory ? { category: decodeHtmlEntities(rawCategory).slice(0, 120) } : {}),
+        };
+        const compactOffer: Record<string, unknown> = {
+          "@type": offer["@type"] ?? "Offer",
+          ...(asNonEmptyString(offer.sku) ? { sku: asNonEmptyString(offer.sku) } : {}),
+          price: unitPrice,
+          ...(sellerName ? { seller: sellerName } : {}),
+        };
+
         listings.push({
           externalId,
           merchantExternalRef: merchantRef,
@@ -513,11 +529,12 @@ export class SchemaOrgJsonLdAdapter
           observedAt,
           shippingOptions,
           rawData: {
-            brand,
-            gtin,
-            availability,
-            schemaOrgProduct: node,
-            schemaOrgOffer: offer,
+            ...(brand ? { brand } : {}),
+            ...(gtin ? { gtin } : {}),
+            ...(availability ? { availability } : {}),
+            ...(rawCategory ? { categories: [decodeHtmlEntities(rawCategory).slice(0, 120)] } : {}),
+            schemaOrgProduct: compactProduct,
+            schemaOrgOffer: compactOffer,
           },
         });
       }
@@ -567,6 +584,8 @@ export class SchemaOrgJsonLdAdapter
               },
             ];
 
+      const looseSellerName =
+        isPlainObject(node.seller) ? asNonEmptyString(node.seller.name) : null;
       listings.push({
         externalId: asNonEmptyString(node.sku ?? node["@id"]) ?? offerUrl,
         merchantExternalRef: merchantRef,
@@ -581,8 +600,15 @@ export class SchemaOrgJsonLdAdapter
         observedAt: fetchedAt,
         shippingOptions,
         rawData: {
-          availability: asNonEmptyString(node.availability),
-          schemaOrgOffer: node,
+          ...(asNonEmptyString(node.availability)
+            ? { availability: asNonEmptyString(node.availability) }
+            : {}),
+          schemaOrgOffer: {
+            "@type": node["@type"] ?? "Offer",
+            ...(asNonEmptyString(node.sku) ? { sku: asNonEmptyString(node.sku) } : {}),
+            price: unitPrice,
+            ...(looseSellerName ? { seller: looseSellerName } : {}),
+          },
         },
       });
     }

@@ -43,6 +43,11 @@ export {
   type WooCommerceStoreApiConfig,
 } from "./woocommerce-store-api";
 export {
+  DEFAULT_GROCERY_QUERIES,
+  VtexCatalogApiAdapter,
+  type VtexCatalogApiConfig,
+} from "./vtex-catalog-api";
+export {
   decodeHtmlEntities,
   normalizeGtin,
   parseCsvRecords,

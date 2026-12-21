@@ -24,6 +24,7 @@ export const products = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     name: text("name").notNull(),
     category: text("category"),
+    sectorSlug: text("sector_slug"),
     productType: text("product_type"),
     brand: text("brand"),
     presentationUnit: text("presentation_unit"),
@@ -47,6 +48,9 @@ export const products = pgTable(
   },
   (table) => [
     index("idx_products_category").on(table.category),
+    index("idx_products_sector_slug")
+      .on(table.sectorSlug)
+      .where(sql`${table.sectorSlug} IS NOT NULL`),
     index("idx_products_brand").on(table.brand),
     index("idx_products_product_type").on(table.productType),
     index("idx_products_search_vector_gin").using("gin", table.searchVector),

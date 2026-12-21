@@ -23,7 +23,9 @@
     "sources:register": "tsx src/modules/ingestion/cli.ts register",
     "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run",
     "ingestion:run-all": "tsx src/modules/ingestion/cli.ts run-all",
-    "sync:daily": "tsx src/modules/ingestion/daily-sync.ts"
+    "sync:daily": "tsx src/modules/ingestion/daily-sync.ts",
+    "catalog:backfill-sectors": "tsx src/modules/catalog/backfill-sectors.ts",
+    "store:probe": "tsx src/modules/ingestion/store-probe-cli.ts"
   },
   "dependencies": {
     "adm-zip": "^0.6.1",

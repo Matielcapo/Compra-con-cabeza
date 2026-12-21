@@ -145,11 +145,12 @@ function createSmartHistoryMockExecutor() {
 }
 
 describe("Fase 6C — sitemap-jsonld, smart price_history, outliers, SEPA sucursal y FTS abreviaturas", () => {
-  it("el registro estándar expone los 6 conectores incluyendo sitemap-jsonld", () => {
+  it("el registro estándar expone los 7 conectores incluyendo sitemap-jsonld y vtex-catalog-api", () => {
     const registry = createDefaultConnectorRegistry();
     const keys = registry.list().map((m) => m.key);
-    assert.equal(keys.length, 6);
+    assert.equal(keys.length, 7);
     assert.ok(keys.includes("sitemap-jsonld"));
+    assert.ok(keys.includes("vtex-catalog-api"));
     assert.ok(keys.includes("sepa-zip"));
     assert.ok(keys.includes("woocommerce-store-api"));
   });
