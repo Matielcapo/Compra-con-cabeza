@@ -55,9 +55,21 @@ const EXCLUSIVE_MODIFIERS = [
   "junior",
   "kids",
   "adulto",
+  "adult",
   "cachorro",
+  "puppy",
+  "kitten",
+  "etapa 1",
+  "etapa 2",
+  "etapa 3",
   "gato",
   "perro",
+  "lisa",
+  "cuidadosa",
+  "poderosa",
+  "cuadriculada",
+  "doble cara",
+  "acero inoxidable",
   "leudante",
   "000",
   "0000",
@@ -222,15 +234,122 @@ export function levenshteinDistance(a: string, b: string): number {
   return prev[b.length];
 }
 
+const DEDUP_FILLER_WORDS = new Set([
+  "en",
+  "de",
+  "del",
+  "para",
+  "con",
+  "por",
+  "al",
+  "el",
+  "la",
+  "los",
+  "las",
+  "sabor",
+  "corte",
+  "tipo",
+  "estilo",
+  "sobre",
+  "un",
+  "u",
+  "ud",
+  "uds",
+  "unidad",
+  "unidades",
+]);
+
+function collapseCompoundBrands(text: string): string {
+  return text
+    .replace(/\bmc\s+cain\b/g, "mccain")
+    .replace(/\bla\s+serenisima\b/g, "laserenisima")
+    .replace(/\bcoca\s+cola\b/g, "cocacola")
+    .replace(/\bdon\s+satur\b/g, "donsatur")
+    .replace(/\bla\s+virginia\b/g, "lavirginia")
+    .replace(/\bsan\s+ignacio\b/g, "sanignacio");
+}
+
+/**
+ * Construye el conjunto de tokens comparables (sin conectores/relleno, marcas compuestas colapsadas
+ * y singularización básica) para detectar reordenamientos y typos leves por token.
+ */
+export function buildDedupComparisonTokens(raw: string): string[] {
+  let s = collapseCompoundBrands(normalizeDedupTitle(raw));
+  s = s
+    .replace(/\bperros\b/g, "perro")
+    .replace(/\bgatos\b/g, "gato")
+    .replace(/\bpapas\b/g, "papa")
+    .replace(/\badultos\b/g, "adulto")
+    .replace(/\bcachorros\b/g, "cachorro")
+    .replace(/\besponjas\b/g, "esponja")
+    .replace(/\bjugos\b/g, "jugo");
+
+  const rawTokens = s.split(" ").filter((t) => t.length >= 2);
+  const hasPapa = rawTokens.includes("papa");
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tok of rawTokens) {
+    if (DEDUP_FILLER_WORDS.has(tok)) continue;
+    // "fritas" suele ser relleno cuando acompaña "papa" + otro descriptor (ej. "Papas Fritas McCain Gourmet Crinkle" vs "Papas Gourmet McCain Corte Crinkle")
+    if (tok === "fritas" && hasPapa && rawTokens.length >= 4) continue;
+    if (!seen.has(tok)) {
+      seen.add(tok);
+      out.push(tok);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * Calcula similitud de conjuntos de tokens tolerando typos leves (`levenshtein <= 2`)
+ * en palabras de `>= 6` letras (ej. `crinkle` <-> `crinckle`, `mortimer` <-> `moritmer`).
+ */
+export function computeFuzzyTokenSetSimilarity(
+  tokensA: readonly string[],
+  tokensB: readonly string[]
+): { readonly overlapRatio: number; readonly extraTokensCount: number; readonly matchedCount: number } {
+  if (tokensA.length === 0 || tokensB.length === 0) {
+    return { overlapRatio: 0, extraTokensCount: Math.max(tokensA.length, tokensB.length), matchedCount: 0 };
+  }
+  const usedB = new Set<number>();
+  let matched = 0;
+
+  for (const tA of tokensA) {
+    let bestIdx = -1;
+    for (let j = 0; j < tokensB.length; j += 1) {
+      if (usedB.has(j)) continue;
+      const tB = tokensB[j];
+      if (tA === tB) {
+        bestIdx = j;
+        break;
+      }
+      if (tA.length >= 6 && tB.length >= 6 && levenshteinDistance(tA, tB) <= 2) {
+        bestIdx = j;
+      }
+    }
+    if (bestIdx >= 0) {
+      usedB.add(bestIdx);
+      matched += 1;
+    }
+  }
+
+  const union = tokensA.length + tokensB.length - matched;
+  const overlapRatio = union > 0 ? matched / union : 0;
+  const extraTokensCount = Math.max(tokensA.length - matched, tokensB.length - matched);
+  return { overlapRatio, extraTokensCount, matchedCount: matched };
+}
+
 function normBrand(brand: string | null | undefined): string | null {
   if (!brand) return null;
-  const b = brand
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-  if (!b || b === "sin marca" || b === "generico") return null;
+  const b = collapseCompoundBrands(
+    brand
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+  ).replace(/\s+/g, "");
+  if (!b || b === "sinmarca" || b === "generico") return null;
   return b;
 }
 
@@ -269,8 +388,16 @@ export function areProductsHardCompatible(
     return { compatible: false, reason: `different_numbers:${numsA}!=${numsB}` };
   }
 
-  const modA = extractExclusionModifiers(a.name);
-  const modB = extractExclusionModifiers(b.name);
+  // Normalización singular básica antes de extraer modificadores (adultos -> adulto, cachorros -> cachorro, perros -> perro, gatos -> gato)
+  const modBase = (text: string) =>
+    normalizeDedupTitle(text)
+      .replace(/\bperros\b/g, "perro")
+      .replace(/\bgatos\b/g, "gato")
+      .replace(/\badultos\b/g, "adulto")
+      .replace(/\bcachorros\b/g, "cachorro");
+
+  const modA = extractExclusionModifiers(modBase(a.name));
+  const modB = extractExclusionModifiers(modBase(b.name));
   for (const m of modA) {
     if (!modB.has(m)) {
       return { compatible: false, reason: `modifier_mismatch:${m}` };
@@ -311,58 +438,95 @@ export function findDedupCandidatePairs(
 
   for (const list of blocks.values()) {
     if (list.length < 2) continue;
-    // Limitar bloques gigantes ordenando por título normalizado y comparando vecinos en ventana
-    const decorated = list
-      .map((node) => {
-        const normTitle = normalizeDedupTitle(node.name);
-        const tokens = new Set(
-          normTitle.split(" ").filter((tok) => tok.length >= 2)
-        );
-        return { node, normTitle, tokens };
-      })
-      .sort((x, y) => x.normTitle.localeCompare(y.normTitle));
+    // Decorar cada nodo con título normalizado, tokens ordenados (`tokenKey`) y tokens comparables
+    const decorated = list.map((node) => {
+      const normTitle = normalizeDedupTitle(node.name);
+      const compTokens = buildDedupComparisonTokens(node.name);
+      const tokenKey = compTokens.join(" ");
+      return { node, normTitle, compTokens, tokenKey };
+    });
 
-    for (let i = 0; i < decorated.length; i += 1) {
-      const a = decorated[i];
-      const windowEnd = Math.min(decorated.length, i + 25);
+    const addCandidateIfMatch = (
+      a: (typeof decorated)[number],
+      b: (typeof decorated)[number]
+    ) => {
+      const check = areProductsHardCompatible(a.node, b.node);
+      if (!check.compatible) return;
+
+      const dist = levenshteinDistance(a.normTitle, b.normTitle);
+      const fuzzy = computeFuzzyTokenSetSimilarity(a.compTokens, b.compTokens);
+      const isTokenSetMatch =
+        fuzzy.matchedCount >= 3 &&
+        (fuzzy.overlapRatio >= 0.75 || fuzzy.extraTokensCount <= 1);
+
+      if (dist <= 6 || isTokenSetMatch) {
+        const [canonical, duplicate] =
+          a.node.merchantCount >= b.node.merchantCount
+            ? [a.node, b.node]
+            : [b.node, a.node];
+        const pairKey =
+          canonical.id < duplicate.id
+            ? `${canonical.id}::${duplicate.id}`
+            : `${duplicate.id}::${canonical.id}`;
+        if (seenPairs.has(pairKey)) return;
+        seenPairs.add(pairKey);
+
+        candidates.push({
+          pairId: `p${candidates.length + 1}`,
+          canonical,
+          duplicate,
+          editDistance: dist,
+          tokenSimilarity: Number(fuzzy.overlapRatio.toFixed(3)),
+        });
+      }
+    };
+
+    // Generador 1: ventana por título normalizado (levenshtein <= 6)
+    const byTitle = [...decorated].sort((x, y) => x.normTitle.localeCompare(y.normTitle));
+    for (let i = 0; i < byTitle.length; i += 1) {
+      const windowEnd = Math.min(byTitle.length, i + 25);
       for (let j = i + 1; j < windowEnd; j += 1) {
-        const b = decorated[j];
-        const check = areProductsHardCompatible(a.node, b.node);
-        if (!check.compatible) continue;
+        addCandidateIfMatch(byTitle[i], byTitle[j]);
+      }
+    }
 
-        const dist = levenshteinDistance(a.normTitle, b.normTitle);
-        let inter = 0;
-        for (const t of a.tokens) {
-          if (b.tokens.has(t)) inter += 1;
+    // Generador 2: ventana por tokenKey ordenado + índice por primer/último token (captura reordenamientos y typos leves)
+    const byTokenKey = [...decorated].sort((x, y) => x.tokenKey.localeCompare(y.tokenKey));
+    for (let i = 0; i < byTokenKey.length; i += 1) {
+      const windowEnd = Math.min(byTokenKey.length, i + 25);
+      for (let j = i + 1; j < windowEnd; j += 1) {
+        addCandidateIfMatch(byTokenKey[i], byTokenKey[j]);
+      }
+    }
+
+    // Índice invertido por token significativo (>= 4 chars) dentro del mismo bloque (sector, size)
+    const inverted = new Map<string, number[]>();
+    for (let idx = 0; idx < decorated.length; idx += 1) {
+      for (const tok of decorated[idx].compTokens) {
+        if (tok.length < 4 || /^\d/.test(tok)) continue;
+        const arr = inverted.get(tok) ?? [];
+        if (arr.length < 40) {
+          arr.push(idx);
+          inverted.set(tok, arr);
         }
-        const union = a.tokens.size + b.tokens.size - inter;
-        const jaccard = union > 0 ? inter / union : 0;
-
-        if (dist <= 6 || jaccard >= 0.78) {
-          const [canonical, duplicate] =
-            a.node.merchantCount >= b.node.merchantCount
-              ? [a.node, b.node]
-              : [b.node, a.node];
-          const pairKey = `${canonical.id}::${duplicate.id}`;
-          if (seenPairs.has(pairKey)) continue;
-          seenPairs.add(pairKey);
-
-          candidates.push({
-            pairId: `p${candidates.length + 1}`,
-            canonical,
-            duplicate,
-            editDistance: dist,
-            tokenSimilarity: Number(jaccard.toFixed(3)),
-          });
+      }
+    }
+    for (const idxs of inverted.values()) {
+      if (idxs.length < 2) continue;
+      for (let aIdx = 0; aIdx < idxs.length; aIdx += 1) {
+        for (let bIdx = aIdx + 1; bIdx < idxs.length; bIdx += 1) {
+          addCandidateIfMatch(decorated[idxs[aIdx]], decorated[idxs[bIdx]]);
         }
       }
     }
   }
 
-  // Priorizar los pares con menor distancia de edición y mayor similitud de tokens
+  // Priorizar mayor similitud de tokens y menor distancia de edición
   candidates.sort((x, y) => {
-    if (x.editDistance !== y.editDistance) return x.editDistance - y.editDistance;
-    return y.tokenSimilarity - x.tokenSimilarity;
+    if (y.tokenSimilarity !== x.tokenSimilarity) {
+      return y.tokenSimilarity - x.tokenSimilarity;
+    }
+    return x.editDistance - y.editDistance;
   });
 
   return candidates.slice(0, maxPairs).map((c, idx) => ({
@@ -432,6 +596,8 @@ export async function judgeDedupPairsWithAi(
   readonly decisions: DedupJudgeDecision[];
   readonly promptTokens: number;
   readonly completionTokens: number;
+  readonly quotaExhausted?: boolean;
+  readonly rawError?: string;
 }> {
   const fetchFn = options.fetchFn ?? fetch;
   const model = options.model || "openai/gpt-oss-20b";
@@ -474,7 +640,35 @@ export async function judgeDedupPairsWithAi(
     });
 
     if (res.status === 429 || res.status >= 500) {
-      const waitMs = 1500 * Math.pow(2, attempt);
+      const retryAfterRaw = res.headers.get("retry-after");
+      const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : Number.NaN;
+      let bodySnippet = "";
+      if (res.status === 429) {
+        try {
+          bodySnippet = (await res.text()).slice(0, 400);
+        } catch {
+          bodySnippet = "";
+        }
+      }
+      const isDailyQuota =
+        res.status === 429 &&
+        ((Number.isFinite(retryAfterSec) && retryAfterSec > 60) ||
+          /tokens per day|requests per day|\bTPD\b|\bRPD\b|daily.*limit|limit.*per day/i.test(
+            bodySnippet
+          ));
+      if (isDailyQuota) {
+        return {
+          decisions: [],
+          promptTokens: 0,
+          completionTokens: 0,
+          quotaExhausted: true,
+          rawError: `HTTP 429 daily_quota_exhausted${Number.isFinite(retryAfterSec) ? ` (retry-after=${retryAfterSec}s)` : ""}`,
+        };
+      }
+      const waitMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 30_000)
+          : 1500 * Math.pow(2, attempt);
       await new Promise((r) => setTimeout(r, waitMs));
       continue;
     }

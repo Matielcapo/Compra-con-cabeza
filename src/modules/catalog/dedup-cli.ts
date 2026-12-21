@@ -74,6 +74,9 @@ async function main() {
 
   const approved: Array<{ pair: DedupCandidatePair; reason: string }> = [];
   const rejected: Array<{ pair: DedupCandidatePair; reason: string }> = [];
+  const pendingDueToQuota: DedupCandidatePair[] = [];
+  let quotaExhausted = false;
+  let quotaError: string | null = null;
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
 
@@ -83,6 +86,13 @@ async function main() {
     const judged = await judgeDedupPairsWithAi(chunk, { apiKey, model });
     totalPromptTokens += judged.promptTokens;
     totalCompletionTokens += judged.completionTokens;
+
+    if (judged.quotaExhausted) {
+      quotaExhausted = true;
+      quotaError = judged.rawError ?? "daily_quota_exhausted";
+      pendingDueToQuota.push(...candidates.slice(i));
+      break;
+    }
 
     for (const d of judged.decisions) {
       const pair = pairById.get(d.pairId);
@@ -137,6 +147,15 @@ async function main() {
         approvedCount: approved.length,
         rejectedCount: rejected.length,
         appliedMerges: appliedCount,
+        quotaExhausted,
+        quotaError,
+        pendingDueToQuotaCount: pendingDueToQuota.length,
+        pendingDueToQuotaSample: pendingDueToQuota.slice(0, 25).map((p) => ({
+          canonical: p.canonical.name,
+          duplicate: p.duplicate.name,
+          dist: p.editDistance,
+          sim: p.tokenSimilarity,
+        })),
         totalPromptTokens,
         totalCompletionTokens,
         approvedSample: approved.slice(0, 20).map((a) => ({

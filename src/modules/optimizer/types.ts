@@ -122,12 +122,27 @@ export interface CoveredLineEvaluation {
   readonly verificacion: VerificationStatus;
 }
 
+export interface NearbyAlternativeSuggestion {
+  readonly listingId: string;
+  readonly productId: string | null;
+  readonly title: string;
+  readonly brand: string | null;
+  readonly unitPrice: number;
+  readonly currency: string;
+  readonly comparableUnitPrice: ComparableUnitPrice | null;
+  readonly kind: "equivalente" | "alternativa_tamano";
+  readonly differenceLabel: string;
+  readonly productUrl: string | null;
+  readonly cartAddUrl: string | null;
+}
+
 export interface MissingLineEvaluation {
   readonly lineId: string;
   readonly requestedQuery: string;
   readonly quantity: number;
   readonly reason: MissingLineReason;
   readonly detail: string;
+  readonly nearbyAlternatives?: readonly NearbyAlternativeSuggestion[];
 }
 
 export interface StoreShippingEvaluation {

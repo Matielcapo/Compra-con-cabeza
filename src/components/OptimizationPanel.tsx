@@ -380,16 +380,74 @@ function StoreWinnerCard({
           })}
 
           {option.missingLines.map((m) => (
-            <div key={m.lineId} className="opt-line-item opt-line-missing">
-              <div>
+            <div key={m.lineId} className="opt-line-item opt-line-missing" style={{ flexDirection: "column", alignItems: "stretch", gap: "0.4rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
                 <div className="opt-line-title">
                   {formatProductTitle(m.requestedQuery)}{" "}
                   <span className="muted-note">× {m.quantity}</span>
                 </div>
+                <span className="badge badge-danger">
+                  {formatMissingReason(m.reason)}
+                </span>
               </div>
-              <span className="badge badge-danger">
-                {formatMissingReason(m.reason)}
-              </span>
+
+              {m.nearbyAlternatives && m.nearbyAlternatives.length > 0 && (
+                <details className="opt-nearby-details">
+                  <summary className="opt-nearby-summary">
+                    Ver alternativa cercana ({m.nearbyAlternatives.length})
+                  </summary>
+                  <div className="opt-nearby-list">
+                    {m.nearbyAlternatives.map((alt) => {
+                      const safeAltUrl = sanitizeExternalUrl(alt.productUrl);
+                      const safeAltCart = sanitizeExternalUrl(alt.cartAddUrl);
+                      return (
+                        <div key={alt.listingId} className="opt-nearby-chip">
+                          <div style={{ minWidth: 0 }}>
+                            <div className="opt-nearby-title">
+                              {formatProductTitle(alt.title)}
+                            </div>
+                            <div className="opt-nearby-meta">
+                              <span className="badge badge-info">
+                                {alt.differenceLabel}
+                              </span>
+                              {alt.comparableUnitPrice && (
+                                <span className="muted-note">
+                                  {alt.comparableUnitPrice.formatted}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="opt-nearby-right">
+                            <strong>{formatArs(alt.unitPrice, alt.currency)}</strong>
+                            <div className="opt-nearby-links">
+                              {safeAltCart && (
+                                <a
+                                  href={safeAltCart}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline btn-buy-cart"
+                                >
+                                  Agregar al carrito ↗
+                                </a>
+                              )}
+                              {safeAltUrl && (
+                                <a
+                                  href={safeAltUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline"
+                                >
+                                  Comprar ↗
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              )}
             </div>
           ))}
         </div>

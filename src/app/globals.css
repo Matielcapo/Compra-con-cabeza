@@ -1753,3 +1753,77 @@ summary:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+/* Alternativas cercanas en filas No encontrado del optimizador */
+.opt-nearby-details {
+  margin-top: 0.25rem;
+}
+
+.opt-nearby-summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+}
+
+.opt-nearby-summary::-webkit-details-marker {
+  display: none;
+}
+
+.opt-nearby-summary::before {
+  content: "▸ ";
+}
+
+.opt-nearby-details[open] .opt-nearby-summary::before {
+  content: "▾ ";
+}
+
+.opt-nearby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+}
+
+.opt-nearby-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.opt-nearby-title {
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.opt-nearby-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.opt-nearby-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.opt-nearby-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  justify-content: flex-end;
+}

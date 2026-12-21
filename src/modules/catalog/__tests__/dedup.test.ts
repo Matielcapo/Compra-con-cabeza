@@ -304,4 +304,133 @@ describe("Smart Deduplication — reglas duras, normalización y juez IA", () =>
     assert.equal(parsed[0].reason, "mismo producto 1kg");
     assert.equal(parsed[1].sameProduct, false);
   });
+
+  it("smart-dedup v2 (token-set + typos por token): propone los 3 pares reales idénticos y bloquea los 4 distintos", () => {
+    // 1. Flan Exquisita Vainilla 40g (reordenado) -> DEBE proponer
+    const flanPairs = findDedupCandidatePairs([
+      makeProduct({
+        id: "flan-1",
+        name: "Flan en Sobre Exquisita Vainilla 40 Gr.",
+        brand: "EXQUISITA",
+        sectorSlug: "harinas-y-reposteria",
+      }),
+      makeProduct({
+        id: "flan-2",
+        name: "Flan Exquisita Vainilla Sobre 40gr",
+        brand: "Exquisita",
+        sectorSlug: "harinas-y-reposteria",
+      }),
+    ]);
+    assert.equal(flanPairs.length, 1);
+
+    // 2. Clight Limonada 8g (reordenado) -> DEBE proponer
+    const clightPairs = findDedupCandidatePairs([
+      makeProduct({
+        id: "cli-1",
+        name: "Jugo En Polvo Clight Limonada 8 Gr.",
+        brand: "CLIGHT",
+        sectorSlug: "bebidas-sin-alcohol",
+      }),
+      makeProduct({
+        id: "cli-2",
+        name: "Jugo En Polvo Limonada 8 Grs Clight",
+        brand: "Clight",
+        sectorSlug: "bebidas-sin-alcohol",
+      }),
+    ]);
+    assert.equal(clightPairs.length, 1);
+
+    // 3. McCain Gourmet Crinkle 600g (mc cain + typo crinckle/crinkle + corte/fritas) -> DEBE proponer
+    const mccainPairs = findDedupCandidatePairs([
+      makeProduct({
+        id: "mc-1",
+        name: "Papas Fritas Mccain Gourmet Crinckle 600g",
+        brand: "McCain",
+        sectorSlug: "congelados",
+      }),
+      makeProduct({
+        id: "mc-2",
+        name: "Papas Gourmet Mc Cain Corte Crinkle 600 Gr",
+        brand: "Mc Cain",
+        sectorSlug: "congelados",
+      }),
+    ]);
+    assert.equal(mccainPairs.length, 1);
+
+    // 4. Dia vs Guachines Entrerianos -> BLOQUEADO (marcas distintas)
+    assert.equal(
+      findDedupCandidatePairs([
+        makeProduct({
+          id: "jam-1",
+          name: "Jamón Natural Fetas Finas Dia 120 Gr.",
+          brand: "DIA",
+          sectorSlug: "quesos-y-fiambres",
+        }),
+        makeProduct({
+          id: "jam-2",
+          name: "Guachines Entrerianos Jamón Natural 120g",
+          brand: "Guachines Entrerianos",
+          sectorSlug: "quesos-y-fiambres",
+        }),
+      ]).length,
+      0
+    );
+
+    // 5. Esponja Mortimer Lisa vs Cuidadosa -> BLOQUEADO (modelo distinto)
+    assert.equal(
+      findDedupCandidatePairs([
+        makeProduct({
+          id: "esp-1",
+          name: "Esponja Mortimer Lisa 1 U",
+          brand: "Mortimer",
+          sectorSlug: "limpieza-del-hogar",
+        }),
+        makeProduct({
+          id: "esp-2",
+          name: "Esponja Moritmer Cuidadosa 1 U",
+          brand: "Mortimer",
+          sectorSlug: "limpieza-del-hogar",
+        }),
+      ]).length,
+      0
+    );
+
+    // 6. Pedigree Adultos vs Sabrositos Cachorro -> BLOQUEADO (marca + etapa)
+    assert.equal(
+      findDedupCandidatePairs([
+        makeProduct({
+          id: "pet-1",
+          name: "Alimento Para Perros Pedigree Adultos Carne Y Cereales 1,5 Kg.",
+          brand: "Pedigree",
+          sectorSlug: "mascotas",
+        }),
+        makeProduct({
+          id: "pet-2",
+          name: "Alimento Para Perro Sabrositos Cachorro Mediano/grande Carne, Cereales Y Vegetales 1.5kg",
+          brand: "Sabrositos",
+          sectorSlug: "mascotas",
+        }),
+      ]).length,
+      0
+    );
+
+    // 7. Gato Maintenance 1kg vs Gati 3kg -> BLOQUEADO (marca + tamaño)
+    assert.equal(
+      findDedupCandidatePairs([
+        makeProduct({
+          id: "cat-1",
+          name: "Alimento Gato Maintenance Adulto Salmón Y Atún 1kg",
+          brand: "Maintenance",
+          sectorSlug: "mascotas",
+        }),
+        makeProduct({
+          id: "cat-2",
+          name: "Alimento para Gatos Sabor Pescado y Salmón Adultos 3 Kg Gati",
+          brand: "Gati",
+          sectorSlug: "mascotas",
+        }),
+      ]).length,
+      0
+    );
+  });
 });
