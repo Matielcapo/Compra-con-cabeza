@@ -416,13 +416,13 @@ const OILS_CONDIMENTS_REGEX =
 const CHEESE_DELI_REGEX =
   /\b(?:queso|quesos|muzzarella|mozzarella|port salut|por salut|tybo|dambo|reggianito|sardo|parmesano|roquefort|provolone|cheddar|queso untable|finlandia|casancrem|mendicrim|philadelphia|jamon cocido|jamon crudo|salame|mortadela|paleta cocida|lomo ahumado|panceta|bondiola|longaniza|chorizo seco|cantimpalo|salchicha|salchichas|pate|picadillo|fiambre|fetas de queso|queso rallado|queso crema)\b/;
 const NOT_CHEESE_DELI_REGEX =
-  /\b(?:sabor queso|sabor jamon|sabor panceta|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
+  /\b(?:sabor queso|sabor jamon|sabor panceta|bondiola de cerdo|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
 
 const DAIRY_EGGS_REGEX =
   /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
 
 const MEAT_POULTRY_REGEX =
-  /\b(?:pollo fresco|pechuga de pollo|pata muslo|suprema de pollo|milanesa de pollo|carne vacuna|asado|vacio|bife|nalga|peceto|cuadril|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|carne picada|chorizo fresco|morcilla|filet de merluza|merluza|salmon rosado|pescado fresco|pollo entero)\b/;
+  /\b(?:pollo fresco|pollo entero|pollo trozado|pollo sin menudos|pechuga de pollo|pechuga|pata muslo|pata de pollo|muslo de pollo|alitas? de pollo|suprema de pollo|suprema|milanesa de pollo|milanesa de carne|milanesa de nalga|milanesa de peceto|milanesa de bola de lomo|milanesa de cuadrada|carne vacuna|carne picada|asado|tira de asado|tapa de asado|tapa de nalga|vacio|bife|bife ancho|bife angosto|bife de chorizo|ojo de bife|churrasco|nalga|bola de lomo|cuadrada|peceto|cuadril|colita de cuadril|paleta vacuna|roast beef|osobuco|matambre|entrana|falda|marucha|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|costilla de cerdo|costillita de cerdo|solomillo de cerdo|matambrito|paleta de cerdo|chorizo fresco|chorizo criollo|chorizo bombon|chorizo puro cerdo|chorizo mezcla|morcilla|chinchulin|molleja|mondongo|higado|rinon|lengua vacuna|filet de merluza|merluza|salmon rosado|salmon|lenguado|abadejo|gatuzo|langostinos?|camarones?|calamar|pescado fresco)\b/;
 
 const CANNED_REGEX =
   /\b(?:atun|caballa|sardina|sardinas|jurel|mejillones?|berberechos?|duraznos? en almibar|anana en almibar|coctel de frutas|arvejas|choclo en lata|choclo cremoso|choclo amarillo|lentejas en lata|garbanzos en lata|porotos en lata|jardinera|pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|salsa de tomate|salsa fileto|salsa pomarola|salsa bolognesa|salsa portuguesa|aceitunas?|pickles|pepinillos|alcaparras|palmitos|champinones?|morron en conserva|conserva|enlatado)\b/;
@@ -443,7 +443,12 @@ const BREAKFAST_REGEX =
   /\b(?:cafe|nescafe|dolca|arlistan|cabrales|la virginia|capsulas? de cafe|te verde|te rojo|te negro|te de|te en hebras|te clasico|te boldo|te manzanilla|te tilo|te check|boldo|hojas de te|infusion|infusiones|tisana|hierbas para|mate cocido|yerba|taragui|playadito|cbse|rosamonte|amanda|cruz de malta|mananita|canarias|cacao|nesquik|toddy|chocolatada en polvo|mermelada|dulce de leche|dulce de batata|dulce de membrillo|miel|jalea|mantequilla de mani|pasta de mani|cereales?|copos de maiz|avena|granola|muesli)\b/;
 
 const PRODUCE_REGEX =
-  /\b(?:manzana roja|manzana verde|banana|naranja ombligo|mandarina|limon fresco|pera|uva|frutilla|palta|tomate redondo|tomate cherry|tomate perita fresco|papa negra|papa blanca|papa cepillada|batata|cebolla|ajo fresco|zanahoria|lechuga|espinaca|acelga|zapallo|calabaza|zapallito|berenjena|morron rojo|morron verde|pepino|brocoli|coliflor|rucula|radicheta|perejil|cebolla de verdeo|ensalada|verdura|fruta fresca|espinaca deshidratada)\b/;
+  /\b(?:manzana roja|manzana verde|banana|naranja ombligo|naranja para jugo|mandarina|limon fresco|pera|uva|frutilla|palta|durazno|pelon|ciruela|damasco|kiwi|sandia|melon|tomate redondo|tomate cherry|tomate perita fresco|papa negra|papa blanca|papa cepillada|batata|cebolla|ajo fresco|zanahoria|lechuga|espinaca|acelga|zapallo|calabaza|anco|cabutia|zapallito|zucchini|berenjena|morron rojo|morron verde|morron amarillo|pimiento|pepino|brocoli|coliflor|rucula|radicheta|remolacha|rabanito|apio|puerro|repollo|chaucha|hinojo|esparrago|jengibre|perejil|albahaca|cilantro|cebolla de verdeo|ensalada|mix de hojas|verdura|fruta fresca|espinaca deshidratada)\b/;
+
+const PRODUCE_CATEGORY_FRESH_REGEX =
+  /\b(?:frutas y verduras|verduleria|fruteria|frutas sueltas|frutas empaquetadas|hortalizas|verduras empaquetadas|verduras frescas|verduras cortadas|ensaladas listas|ensaladas preparadas)\b/;
+const MEAT_CATEGORY_FRESH_REGEX =
+  /\b(?:carniceria|carne vacuna|carnes y pescados|pollo y granja|pollo y aves|pollo y pavo|carne de cerdo|pescaderia|menudencias)\b/;
 
 const HOME_BAZAAR_REGEX =
   /\b(?:taza|tazon|vaso|copa|jarra|termo|mate|bombilla|tupper|hermetico|bowl|plato|cubiertos?|cuchillo|tenedor|cuchara|azucarera|olla|sarten|cacerola|pava|fuente|molde|tabla de picar|colador|rallador|abrelatas|sacacorchos|vela|velas|sahumerio|difusor|percha|broche|pilas?|lampara|foco|alargue|cesto|canasto|organizador|botella deportiva|botella termica|fosforos?|bazar)\b/;
@@ -729,10 +734,11 @@ export function classifyProductSectorAndSubcategory(
     return finish("aceites-y-condimentos");
   }
 
-  // 11. Quesos y Fiambres
+  // 11. Quesos y Fiambres (no capturar carnes frescas de carnicería como bondiola/paleta de cerdo)
   if (
     !NOT_CHEESE_DELI_REGEX.test(titleNorm) &&
     !/\bsnacks?\b/.test(catNorm) &&
+    !MEAT_CATEGORY_FRESH_REGEX.test(catNorm) &&
     CHEESE_DELI_REGEX.test(combinedTitleBrand)
   ) {
     return finish("quesos-y-fiambres");
@@ -750,8 +756,10 @@ export function classifyProductSectorAndSubcategory(
 
   // 13. Carnicería y Pollería
   if (
-    !/\b(?:caldo|sopa|snack|roll crocante|salsa|condimento)\b/.test(titleNorm) &&
-    MEAT_POULTRY_REGEX.test(combinedTitleBrand)
+    !/\b(?:caldo|sopa|snack|roll crocante|salsa|condimento|carbon|lena)\b/.test(titleNorm) &&
+    (MEAT_POULTRY_REGEX.test(combinedTitleBrand) ||
+      (MEAT_CATEGORY_FRESH_REGEX.test(catNorm) &&
+        !/\b(?:congelad|conserva|enlatad|fiambre|queso|embutido seco|carbon|lena)\b/.test(catNorm)))
   ) {
     return finish("carniceria-y-polleria");
   }
@@ -800,8 +808,13 @@ export function classifyProductSectorAndSubcategory(
     return finish("desayuno-y-merienda");
   }
 
-  // 20. Verdulería y Frutería
-  if (PRODUCE_REGEX.test(combinedTitleBrand)) {
+  // 20. Verdulería y Frutería (incluye productos de nodos VTEX de Frutas y Verduras frescas, excluyendo frutos secos/huevos/congelados)
+  if (
+    PRODUCE_REGEX.test(combinedTitleBrand) ||
+    (PRODUCE_CATEGORY_FRESH_REGEX.test(catNorm) &&
+      !/\b(?:frutas? secas?|desecad|huevos?|legumbres?|semillas?|congelad|conserva)\b/.test(catNorm) &&
+      !/\b(?:nueces|almendras|mani|pasas|castanas|avellanas|pistachos|huevo|huevos|maple)\b/.test(titleNorm))
+  ) {
     return finish("verduleria-y-fruteria");
   }
 

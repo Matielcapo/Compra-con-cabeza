@@ -238,4 +238,41 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     }),
     "galletitas-y-snacks"
   );
+
+  // Casos frescos de Carnicería/Pollería y Verdulería/Frutería (sin mezclar congelados/fiambres/huevos/frutos secos)
+  assert.equal(
+    classifyProductSector({
+      title: "Bondiola de Cerdo x Kg",
+      rawCategories: ["Carnes", "Carne de Cerdo"],
+    }),
+    "carniceria-y-polleria"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Bola de Lomo Novillito Estancias Coto x Kg",
+      rawCategories: ["Carnicería", "Carne Vacuna"],
+    }),
+    "carniceria-y-polleria"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Zapallo Anco x Kg",
+      rawCategories: ["Frutas y Verduras", "Verduras"],
+    }),
+    "verduleria-y-fruteria"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Huevos Blancos Grandes x 12 u",
+      rawCategories: ["Frutas y Verduras", "Huevos"],
+    }),
+    "lacteos-y-huevos"
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Almendras Peladas 200 g",
+      rawCategories: ["Frutas y Verduras", "Frutas Secas y Desecadas"],
+    }),
+    "galletitas-y-snacks"
+  );
 });
