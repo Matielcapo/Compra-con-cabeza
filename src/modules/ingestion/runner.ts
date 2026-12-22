@@ -177,6 +177,86 @@ export function planListingPersistenceAction(
   return { action: "touch_only" };
 }
 
+export function normalizeMerchantWebsiteHost(
+  url: string | null | undefined
+): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(
+      /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+    );
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    return host.length > 0 ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface CanonicalMerchantCandidate {
+  readonly id: string;
+  readonly sourceId?: string | null;
+  readonly externalRef?: string | null;
+  readonly name: string;
+  readonly websiteUrl: string | null;
+  readonly manualEstablishmentType: string | null;
+}
+
+/**
+ * Resuelve si un comercio entrante corresponde a un comercio canónico ya existente
+ * (incluso creado por otra fuente de la misma cadena, ej. VTEX Sitemap vs VTEX Catalog API)
+ * para evitar filas duplicadas en `merchants`.
+ */
+export function findCanonicalExistingMerchant(
+  existingMerchants: readonly CanonicalMerchantCandidate[],
+  incoming: {
+    readonly sourceId: string;
+    readonly externalRef: string | null;
+    readonly name: string;
+    readonly websiteUrl: string | null;
+  }
+): CanonicalMerchantCandidate | null {
+  const incomingName = incoming.name.trim().toLowerCase();
+  const incomingHost = normalizeMerchantWebsiteHost(incoming.websiteUrl);
+
+  // 1. Misma fuente + mismo externalRef
+  if (incoming.externalRef) {
+    const bySourceRef = existingMerchants.find(
+      (m) =>
+        m.sourceId === incoming.sourceId &&
+        m.externalRef === incoming.externalRef
+    );
+    if (bySourceRef) return bySourceRef;
+  }
+
+  // 2. Mismo host de sitio web normalizado (unifica Sitemap + Catalog API de la misma cadena)
+  if (incomingHost) {
+    const byHost = existingMerchants.find(
+      (m) => normalizeMerchantWebsiteHost(m.websiteUrl) === incomingHost
+    );
+    if (byHost) return byHost;
+  }
+
+  // 3. Mismo externalRef en otra fuente
+  if (incoming.externalRef) {
+    const byRef = existingMerchants.find(
+      (m) => m.externalRef === incoming.externalRef
+    );
+    if (byRef) return byRef;
+  }
+
+  // 4. Mismo nombre normalizado
+  if (incomingName) {
+    const byName = existingMerchants.find(
+      (m) => m.name.trim().toLowerCase() === incomingName
+    );
+    if (byName) return byName;
+  }
+
+  return null;
+}
+
 interface ExistingListingRow {
   readonly id: string;
   readonly merchantId: string;
@@ -492,39 +572,30 @@ export class IngestionRunner {
       }
     }
 
-    // 1. Pre-cargar comercios existentes de esta fuente y persistir dinámicamente
+    // 1. Pre-cargar comercios activos (transversal a fuentes) para resolver siempre la cadena canónica
+    //    y evitar crear comercios duplicados cuando una misma tienda tiene múltiples fuentes (ej. Sitemap + API)
     const existingMerchantsRows = await this.executor
       .select({
         id: merchants.id,
+        sourceId: merchants.sourceId,
         name: merchants.name,
         externalRef: merchants.externalRef,
         websiteUrl: merchants.websiteUrl,
         manualEstablishmentType: merchants.manualEstablishmentType,
       })
       .from(merchants)
-      .where(eq(merchants.sourceId, batch.sourceId));
+      .where(eq(merchants.isActive, true));
 
-    type ExistingMerchantEntry = {
-      id: string;
-      websiteUrl: string | null;
-      manualEstablishmentType: string | null;
-    };
-    const existingMerchantByRef = new Map<string, ExistingMerchantEntry>();
-    const existingMerchantByName = new Map<string, ExistingMerchantEntry>();
-    for (const row of existingMerchantsRows) {
-      const entry: ExistingMerchantEntry = {
+    const knownMerchants: CanonicalMerchantCandidate[] = existingMerchantsRows.map(
+      (row) => ({
         id: row.id,
+        sourceId: row.sourceId,
+        externalRef: row.externalRef,
+        name: row.name,
         websiteUrl: row.websiteUrl,
         manualEstablishmentType: row.manualEstablishmentType,
-      };
-      if (row.externalRef) {
-        existingMerchantByRef.set(row.externalRef, entry);
-      }
-      const lowerName = row.name.trim().toLowerCase();
-      if (lowerName) {
-        existingMerchantByName.set(lowerName, entry);
-      }
-    }
+      })
+    );
 
     const merchantIdByRef = new Map<string, string>();
     let defaultMerchantId: string | null = null;
@@ -564,20 +635,25 @@ export class IngestionRunner {
         rawData: rawMerchant.rawData,
       });
 
-      const existing =
-        (externalRef ? existingMerchantByRef.get(externalRef) : undefined) ??
-        existingMerchantByName.get(name.toLowerCase());
+      const existing = findCanonicalExistingMerchant(knownMerchants, {
+        sourceId: batch.sourceId,
+        externalRef,
+        name,
+        websiteUrl: rawMerchant.websiteUrl ?? null,
+      });
       if (existing) {
         await this.executor
           .update(merchants)
           .set({
-            name,
+            name: existing.name || name,
             legalName: rawMerchant.legalName ?? null,
             taxId: rawMerchant.taxId ?? null,
             websiteUrl: rawMerchant.websiteUrl ?? existing.websiteUrl ?? null,
             // Nunca sobrescribimos manualEstablishmentType / manualOverrideAt / manualOverrideNotes ni rawData
             establishmentType: classification.establishmentType,
-            classificationStatus: classification.classificationStatus,
+            classificationStatus: existing.manualEstablishmentType
+              ? "clasificado"
+              : classification.classificationStatus,
             classificationConfidence: classification.classificationConfidence,
             updatedAt: new Date(),
           })
@@ -602,15 +678,14 @@ export class IngestionRunner {
         })
         .returning({ id: merchants.id });
 
-      const newEntry: ExistingMerchantEntry = {
+      knownMerchants.push({
         id: inserted.id,
+        sourceId: batch.sourceId,
+        externalRef,
+        name,
         websiteUrl: rawMerchant.websiteUrl ?? null,
         manualEstablishmentType: null,
-      };
-      if (externalRef) {
-        existingMerchantByRef.set(externalRef, newEntry);
-      }
-      existingMerchantByName.set(name.toLowerCase(), newEntry);
+      });
       merchantsInserted += 1;
       return inserted.id;
     };
@@ -930,11 +1005,14 @@ export class IngestionRunner {
       }
     }
 
-    // 5. Pre-cargar publicaciones existentes de esta fuente para actualización idempotente
+    // 5. Pre-cargar publicaciones existentes de los comercios del lote (transversal a fuentes) para actualización idempotente
     const existingByMerchantExt = new Map<string, ExistingListingRow>();
     const existingByMerchantUrl = new Map<string, ExistingListingRow>();
 
     if (validatedEntries.length > 0) {
+      const batchMerchantIds = [
+        ...new Set(validatedEntries.map((e) => e.merchantId)),
+      ];
       const existingListingRows = await this.executor
         .select({
           id: listings.id,
@@ -953,7 +1031,11 @@ export class IngestionRunner {
           mappingLocked: listings.mappingLocked,
         })
         .from(listings)
-        .where(eq(listings.sourceId, batch.sourceId));
+        .where(
+          batchMerchantIds.length > 0
+            ? inArray(listings.merchantId, batchMerchantIds)
+            : eq(listings.sourceId, batch.sourceId)
+        );
 
       const existingProductIds = [
         ...new Set(

@@ -1167,6 +1167,9 @@ function formatEstablishmentTypeLabel(value: string): string {
   if (value === PENDING_CLASSIFICATION_FILTER_VALUE) {
     return "Pendiente de clasificación";
   }
+  if (value === "petshop" || value === "pet_shop") {
+    return "Pet shop";
+  }
   return value
     .replace(/^especializado_/, "Especializado: ")
     .replace(/_/g, " ")

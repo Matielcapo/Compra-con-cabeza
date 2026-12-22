@@ -11,9 +11,12 @@ import {
   validateProductImportRow,
 } from "../master-csv";
 import {
+  findCanonicalExistingMerchant,
+  normalizeMerchantWebsiteHost,
   planListingPersistenceAction,
   resolveIngestionRunMode,
 } from "../../ingestion/runner";
+import { formatEstablishmentType, formatStoreName } from "../../../components/formatters";
 
 const SAMPLE_UUID_1 = "11111111-1111-4111-8111-111111111111";
 const SAMPLE_UUID_2 = "22222222-2222-4222-8222-222222222222";
@@ -296,4 +299,59 @@ test("ingestion runner: locks de Catálogo Maestro protegen fichas curadas y mod
 
   assert.equal(resolveIngestionRunMode("price_only"), "price_only");
   assert.equal(resolveIngestionRunMode("new_as_pending"), "new_as_pending");
+});
+
+test("ingestion runner: resuelve comercio canónico entre fuentes VTEX (Sitemap vs Catalog API) y evita duplicados en facetas", () => {
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.jumbo.com.ar/productos"),
+    "jumbo.com.ar"
+  );
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://diaonline.supermercadosdia.com.ar/"),
+    "diaonline.supermercadosdia.com.ar"
+  );
+
+  const existing = [
+    {
+      id: SAMPLE_UUID_1,
+      sourceId: "src-sitemap-jumbo",
+      externalRef: "schemaorg:jumbo_argentina",
+      name: "Jumbo Argentina",
+      websiteUrl: "https://www.jumbo.com.ar",
+      manualEstablishmentType: null,
+    },
+    {
+      id: SAMPLE_UUID_2,
+      sourceId: "src-sitemap-dia",
+      externalRef: "schemaorg:supermercados_dia",
+      name: "Supermercados DIA",
+      websiteUrl: "https://diaonline.supermercadosdia.com.ar",
+      manualEstablishmentType: null,
+    },
+  ];
+
+  // Segunda fuente VTEX Catalog API debe resolver al mismo comercio canónico (nunca crear fila duplicada)
+  const resolvedJumbo = findCanonicalExistingMerchant(existing, {
+    sourceId: "src-vtex-api-jumbo",
+    externalRef: "vtex:jumbo.com.ar",
+    name: "Jumbo",
+    websiteUrl: "https://www.jumbo.com.ar",
+  });
+  assert.equal(resolvedJumbo?.id, SAMPLE_UUID_1);
+
+  const resolvedDia = findCanonicalExistingMerchant(existing, {
+    sourceId: "src-vtex-api-dia",
+    externalRef: "vtex:diaonline.supermercadosdia.com.ar",
+    name: "Supermercados DIA",
+    websiteUrl: "https://diaonline.supermercadosdia.com.ar",
+  });
+  assert.equal(resolvedDia?.id, SAMPLE_UUID_2);
+
+  // Verificar rubros formateados para Kiosco.ar y Pet Shop (Nutrican / Timoteo)
+  assert.equal(formatEstablishmentType("kiosco"), "Kiosco");
+  assert.equal(formatEstablishmentType("petshop"), "Pet shop");
+
+  // Verificación de unicidad de nombres de comercios mostrados en facetas
+  const displayNames = existing.map((m) => formatStoreName(m.name));
+  assert.equal(new Set(displayNames).size, displayNames.length);
 });
