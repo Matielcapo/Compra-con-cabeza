@@ -166,18 +166,42 @@ export function decodeHtmlEntities(input: string): string {
 }
 
 /**
+ * Detecta GTINs de relleno o sintéticos no pesables (ej. `7800000000000`, `1230000000000`,
+ * `9999999999911`, `0000000079xxx` o secuencias `123456789...`).
+ */
+export function isPlaceholderGtin(digits: string): boolean {
+  // Un solo dígito repetido (ej. 0000000000000, 11111111111111)
+  if (/^(\d)\1+$/.test(digits)) return true;
+  // 7 o más dígitos idénticos seguidos (ej. 9999999999911, 7800000000000, 0000000079123)
+  // Excluye códigos pesables reales `2...` salvo que tengan >= 9 ceros seguidos
+  if (digits.startsWith("2")) {
+    if (/0{9,}/.test(digits) || /([1-9])\1{6,}/.test(digits)) return true;
+  } else if (/(\d)\1{6,}/.test(digits)) {
+    return true;
+  }
+  // Secuencias crecientes/decrecientes sintéticas al inicio del código
+  if (
+    digits.startsWith("12345678") ||
+    digits.startsWith("01234567") ||
+    digits.startsWith("98765432")
+  ) {
+    return true;
+  }
+  // SKUs internos VTEX rellenos con ceros a la izquierda de 8 dígitos (ej. 00001616)
+  if (digits.length === 8 && digits.startsWith("00")) return true;
+  return false;
+}
+
+/**
  * Normaliza un código GTIN/EAN (8, 12, 13 o 14 dígitos) descartando placeholders
- * repetitivos (ej. `0000000000000`, `11111111111111`).
+ * repetitivos, secuencias sintéticas o códigos con >= 7 ceros/dígitos repetidos.
  */
 export function normalizeGtin(value: unknown): string | null {
   const raw = asNonEmptyString(value);
   if (!raw) return null;
   const digits = raw.replace(/[^0-9]/g, "");
   if (![8, 12, 13, 14].includes(digits.length)) return null;
-  // Descartar códigos de relleno de un solo dígito repetido (ej. 11111111111111)
-  if (/^(\d)\1+$/.test(digits)) return null;
-  // Descartar SKUs internos VTEX rellenos con ceros a la izquierda de 8 dígitos (ej. 00001616, 00239124)
-  if (digits.length === 8 && digits.startsWith("00")) return null;
+  if (isPlaceholderGtin(digits)) return null;
   return digits;
 }
 

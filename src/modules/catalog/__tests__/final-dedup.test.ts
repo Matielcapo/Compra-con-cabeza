@@ -7,6 +7,8 @@ import {
   type DedupProductRow,
 } from "../final-dedup";
 import { normalizeArgentineMeasure } from "../normalize";
+import { isPlaceholderGtin, normalizeGtin } from "@/modules/ingestion/adapters/helpers";
+import { shouldBlockSameMerchantGtinCollision } from "@/modules/ingestion/runner";
 
 describe("normalizeArgentineMeasure — formatos pegados y variantes argentinas", () => {
   it("parsea 4UX30MT, 8UNI., 250CC, 500GRS, 1,5LT y X12U correctamente", () => {
@@ -202,5 +204,59 @@ describe("final-dedup — reglas conservadoras de deduplicación", () => {
     const plan = planConservativeMerges(rows);
     assert.equal(plan.merges.length, 1);
     assert.equal(plan.merges[0].method, "weighable_2x_exact");
+  });
+});
+
+describe("blindaje ingesta — GTINs sintéticos y colisión mismo comercio", () => {
+  it("rechaza GTINs de relleno no pesables y conserva EAN-13 y pesables 2... válidos", () => {
+    assert.equal(normalizeGtin("7800000000000"), null);
+    assert.equal(normalizeGtin("1230000000000"), null);
+    assert.equal(normalizeGtin("9999999999911"), null);
+    assert.equal(normalizeGtin("0000000079123"), null);
+    assert.equal(normalizeGtin("1234567890128"), null);
+    assert.equal(isPlaceholderGtin("7800000000000"), true);
+
+    assert.equal(normalizeGtin("7790895000997"), "7790895000997");
+    assert.equal(normalizeGtin("2001234000001"), "2001234000001");
+  });
+
+  it("bloquea colisión por GTIN en el mismo comercio con distinto external_id y pack/título divergente", () => {
+    assert.equal(
+      shouldBlockSameMerchantGtinCollision(
+        "Jarra Acapulco Rigolleau 1.25l Flint X12 Transparente",
+        "330517",
+        "Jarra Acapulco Rigolleau 1.25l Flint Vidrio Transparente",
+        "330513"
+      ),
+      true
+    );
+    assert.equal(
+      shouldBlockSameMerchantGtinCollision(
+        "Set 6 Copas Cerveza Nadir Windsor 330ml Vidrio",
+        "287648",
+        "Copa cervecero Nadir Windsor 330 ml",
+        "253725"
+      ),
+      true
+    );
+    assert.equal(
+      shouldBlockSameMerchantGtinCollision(
+        "Perfume Armaf Club de Nuit Intense 105ml",
+        "90002",
+        "Perfume Lattafa Khamrah 100ml",
+        "90001"
+      ),
+      true
+    );
+    // Mismo external_id -> permitido (actualización normal)
+    assert.equal(
+      shouldBlockSameMerchantGtinCollision(
+        "Copa cervecero Nadir Windsor 330 ml",
+        "253725",
+        "Copa cervecero Nadir Windsor 330 ml",
+        "253725"
+      ),
+      false
+    );
   });
 });

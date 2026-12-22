@@ -288,6 +288,52 @@ interface PreparedListingWork {
   readonly insertAsPending?: boolean;
 }
 
+const SAME_MERCHANT_PACK_SET_REGEX =
+  /\b(?:set\s*(?:de\s*)?\d+|pack\s*x?\s*\d+|x\s*(?:2|3|4|6|8|10|12|16|18|20|24|25|30|36|48|50)\b|bateria\s+de\s+cocina|combo\b)/i;
+
+function extractNormalizedTitleTokens(title: string): Set<string> {
+  const cleaned = title
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return new Set(cleaned.split(/\s+/).filter((t) => t.length > 1));
+}
+
+/**
+ * Impide fusionar por GTIN dos listings del MISMO comercio con distinto `external_id`
+ * cuando difieren en pack/set (`x2`/`x6`/`x12`/`x24`/`x48`/`Set`) o cuando el título
+ * diverge fuertemente (ej. distintos perfumes o distintas ollas reutilizando un EAN).
+ */
+export function shouldBlockSameMerchantGtinCollision(
+  incomingTitle: string,
+  incomingExternalId: string | null,
+  existingTitle: string,
+  existingExternalId: string | null
+): boolean {
+  if (!incomingExternalId || !existingExternalId) return false;
+  if (incomingExternalId === existingExternalId) return false;
+
+  if (hasPackUnitDivergence(incomingTitle, existingTitle)) return true;
+
+  const packA = (incomingTitle.match(SAME_MERCHANT_PACK_SET_REGEX)?.[0] ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  const packB = (existingTitle.match(SAME_MERCHANT_PACK_SET_REGEX)?.[0] ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  if (packA !== packB) return true;
+
+  const tokA = extractNormalizedTitleTokens(incomingTitle);
+  const tokB = extractNormalizedTitleTokens(existingTitle);
+  if (tokA.size === 0 || tokB.size === 0) return false;
+  let inter = 0;
+  for (const t of tokA) if (tokB.has(t)) inter += 1;
+  const minSize = Math.min(tokA.size, tokB.size);
+  return minSize > 0 && inter / minSize < 0.55;
+}
+
 function chunkArray<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -1013,6 +1059,10 @@ export class IngestionRunner {
     // 5. Pre-cargar publicaciones existentes de los comercios del lote (transversal a fuentes) para actualización idempotente
     const existingByMerchantExt = new Map<string, ExistingListingRow>();
     const existingByMerchantUrl = new Map<string, ExistingListingRow>();
+    const existingByMerchantProduct = new Map<
+      string,
+      { readonly externalId: string | null; readonly rawTitle: string }
+    >();
 
     if (validatedEntries.length > 0) {
       const batchMerchantIds = [
@@ -1087,6 +1137,15 @@ export class IngestionRunner {
         if (row.sourceUrl) {
           existingByMerchantUrl.set(`${row.merchantId}::${row.sourceUrl}`, row);
         }
+        if (row.productId && row.mappingStatus !== "ignorado") {
+          const mpKey = `${row.merchantId}::${row.productId}`;
+          if (!existingByMerchantProduct.has(mpKey)) {
+            existingByMerchantProduct.set(mpKey, {
+              externalId: row.externalId,
+              rawTitle: row.rawTitle,
+            });
+          }
+        }
       }
     }
 
@@ -1123,12 +1182,31 @@ export class IngestionRunner {
           if (data.gtin) {
             const candidatePid = productIdByGtin.get(data.gtin) ?? null;
             const candidateName = productNameByGtin.get(data.gtin) ?? "";
-            // Evitar mezclar multipack/sixpack/caja cerrada con unidad suelta bajo el mismo product_id
+            const sameMerchantPrior = candidatePid
+              ? existingByMerchantProduct.get(`${merchantId}::${candidatePid}`)
+              : undefined;
+            const blockedSameMerchant = Boolean(
+              sameMerchantPrior &&
+                shouldBlockSameMerchantGtinCollision(
+                  data.rawTitle,
+                  data.externalId,
+                  sameMerchantPrior.rawTitle,
+                  sameMerchantPrior.externalId
+                )
+            );
+            // Evitar mezclar multipack/sixpack/caja cerrada o distintos SKUs del mismo comercio bajo el mismo product_id
             productId =
               candidatePid &&
+              !blockedSameMerchant &&
               (!candidateName || !hasPackUnitDivergence(data.rawTitle, candidateName))
                 ? candidatePid
                 : null;
+            if (productId && !sameMerchantPrior) {
+              existingByMerchantProduct.set(`${merchantId}::${productId}`, {
+                externalId: data.externalId,
+                rawTitle: data.rawTitle,
+              });
+            }
           } else if (runMode === "default") {
             const candidate = buildNormalizedProductCandidate({
               rawTitle: data.rawTitle,
