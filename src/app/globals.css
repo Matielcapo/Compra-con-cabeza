@@ -2257,3 +2257,439 @@ summary:focus-visible,
     flex-wrap: wrap;
   }
 }
+
+/* ============================================================================
+   Pulido Visual UI — Encabezado, Buscador, Mi lista sticky/scroll,
+   Grilla 5×4 de Sectores y Subcategorías ilustradas
+   ============================================================================ */
+
+/* 1. Encabezado compacto, pin minimalista y buscador */
+.top-header {
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.8rem;
+}
+
+.location-pin-icon {
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.search-bar-container {
+  margin-bottom: 0.95rem;
+}
+
+.search-input-icon {
+  position: absolute;
+  left: 0.88rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.search-input-with-icons {
+  padding-left: 2.45rem;
+  padding-right: 2.35rem;
+}
+
+.search-input-with-icons::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 0.55rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #64748b;
+  font-size: 1.15rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.search-submit-btn {
+  min-width: 112px;
+  padding: 0.7rem 1.45rem;
+}
+
+.search-subbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.search-subbar-row .browse-tabs-row {
+  margin-bottom: 0;
+}
+
+.quick-search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.quick-search-chip {
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.quick-search-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+
+/* 2. Barra lateral derecha ("Mi lista") — sticky, scroll visible, plegable */
+.lists-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+@media (min-width: 1121px) {
+  .lists-column {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+  }
+}
+
+.lists-main-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.lists-main-card-collapsed {
+  flex: 0 0 auto;
+}
+
+.list-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.list-collapse-btn {
+  padding: 0.25rem 0.42rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.list-collapse-btn:hover {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.chevron-icon {
+  display: block;
+  transition: transform 0.16s ease;
+}
+
+.chevron-collapsed {
+  transform: rotate(-90deg);
+}
+
+.list-fixed-block {
+  flex-shrink: 0;
+}
+
+.shopping-list-scroll {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 360px;
+  overflow-y: auto;
+  resize: vertical;
+  padding-right: 0.25rem;
+  margin-bottom: 0.55rem;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.shopping-list-scroll-tall {
+  max-height: 54vh;
+}
+
+.shopping-list-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.shopping-list-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.shopping-list-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
+.shopping-list-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.shopping-list-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.shopping-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.34rem 0.45rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fafbfc;
+  min-width: 0;
+}
+
+.shopping-list-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-height-toggle-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -0.25rem;
+  margin-bottom: 0.45rem;
+  flex-shrink: 0;
+}
+
+.list-height-toggle-btn {
+  font-size: 0.74rem;
+  padding: 0.1rem 0.2rem;
+  color: var(--text-muted);
+}
+
+.list-cta-footer {
+  flex-shrink: 0;
+  margin-top: 0.35rem;
+}
+
+.budget-card {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1120px) {
+  .lists-column {
+    position: static;
+    max-height: none;
+  }
+  .shopping-list-scroll {
+    max-height: 300px;
+    resize: none;
+  }
+}
+
+/* 3. Grilla principal de Sectores 5×4 (sin doble borde duro, títulos naturales, SVGs alineados y +22% más grandes) */
+.sector-section {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(226, 232, 240, 0.75);
+  box-shadow: none;
+  padding: 0.9rem 0.95rem 1rem;
+}
+
+.sector-card {
+  padding: 0.5rem 0.45rem 0.52rem;
+  gap: 0.22rem;
+}
+
+.sector-card-all {
+  background: #f4f7f6;
+  border-color: #d6e2df;
+}
+
+.sector-card-label {
+  text-transform: none;
+  letter-spacing: -0.005em;
+  font-size: 0.77rem;
+  font-weight: 700;
+  line-height: 1.22;
+  min-height: 2.3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+}
+
+.sector-card-art {
+  padding: 0.05rem 0.15rem;
+}
+
+.sector-card-img {
+  max-width: 118px;
+  max-height: 84px;
+}
+
+/* 4. Vista interior de Subcategorías — misma estética flat/line-art que Sectores */
+.subcategory-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+  padding: 0.48rem 0.75rem;
+}
+
+.sector-breadcrumb-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.sector-breadcrumb-sep {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.subcategory-section-head {
+  margin-bottom: 0.75rem;
+}
+
+.subcategory-grid {
+  display: grid;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.subcategory-grid-3 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 640px) {
+  .subcategory-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.subcategory-grid-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 640px) {
+  .subcategory-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.subcategory-grid-5 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 640px) {
+  .subcategory-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .subcategory-grid-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.subcategory-grid-auto {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 640px) {
+  .subcategory-grid-auto {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .subcategory-grid-auto {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.subcategory-card-visual {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.65rem 0.55rem 0.6rem;
+  background: #faf8f4;
+  border: 1px solid #e7e3da;
+  border-radius: 11px;
+  text-align: center;
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.subcategory-card-visual:hover {
+  background: #ffffff;
+  border-color: var(--accent);
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.08);
+  transform: translateY(-1px);
+}
+
+.subcategory-card-visual .subcategory-card-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.24;
+  min-height: 2.3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+}
+
+.subcategory-card-art {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0;
+}
+
+.subcategory-card-svg,
+.subcategory-card-img {
+  width: 60px;
+  height: 50px;
+  object-fit: contain;
+  display: block;
+}

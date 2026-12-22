@@ -60,6 +60,8 @@ export function ListsAndBudgetPanel({
     lists.find((l) => l.id === activeListId) ?? lists[0] ?? null;
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [listSizeMode, setListSizeMode] = useState<"default" | "tall">("default");
   const [creatingList, setCreatingList] = useState(false);
   const [newListName, setNewListName] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -155,14 +157,14 @@ export function ListsAndBudgetPanel({
   };
 
   return (
-    <aside
-      className="lists-column"
-      style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
-    >
+    <aside className="lists-column">
       {/* Lista de compras */}
-      <section className="card" aria-label="Mi lista de compras">
+      <section
+        className={`card lists-main-card ${collapsed ? "lists-main-card-collapsed" : ""}`}
+        aria-label="Mi lista de compras"
+      >
         <div className="list-header-row">
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h2 className="section-title" style={{ margin: 0 }}>
               Mi lista
             </h2>
@@ -177,8 +179,34 @@ export function ListsAndBudgetPanel({
             )}
           </div>
 
-          {/* Menú discreto ⋯ */}
-          <div className="menu-wrap" ref={menuRef}>
+          <div className="list-header-actions">
+            <button
+              type="button"
+              className="btn btn-sm list-collapse-btn"
+              aria-label={collapsed ? "Expandir Mi lista" : "Contraer Mi lista"}
+              aria-expanded={!collapsed}
+              title={collapsed ? "Expandir lista" : "Contraer lista"}
+              onClick={() => setCollapsed((prev) => !prev)}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={collapsed ? "chevron-icon chevron-collapsed" : "chevron-icon"}
+                aria-hidden="true"
+              >
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+            </button>
+
+            {/* Menú discreto ⋯ */}
+            <div className="menu-wrap" ref={menuRef}>
             <button
               type="button"
               className="btn btn-sm menu-trigger"
@@ -284,20 +312,21 @@ export function ListsAndBudgetPanel({
             )}
           </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleFileImport}
-            style={{ display: "none" }}
-            aria-hidden="true"
-            tabIndex={-1}
-          />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleFileImport}
+              style={{ display: "none" }}
+              aria-hidden="true"
+              tabIndex={-1}
+            />
+          </div>
         </div>
 
         {/* Selector de lista si hay más de una o lista activa */}
-        {lists.length > 0 && activeList && (
-          <div style={{ marginTop: "0.65rem", marginBottom: "0.65rem" }}>
+        {!collapsed && lists.length > 0 && activeList && (
+          <div className="list-fixed-block" style={{ marginTop: "0.6rem", marginBottom: "0.55rem" }}>
             <select
               className="select"
               aria-label="Elegir lista"
@@ -317,7 +346,7 @@ export function ListsAndBudgetPanel({
         )}
 
         {/* Formulario inline para crear nueva lista */}
-        {creatingList && (
+        {!collapsed && creatingList && (
           <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.65rem" }}>
             <input
               className="input"
@@ -355,7 +384,7 @@ export function ListsAndBudgetPanel({
         )}
 
         {/* Formulario inline para renombrar lista */}
-        {renaming && activeList && (
+        {!collapsed && renaming && activeList && (
           <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.65rem" }}>
             <input
               className="input"
@@ -391,101 +420,139 @@ export function ListsAndBudgetPanel({
 
         {activeList && (
           <>
-            {/* Agregar producto rápido */}
-            <div style={{ display: "flex", gap: "0.35rem", marginBottom: "0.7rem" }}>
-              <input
-                className="input"
-                placeholder="Agregar producto a la lista..."
-                value={manualQuery}
-                onChange={(e) => setManualQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddItemSubmit();
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={handleAddItemSubmit}
-                aria-label="Agregar a la lista"
-              >
-                +
-              </button>
-            </div>
+            {!collapsed && (
+              <>
+                {/* Agregar producto rápido */}
+                <div className="list-fixed-block" style={{ display: "flex", gap: "0.35rem", marginBottom: "0.6rem" }}>
+                  <input
+                    className="input"
+                    placeholder="Agregar producto a la lista..."
+                    value={manualQuery}
+                    onChange={(e) => setManualQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleAddItemSubmit();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleAddItemSubmit}
+                    aria-label="Agregar a la lista"
+                  >
+                    +
+                  </button>
+                </div>
 
-            {/* Ítems de la lista */}
-            {activeList.items.length === 0 ? (
-              <p className="muted-note" style={{ margin: "0.35rem 0 0.8rem" }}>
-                Sumá productos desde la búsqueda o escribí arriba para armar tu
-                compra.
-              </p>
-            ) : (
-              <ul className="shopping-list-items">
-                {activeList.items.map((item) => (
-                  <li key={item.id} className="shopping-list-row">
-                    <span className="shopping-list-label">
-                      {formatProductTitle(item.query)}
-                    </span>
-                    <div className="qty-stepper">
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        aria-label={`Restar cantidad de ${item.query}`}
-                        onClick={() =>
-                          item.quantity <= 1
-                            ? onRemoveItem(activeList.id, item.id)
-                            : onUpdateItemQty(
-                                activeList.id,
-                                item.id,
-                                item.quantity - 1
-                              )
-                        }
-                      >
-                        −
-                      </button>
-                      <span className="qty-value">{item.quantity}</span>
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        aria-label={`Sumar cantidad de ${item.query}`}
-                        onClick={() =>
-                          onUpdateItemQty(
-                            activeList.id,
-                            item.id,
-                            item.quantity + 1
-                          )
-                        }
-                      >
-                        +
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="remove-item-btn"
-                      onClick={() => onRemoveItem(activeList.id, item.id)}
-                      title="Quitar"
-                      aria-label={`Quitar ${item.query}`}
+                {/* Ítems de la lista con scroll interno y barra visible */}
+                {activeList.items.length === 0 ? (
+                  <p className="muted-note" style={{ margin: "0.25rem 0 0.7rem" }}>
+                    Sumá productos desde la búsqueda o escribí arriba para armar tu
+                    compra.
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      className={`shopping-list-scroll ${
+                        listSizeMode === "tall" ? "shopping-list-scroll-tall" : ""
+                      }`}
                     >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                      <ul className="shopping-list-items">
+                        {activeList.items.map((item) => {
+                          const formattedTitle = formatProductTitle(item.query);
+                          return (
+                            <li key={item.id} className="shopping-list-row">
+                              <span
+                                className="shopping-list-label"
+                                title={formattedTitle}
+                              >
+                                {formattedTitle}
+                              </span>
+                              <div className="qty-stepper">
+                                <button
+                                  type="button"
+                                  className="qty-btn"
+                                  aria-label={`Restar cantidad de ${item.query}`}
+                                  onClick={() =>
+                                    item.quantity <= 1
+                                      ? onRemoveItem(activeList.id, item.id)
+                                      : onUpdateItemQty(
+                                          activeList.id,
+                                          item.id,
+                                          item.quantity - 1
+                                        )
+                                  }
+                                >
+                                  −
+                                </button>
+                                <span className="qty-value">{item.quantity}</span>
+                                <button
+                                  type="button"
+                                  className="qty-btn"
+                                  aria-label={`Sumar cantidad de ${item.query}`}
+                                  onClick={() =>
+                                    onUpdateItemQty(
+                                      activeList.id,
+                                      item.id,
+                                      item.quantity + 1
+                                    )
+                                  }
+                                >
+                                  +
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                className="remove-item-btn"
+                                onClick={() => onRemoveItem(activeList.id, item.id)}
+                                title="Quitar"
+                                aria-label={`Quitar ${item.query}`}
+                              >
+                                ×
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+
+                    {activeList.items.length >= 6 && (
+                      <div className="list-height-toggle-row">
+                        <button
+                          type="button"
+                          className="btn-link list-height-toggle-btn"
+                          onClick={() =>
+                            setListSizeMode((prev) =>
+                              prev === "default" ? "tall" : "default"
+                            )
+                          }
+                        >
+                          {listSizeMode === "default"
+                            ? "Ver más alta"
+                            : "Vista compacta"}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
             )}
 
-            {/* CTA principal */}
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: "100%", padding: "0.62rem 0.9rem" }}
-              disabled={activeList.items.length === 0 || optimizing}
-              onClick={onOptimizeActiveList}
-            >
-              {optimizing
-                ? "Comparando precios..."
-                : activeList.items.length > 0
-                  ? `Comparar dónde comprar (${activeList.items.length})`
-                  : "Comparar dónde comprar"}
-            </button>
+            {/* CTA principal siempre fija debajo de la lista */}
+            <div className="list-cta-footer">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%", padding: "0.62rem 0.9rem" }}
+                disabled={activeList.items.length === 0 || optimizing}
+                onClick={onOptimizeActiveList}
+              >
+                {optimizing
+                  ? "Comparando precios..."
+                  : activeList.items.length > 0
+                    ? `Comparar dónde comprar (${activeList.items.length})`
+                    : "Comparar dónde comprar"}
+              </button>
+            </div>
           </>
         )}
 
@@ -498,8 +565,8 @@ export function ListsAndBudgetPanel({
         )}
       </section>
 
-      {/* Presupuesto */}
-      <section className="card" aria-label="Presupuesto">
+      {/* Presupuesto siempre fijo debajo */}
+      <section className="card budget-card" aria-label="Presupuesto">
         <h2 className="section-title">Presupuesto</h2>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>

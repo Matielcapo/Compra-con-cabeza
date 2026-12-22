@@ -9,7 +9,8 @@ export function FloatingCartBar() {
   const pathname = usePathname();
   const { hydrated, totalItems, totalUnits } = useCart();
 
-  if (!hydrated || totalItems === 0 || pathname === "/changuito") {
+  // Evitar superposición y duplicación con el panel "Mi lista" y su botón en el home/catálogo
+  if (!hydrated || totalItems === 0 || pathname === "/" || pathname === "/changuito") {
     return null;
   }
 

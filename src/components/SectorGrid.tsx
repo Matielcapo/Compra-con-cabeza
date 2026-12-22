@@ -21,6 +21,9 @@ export function SectorGrid({
 }: SectorGridProps) {
   const sectors: readonly CatalogSectorSummary[] = data?.sectors ?? [];
   const activeCount = data?.activeSectorsCount ?? 0;
+  const totalCatalogCount =
+    data?.totalOnlineProducts ??
+    sectors.reduce((acc, s) => acc + s.productCount, 0);
 
   return (
     <section className="sector-section" aria-label="Sectores de productos">
@@ -33,19 +36,11 @@ export function SectorGrid({
               : `Seleccioná una categoría · ${activeCount} de ${sectors.length} con stock disponible`}
           </p>
         </div>
-
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={onShowAllProducts}
-        >
-          Ver todos
-        </button>
       </div>
 
       {loading || !data ? (
         <div className="sector-grid" aria-busy="true">
-          {Array.from({ length: 19 }).map((_, idx) => (
+          {Array.from({ length: 20 }).map((_, idx) => (
             <div key={idx} className="sector-card sector-card-skeleton">
               <span className="sector-skeleton-bar" />
               <span className="sector-skeleton-art" />
@@ -66,10 +61,9 @@ export function SectorGrid({
                   className="sector-card sector-card-disabled"
                   aria-disabled="true"
                 >
-                  <span className="sector-card-label">
-                    {sector.number}. {sector.label}
-                  </span>
+                  <span className="sector-card-label">{sector.label}</span>
                   <div className="sector-card-art">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={sector.iconPath}
                       alt=""
@@ -91,10 +85,9 @@ export function SectorGrid({
                 className="sector-card"
                 onClick={() => onSelectSector(sector.slug)}
               >
-                <span className="sector-card-label">
-                  {sector.number}. {sector.label}
-                </span>
+                <span className="sector-card-label">{sector.label}</span>
                 <div className="sector-card-art">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={sector.iconPath}
                     alt=""
@@ -108,6 +101,30 @@ export function SectorGrid({
               </button>
             );
           })}
+
+          {/* Casillero #20 para completar la grilla 5×4 sin hueco vacío */}
+          <button
+            type="button"
+            className="sector-card sector-card-all"
+            title="Todo el catálogo"
+            onClick={onShowAllProducts}
+          >
+            <span className="sector-card-label">Ver todos</span>
+            <div className="sector-card-art">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/sectors/ver-todos.svg"
+                alt=""
+                width={120}
+                height={84}
+                className="sector-card-img"
+                loading="lazy"
+              />
+            </div>
+            <span className="sector-card-count">
+              {totalCatalogCount.toLocaleString("es-AR")} prod.
+            </span>
+          </button>
         </div>
       )}
     </section>

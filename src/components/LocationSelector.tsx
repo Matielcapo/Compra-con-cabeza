@@ -116,7 +116,22 @@ export function LocationSelector({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
       >
-        <span aria-hidden="true">📍</span>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 20 20"
+          width="15"
+          height="15"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="location-pin-icon"
+          aria-hidden="true"
+        >
+          <path d="M10 17.5s5.5-5.1 5.5-9.5a5.5 5.5 0 1 0-11 0c0 4.4 5.5 9.5 5.5 9.5Z" />
+          <circle cx="10" cy="8" r="2" />
+        </svg>
         <strong>{summaryText}</strong>
         <span className="muted-note" style={{ fontSize: "0.7rem" }}>
           {open ? "▲" : "▼"}

@@ -61,7 +61,8 @@ import { SectorGrid } from "./SectorGrid";
 import { SubcategoryGrid } from "./SubcategoryGrid";
 
 const SEARCH_DEBOUNCE_MS = 320;
-const SUGGESTIONS_DEBOUNCE_MS = 160;
+const SUGGESTIONS_DEBOUNCE_MS = 250;
+const QUICK_SEARCH_CHIPS = ["Arroz", "Yerba", "Aceite", "Leche"] as const;
 
 function formatSuggestionType(type: SuggestionItem["type"]): string {
   switch (type) {
@@ -285,13 +286,13 @@ export function SearchWorkspace() {
     const seq = ++suggestionsSeqRef.current;
 
     const timer = setTimeout(() => {
-      fetch(`/api/search/suggestions?q=${encodeURIComponent(trimmed)}&limit=8`, {
+      fetch(`/api/search/suggestions?q=${encodeURIComponent(trimmed)}&limit=5`, {
         signal: controller.signal,
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { items?: SuggestionItem[] } | null) => {
           if (seq !== suggestionsSeqRef.current) return;
-          setSuggestions(data?.items ?? []);
+          setSuggestions((data?.items ?? []).slice(0, 5));
         })
         .catch((err: unknown) => {
           if (err instanceof Error && err.name === "AbortError") return;
@@ -648,7 +649,7 @@ export function SearchWorkspace() {
         <div>
           <h1 className="brand-title">Comparador de Precios</h1>
           <p className="brand-subtitle">
-            Buscá o elegí un sector, sumá productos a Mi lista y compará dónde te sale más barato en CABA y AMBA.
+            Buscá o elegí un sector, sumá productos a Mi lista y compará dónde te sale más barato.
           </p>
         </div>
         <LocationSelector location={location} onChange={setLocation} />
@@ -658,9 +659,26 @@ export function SearchWorkspace() {
       <section className="search-bar-container" aria-label="Buscador de productos">
         <div className="search-bar-row">
           <div className="search-input-wrap">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 20 20"
+              width="17"
+              height="17"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="search-input-icon"
+              aria-hidden="true"
+            >
+              <circle cx="9" cy="9" r="5.75" />
+              <path d="M13.5 13.5L17 17" />
+            </svg>
+
             <input
               type="search"
-              className="search-input"
+              className="search-input search-input-with-icons"
               placeholder="Buscá un producto o marca (ej. arroz, yerba, fideos, aceite)..."
               value={queryInput}
               onFocus={() => setShowSuggestions(true)}
@@ -678,6 +696,22 @@ export function SearchWorkspace() {
               }}
               aria-label="Buscar productos"
             />
+
+            {queryInput.length > 0 && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="Limpiar búsqueda"
+                onClick={() => {
+                  setQueryInput("");
+                  setDebouncedQuery("");
+                  setSuggestions([]);
+                  setShowSuggestions(false);
+                }}
+              >
+                ×
+              </button>
+            )}
 
             {showSuggestions && suggestions.length > 0 && (
               <ul className="suggestions-dropdown" role="listbox">
@@ -716,33 +750,54 @@ export function SearchWorkspace() {
           </button>
         </div>
 
-        <div className="browse-tabs-row" role="tablist" aria-label="Modo de navegación">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={showingSectorGrid}
-            className={`browse-tab-btn ${showingSectorGrid ? "active" : ""}`}
-            onClick={() => {
-              setQueryInput("");
-              setDebouncedQuery("");
-              setBrowseAllMode(false);
-              navigateSectorState(null);
-            }}
-          >
-            Sectores
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!showingSectorGrid && !showingSubcategoryGrid}
-            className={`browse-tab-btn ${!showingSectorGrid && !showingSubcategoryGrid ? "active" : ""}`}
-            onClick={() => {
-              navigateSectorState(null);
-              setBrowseAllMode(true);
-            }}
-          >
-            Ver todos
-          </button>
+        <div className="search-subbar-row">
+          <div className="browse-tabs-row" role="tablist" aria-label="Modo de navegación">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showingSectorGrid}
+              className={`browse-tab-btn ${showingSectorGrid ? "active" : ""}`}
+              onClick={() => {
+                setQueryInput("");
+                setDebouncedQuery("");
+                setBrowseAllMode(false);
+                navigateSectorState(null);
+              }}
+            >
+              Sectores
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!showingSectorGrid && !showingSubcategoryGrid}
+              className={`browse-tab-btn ${!showingSectorGrid && !showingSubcategoryGrid ? "active" : ""}`}
+              onClick={() => {
+                navigateSectorState(null);
+                setBrowseAllMode(true);
+              }}
+            >
+              Ver todos
+            </button>
+          </div>
+
+          <div className="quick-search-chips" aria-label="Búsquedas rápidas">
+            {QUICK_SEARCH_CHIPS.map((term) => (
+              <button
+                key={term}
+                type="button"
+                className="quick-search-chip"
+                onClick={() => {
+                  setQueryInput(term);
+                  setDebouncedQuery(term);
+                  setShowSuggestions(false);
+                  navigateSectorState(null);
+                  setBrowseAllMode(true);
+                }}
+              >
+                {term}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
