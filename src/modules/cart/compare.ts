@@ -1,3 +1,10 @@
+import {
+  findEquivalentSubstitutes,
+  type SubstituteCandidate,
+  type SubstituteMerchantCandidate,
+  type SubstituteProductInfo,
+} from "./substitutes";
+
 export const CART_MAX_ITEMS = 60;
 export const CART_MIN_QTY = 1;
 export const CART_MAX_QTY = 99;
@@ -15,6 +22,10 @@ export interface CartProductMeta {
   readonly name: string;
   readonly brand: string | null;
   readonly imageUrl: string | null;
+  readonly sectorSlug?: string | null;
+  readonly subcategorySlug?: string | null;
+  readonly presentationUnit?: string | null;
+  readonly quantity?: number | null;
 }
 
 export interface CartListingOffer {
@@ -57,6 +68,10 @@ export interface SingleStoreRankEntry {
   readonly totalPrice: number;
   readonly diffVsBestComplete: number | null;
   readonly items: readonly StoreLineDetail[];
+  readonly substitutesByMissingProduct?: Readonly<
+    Record<string, readonly SubstituteCandidate[]>
+  >;
+  readonly totalWithSubstitutes?: number;
 }
 
 export interface SplitStoreGroup {
@@ -495,5 +510,117 @@ export function computeCartComparison(
     singleStoreRanking,
     splitOptimal,
     splitMax2Stores,
+  };
+}
+
+function computeMedian(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Adjunta sugerencias de sustitutos equivalentes por comercio y producto faltante
+ * SIN modificar nunca `totalPrice`, `matchedCount`, `coveragePct` ni `missingProductIds`.
+ */
+export function attachSubstitutesToComparison(
+  comparison: CartCompareResponse,
+  requestedItems: readonly CartRequestItem[],
+  productsMeta: readonly CartProductMeta[],
+  activeOffers: readonly CartListingOffer[],
+  merchantCandidatesByStore: ReadonlyMap<string, readonly SubstituteMerchantCandidate[]>
+): CartCompareResponse {
+  const qtyByProductId = new Map<string, number>(
+    requestedItems.map((i) => [i.productId.toLowerCase(), i.qty])
+  );
+  const metaById = new Map<string, CartProductMeta>(
+    productsMeta.map((p) => [p.productId.toLowerCase(), p])
+  );
+
+  // Mediana de referencia por producto usando la mejor oferta por comercio
+  const bestByMerchantProduct = new Map<string, CartListingOffer>();
+  for (const offer of activeOffers) {
+    if (!Number.isFinite(offer.unitPrice) || offer.unitPrice <= 0) continue;
+    const pid = offer.productId.toLowerCase();
+    const key = `${offer.merchantId}::${pid}`;
+    const prev = bestByMerchantProduct.get(key);
+    if (!prev || offer.unitPrice < prev.unitPrice) {
+      bestByMerchantProduct.set(key, { ...offer, productId: pid });
+    }
+  }
+  const pricesByProduct = new Map<string, number[]>();
+  for (const offer of bestByMerchantProduct.values()) {
+    const arr = pricesByProduct.get(offer.productId) ?? [];
+    arr.push(offer.unitPrice);
+    pricesByProduct.set(offer.productId, arr);
+  }
+  const medianByProduct = new Map<string, number>();
+  for (const [pid, prices] of pricesByProduct.entries()) {
+    const med = computeMedian(prices);
+    if (med !== null && med > 0) {
+      medianByProduct.set(pid, med);
+    }
+  }
+
+  const enrichedRanking: SingleStoreRankEntry[] = comparison.singleStoreRanking.map(
+    (store) => {
+      if (store.missingProductIds.length === 0) return store;
+      const storeCandidates = merchantCandidatesByStore.get(store.merchantId);
+      if (!storeCandidates || storeCandidates.length === 0) return store;
+
+      const substitutesMap: Record<string, readonly SubstituteCandidate[]> = {};
+      let addedSubstitutesTotal = 0;
+      let anySubstituteFound = false;
+
+      for (const missingId of store.missingProductIds) {
+        const pid = missingId.toLowerCase();
+        const meta = metaById.get(pid);
+        if (!meta || !meta.sectorSlug || !meta.subcategorySlug) continue;
+
+        const targetInfo: SubstituteProductInfo = {
+          productId: pid,
+          name: meta.name,
+          brand: meta.brand,
+          sectorSlug: meta.sectorSlug,
+          subcategorySlug: meta.subcategorySlug,
+          presentationUnit: meta.presentationUnit ?? null,
+          quantity: meta.quantity ?? null,
+        };
+
+        const refMedian = medianByProduct.get(pid) ?? null;
+        if (refMedian === null || refMedian <= 0) continue;
+
+        const candidates = findEquivalentSubstitutes(
+          targetInfo,
+          refMedian,
+          storeCandidates,
+          3
+        );
+
+        if (candidates.length > 0) {
+          substitutesMap[pid] = candidates;
+          anySubstituteFound = true;
+          const qty = qtyByProductId.get(pid) ?? 1;
+          addedSubstitutesTotal = round2(
+            addedSubstitutesTotal + round2(candidates[0].price * qty)
+          );
+        }
+      }
+
+      if (!anySubstituteFound) return store;
+
+      return {
+        ...store,
+        substitutesByMissingProduct: substitutesMap,
+        totalWithSubstitutes: round2(store.totalPrice + addedSubstitutesTotal),
+      };
+    }
+  );
+
+  return {
+    ...comparison,
+    singleStoreRanking: enrichedRanking,
   };
 }

@@ -10,6 +10,7 @@ import {
   type CartCompareResponse,
   type SplitComparisonPlan,
 } from "@/modules/cart/compare";
+import type { SubstituteCandidate } from "@/modules/cart/substitutes";
 import { sanitizeExternalUrl } from "@/modules/search-lists/external-links";
 
 import { useCart } from "./CartProvider";
@@ -38,6 +39,8 @@ export function CartCompareView() {
 
   const [tab, setTab] = useState<CompareTab>("single");
   const [splitMode, setSplitMode] = useState<SplitMode>("max2");
+  const [includeSubstitutes, setIncludeSubstitutes] = useState(false);
+  const [selectedSubs, setSelectedSubs] = useState<Record<string, string>>({});
   const [data, setData] = useState<CartCompareResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +78,7 @@ export function CartCompareView() {
     fetch("/api/cart/compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items }),
+      body: JSON.stringify({ items, includeSubstitutes }),
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -107,7 +110,7 @@ export function CartCompareView() {
       });
 
     return () => controller.abort();
-  }, [hydrated, items]);
+  }, [hydrated, items, includeSubstitutes]);
 
   const handleCopyShareLink = async () => {
     if (items.length === 0) return;
@@ -128,6 +131,36 @@ export function CartCompareView() {
   }, [data, splitMode]);
 
   const bestSingle = data?.singleStoreRanking[0] ?? null;
+
+  const hasAnyMissingInSingle = useMemo(
+    () =>
+      Boolean(
+        data?.singleStoreRanking.some((s) => s.missingProductIds.length > 0)
+      ),
+    [data]
+  );
+
+  const qtyByProductId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      map.set(item.productId.toLowerCase(), item.qty);
+    }
+    return map;
+  }, [items]);
+
+  const formatSubSize = (cand: SubstituteCandidate): string | null => {
+    if (!cand.quantity || !cand.presentationUnit) return null;
+    const qtyLabel = Number.isInteger(cand.quantity)
+      ? String(cand.quantity)
+      : cand.quantity.toString().replace(".", ",");
+    return `${qtyLabel} ${cand.presentationUnit}`;
+  };
+
+  const formatSubDelta = (delta: number): { text: string; tone: "up" | "down" | "flat" } => {
+    if (Math.abs(delta) < 1) return { text: "Igual precio", tone: "flat" };
+    if (delta > 0) return { text: `+${formatArs(delta)}`, tone: "up" };
+    return { text: `-${formatArs(Math.abs(delta))}`, tone: "down" };
+  };
 
   return (
     <main id="contenido-principal" className="app-shell">
@@ -323,6 +356,24 @@ export function CartCompareView() {
 
             {data && tab === "single" && (
               <div className="cart-rank-list">
+                {hasAnyMissingInSingle && (
+                  <div className="cart-subs-toolbar">
+                    <label className="cart-subs-toggle">
+                      <input
+                        type="checkbox"
+                        checked={includeSubstitutes}
+                        onChange={(e) => setIncludeSubstitutes(e.target.checked)}
+                      />
+                      <span>Incluir sustitutos equivalentes</span>
+                    </label>
+                    {loading && includeSubstitutes && (
+                      <span className="muted-note" style={{ fontSize: "0.78rem" }}>
+                        Buscando equivalentes...
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {data.singleStoreRanking.length === 0 ? (
                   <p className="muted-note">
                     Ningún comercio tiene stock activo en este momento para los
@@ -332,6 +383,32 @@ export function CartCompareView() {
                   data.singleStoreRanking.map((store, idx) => {
                     const isComplete = store.matchedCount === store.totalItems;
                     const missingCount = store.totalItems - store.matchedCount;
+                    const subsByMissing = store.substitutesByMissingProduct;
+
+                    let coveredBySubCount = 0;
+                    let addedSubTotal = 0;
+                    if (includeSubstitutes && subsByMissing) {
+                      for (const missingId of store.missingProductIds) {
+                        const candidates = subsByMissing[missingId];
+                        if (!candidates || candidates.length === 0) continue;
+                        const selKey = `${store.merchantId}::${missingId}`;
+                        const chosenId = selectedSubs[selKey];
+                        const chosen =
+                          candidates.find((c) => c.productId === chosenId) ??
+                          candidates[0];
+                        const qty = qtyByProductId.get(missingId.toLowerCase()) ?? 1;
+                        coveredBySubCount += 1;
+                        addedSubTotal =
+                          Math.round((addedSubTotal + chosen.price * qty) * 100) /
+                          100;
+                      }
+                    }
+
+                    const estimatedWithSubs =
+                      coveredBySubCount > 0
+                        ? Math.round((store.totalPrice + addedSubTotal) * 100) / 100
+                        : null;
+
                     return (
                       <article
                         key={store.merchantId}
@@ -376,6 +453,15 @@ export function CartCompareView() {
 
                           <div className="cart-rank-price">
                             <strong>{formatArs(store.totalPrice)}</strong>
+                            {estimatedWithSubs !== null && (
+                              <div className="cart-rank-sub-total">
+                                Con{" "}
+                                {coveredBySubCount === 1
+                                  ? "1 equivalente"
+                                  : `${coveredBySubCount} equivalentes`}
+                                : <strong>{formatArs(estimatedWithSubs)}</strong>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -387,6 +473,129 @@ export function CartCompareView() {
                               .join(" · ")}
                           </div>
                         )}
+
+                        {includeSubstitutes &&
+                          subsByMissing &&
+                          store.missingProductIds.some(
+                            (mid) => (subsByMissing[mid]?.length ?? 0) > 0
+                          ) && (
+                            <div className="cart-subs-panel">
+                              {store.missingProductIds.map((missingId, mIdx) => {
+                                const candidates = subsByMissing[missingId];
+                                if (!candidates || candidates.length === 0) {
+                                  return null;
+                                }
+                                const missingName =
+                                  store.missingProductNames[mIdx] ?? "Producto";
+                                const selKey = `${store.merchantId}::${missingId}`;
+                                const chosenId =
+                                  selectedSubs[selKey] ?? candidates[0].productId;
+                                return (
+                                  <details
+                                    key={missingId}
+                                    className="cart-sub-details"
+                                  >
+                                    <summary className="cart-sub-summary">
+                                      <span className="badge badge-sub">
+                                        Equivalente
+                                      </span>{" "}
+                                      <span>
+                                        Para{" "}
+                                        <strong>
+                                          {formatProductTitle(missingName)}
+                                        </strong>{" "}
+                                        ({candidates.length}{" "}
+                                        {candidates.length === 1
+                                          ? "opción"
+                                          : "opciones"}
+                                        )
+                                      </span>
+                                    </summary>
+
+                                    <ul className="cart-sub-list">
+                                      {candidates.map((cand) => {
+                                        const isSelected =
+                                          cand.productId === chosenId;
+                                        const candBrand = formatBrandName(
+                                          cand.brand
+                                        );
+                                        const sizeLabel = formatSubSize(cand);
+                                        const delta = formatSubDelta(
+                                          cand.priceDelta
+                                        );
+                                        const safeUrl = sanitizeExternalUrl(
+                                          cand.sourceUrl
+                                        );
+                                        return (
+                                          <li
+                                            key={cand.productId}
+                                            className={`cart-sub-option ${
+                                              isSelected
+                                                ? "cart-sub-option-selected"
+                                                : ""
+                                            }`}
+                                          >
+                                            <label className="cart-sub-radio-label">
+                                              <input
+                                                type="radio"
+                                                name={`sub-${store.merchantId}-${missingId}`}
+                                                checked={isSelected}
+                                                onChange={() =>
+                                                  setSelectedSubs((prev) => ({
+                                                    ...prev,
+                                                    [selKey]: cand.productId,
+                                                  }))
+                                                }
+                                              />
+                                              <div className="cart-sub-info">
+                                                <div className="cart-sub-title">
+                                                  {candBrand && (
+                                                    <span className="cart-sub-brand">
+                                                      {candBrand} ·{" "}
+                                                    </span>
+                                                  )}
+                                                  {formatProductTitle(cand.name)}
+                                                </div>
+                                                <div className="cart-sub-meta">
+                                                  {sizeLabel && (
+                                                    <span>{sizeLabel} · </span>
+                                                  )}
+                                                  <span>{cand.reason}</span>
+                                                </div>
+                                              </div>
+                                            </label>
+
+                                            <div className="cart-sub-right">
+                                              <div className="cart-sub-price-col">
+                                                <strong>
+                                                  {formatArs(cand.price)}
+                                                </strong>
+                                                <span
+                                                  className={`cart-sub-delta cart-sub-delta-${delta.tone}`}
+                                                >
+                                                  {delta.text}
+                                                </span>
+                                              </div>
+                                              {safeUrl && (
+                                                <a
+                                                  href={safeUrl}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="ext-product-link"
+                                                >
+                                                  Comprar ↗
+                                                </a>
+                                              )}
+                                            </div>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  </details>
+                                );
+                              })}
+                            </div>
+                          )}
 
                         <details className="cart-store-details">
                           <summary>
