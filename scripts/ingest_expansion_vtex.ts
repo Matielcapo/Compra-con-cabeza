@@ -28,13 +28,16 @@ import {
 import {
   cleanVtexProductTitle,
   discoverVtexExpansionNodes,
+  isExcludedForStoreNode,
   isExcludedNonSupermarketTitle,
+  type VtexExpansionTargetNode,
   type VtexTreeNode,
 } from "@/modules/ingestion/vtex-expansion";
 
 const USER_AGENT = "ComparadorPreciosAR/1.0 (open price aggregator)";
 const PAGE_SIZE = 50;
-const NEON_SAFETY_LIMIT_MB = 320;
+const DEFAULT_NEON_SAFETY_LIMIT_MB = 360;
+const FARMAPLUS_MAX_PRICE_ARS = 300_000;
 
 interface StoreSpec {
   readonly key:
@@ -57,6 +60,30 @@ interface StoreSpec {
 }
 
 const STORES: readonly StoreSpec[] = [
+  {
+    key: "josimar",
+    merchantName: "Josimar",
+    merchantExternalRef: "vtex:josimar.com.ar",
+    baseUrl: "https://www.josimar.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["josimar"],
+  },
+  {
+    key: "cordiez",
+    merchantName: "Cordiez",
+    merchantExternalRef: "vtex:cordiez.com.ar",
+    baseUrl: "https://www.cordiez.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["cordiez"],
+  },
+  {
+    key: "toledo",
+    merchantName: "Toledo Digital",
+    merchantExternalRef: "vtex:toledodigital.com.ar",
+    baseUrl: "https://www.toledodigital.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["toledo"],
+  },
   {
     key: "carrefour",
     merchantName: "Carrefour",
@@ -90,14 +117,6 @@ const STORES: readonly StoreSpec[] = [
     sourceNameHints: ["vea"],
   },
   {
-    key: "dia",
-    merchantName: "Supermercados DIA",
-    merchantExternalRef: "vtex:diaonline.supermercadosdia.com.ar",
-    baseUrl: "https://diaonline.supermercadosdia.com.ar",
-    establishmentTypeHint: "supermercado",
-    sourceNameHints: ["dia"],
-  },
-  {
     key: "masonline",
     merchantName: "MasOnline",
     merchantExternalRef: "vtex:masonline.com.ar",
@@ -106,28 +125,12 @@ const STORES: readonly StoreSpec[] = [
     sourceNameHints: ["masonline"],
   },
   {
-    key: "josimar",
-    merchantName: "Josimar",
-    merchantExternalRef: "vtex:josimar.com.ar",
-    baseUrl: "https://www.josimar.com.ar",
+    key: "dia",
+    merchantName: "Supermercados DIA",
+    merchantExternalRef: "vtex:diaonline.supermercadosdia.com.ar",
+    baseUrl: "https://diaonline.supermercadosdia.com.ar",
     establishmentTypeHint: "supermercado",
-    sourceNameHints: ["josimar"],
-  },
-  {
-    key: "toledo",
-    merchantName: "Toledo Digital",
-    merchantExternalRef: "vtex:toledodigital.com.ar",
-    baseUrl: "https://www.toledodigital.com.ar",
-    establishmentTypeHint: "supermercado",
-    sourceNameHints: ["toledo"],
-  },
-  {
-    key: "cordiez",
-    merchantName: "Cordiez",
-    merchantExternalRef: "vtex:cordiez.com.ar",
-    baseUrl: "https://www.cordiez.com.ar",
-    establishmentTypeHint: "supermercado",
-    sourceNameHints: ["cordiez"],
+    sourceNameHints: ["dia"],
   },
   {
     key: "farmaplus",
@@ -241,19 +244,33 @@ function normalizeVtexCategories(raw: readonly string[] | undefined): string[] {
 async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
   const dryRun = !apply;
+  const maxPerMerchantArg = parseArgValue("--max-per-merchant=");
+  const uncapped =
+    process.argv.includes("--uncapped") || maxPerMerchantArg === "0";
   const merchantArg = parseArgValue("--merchant=")?.toLowerCase() ?? null;
   const tandaArg = (parseArgValue("--tanda=") ?? "all").toUpperCase();
   const tandaFilter: "A" | "B" | "all" =
     tandaArg === "A" ? "A" : tandaArg === "B" ? "B" : "all";
   const maxPagesPerNode = Math.max(
     1,
-    Math.min(Number(parseArgValue("--max-pages-per-node=") ?? "10"), 50)
+    Math.min(
+      Number(parseArgValue("--max-pages-per-node=") ?? (uncapped ? "50" : "10")),
+      50
+    )
   );
-  const maxListingsPerStore = Math.max(
-    50,
-    Math.min(Number(parseArgValue("--max-listings-per-store=") ?? "4000"), 12000)
+  const rawMaxListings =
+    maxPerMerchantArg ?? parseArgValue("--max-listings-per-store=");
+  const maxListingsPerStore = uncapped
+    ? Number.POSITIVE_INFINITY
+    : Math.max(50, Math.min(Number(rawMaxListings ?? "4000"), 50000));
+  const neonSafetyLimitMb = Math.max(
+    150,
+    Number(parseArgValue("--neon-limit-mb=") ?? String(DEFAULT_NEON_SAFETY_LIMIT_MB))
   );
-  const delayMs = Math.max(150, Number(parseArgValue("--delay-ms=") ?? "260"));
+  const delayMs = Math.max(
+    120,
+    Number(parseArgValue("--delay-ms=") ?? (uncapped ? "160" : "260"))
+  );
 
   const requestedKeys = merchantArg
     ? merchantArg
@@ -295,10 +312,10 @@ async function main(): Promise<void> {
 
   for (const store of selectedStores) {
     const dbMbBefore = await getNeonSizeMb();
-    if (dbMbBefore >= NEON_SAFETY_LIMIT_MB) {
+    if (dbMbBefore >= neonSafetyLimitMb) {
       haltedForDiskLimit = true;
       console.error(
-        `[expansion-vtex] Freno de seguridad activado: Neon alcanzó ${dbMbBefore} MB (>= ${NEON_SAFETY_LIMIT_MB} MB).`
+        `[expansion-vtex] Freno de seguridad activado: Neon alcanzó ${dbMbBefore} MB (>= ${neonSafetyLimitMb} MB).`
       );
       break;
     }
@@ -378,19 +395,30 @@ async function main(): Promise<void> {
       continue;
     }
 
-    // 2. Descubrir árbol de categorías VTEX depth=3
-    const treeUrl = `${origin}/api/catalog_system/pub/category/tree/3`;
-    const treeRes = await fetchJsonWithRetry<VtexTreeNode[]>(treeUrl);
+    // 2. Descubrir árbol de categorías VTEX depth=4 (con fallback a depth=3)
+    let treeDepthUsed = 4;
+    let treeRes = await fetchJsonWithRetry<VtexTreeNode[]>(
+      `${origin}/api/catalog_system/pub/category/tree/4`
+    );
+    if (!treeRes.ok || !Array.isArray(treeRes.data) || treeRes.data.length === 0) {
+      treeDepthUsed = 3;
+      treeRes = await fetchJsonWithRetry<VtexTreeNode[]>(
+        `${origin}/api/catalog_system/pub/category/tree/3`
+      );
+    }
     if (!treeRes.ok || !Array.isArray(treeRes.data)) {
       storeReports.push({
         store: store.key,
         ok: false,
-        reason: `No se pudo leer category/tree/3 (HTTP ${treeRes.status}).`,
+        reason: `No se pudo leer category/tree/${treeDepthUsed} (HTTP ${treeRes.status}).`,
       });
       continue;
     }
 
-    const nodes = discoverVtexExpansionNodes(treeRes.data, tandaFilter);
+    const nodes = discoverVtexExpansionNodes(treeRes.data, tandaFilter, {
+      includeUnmatchedLeaves: uncapped,
+      storeKey: store.key,
+    });
     const tandaACount = nodes.filter((n) => n.tanda === "A").length;
     const tandaBCount = nodes.filter((n) => n.tanda === "B").length;
 
@@ -412,9 +440,11 @@ async function main(): Promise<void> {
       continue;
     }
 
-    // 3. Paginar nodos Tanda A → Tanda B con filtros estrictos de calidad
+    // 3. Paginar nodos Tanda A → Tanda B con filtros estrictos de calidad y bajada dinámica ante techo 2500
     const fetchedAt = new Date();
     const listingsByKey = new Map<string, RawListingRecord>();
+    const nodeQueue: VtexExpansionTargetNode[] = [...nodes];
+    const visitedQueries = new Set<string>();
     let requestsMade = 0;
     let nodesVisited = 0;
     let skippedExcluded = 0;
@@ -423,12 +453,25 @@ async function main(): Promise<void> {
     let skippedOutOfStock = 0;
     let stoppedEarlyReason: string | null = null;
 
-    for (const node of nodes) {
+    for (let qIdx = 0; qIdx < nodeQueue.length; qIdx += 1) {
+      const node = nodeQueue[qIdx];
       if (listingsByKey.size >= maxListingsPerStore || stoppedEarlyReason) {
         break;
       }
+      if (visitedQueries.has(node.query)) continue;
+      visitedQueries.add(node.query);
       nodesVisited += 1;
-      const nodeMaxPages = node.tanda === "A" ? Math.min(maxPagesPerNode * 2, 30) : maxPagesPerNode;
+      if (nodesVisited % 40 === 0) {
+        console.error(
+          `[expansion-vtex] ${store.key}: progreso nodos=${nodesVisited}/${nodeQueue.length} reqs=${requestsMade} collected=${listingsByKey.size}`
+        );
+      }
+      const nodeMaxPages = uncapped
+        ? 50
+        : node.tanda === "A"
+          ? Math.min(maxPagesPerNode * 2, 30)
+          : maxPagesPerNode;
+      let hitVtex2500Cap = false;
 
       for (let page = 0; page < nodeMaxPages; page += 1) {
         if (listingsByKey.size >= maxListingsPerStore || stoppedEarlyReason) {
@@ -452,6 +495,9 @@ async function main(): Promise<void> {
 
         const entries = Array.isArray(pageRes.data) ? pageRes.data : [];
         if (entries.length === 0) break;
+        if (to === 2499 && entries.length >= PAGE_SIZE) {
+          hitVtex2500Cap = true;
+        }
 
         for (const entry of entries) {
           if (listingsByKey.size >= maxListingsPerStore) break;
@@ -481,6 +527,10 @@ async function main(): Promise<void> {
               null;
             const offer = seller?.commertialOffer;
             if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
+              continue;
+            }
+            if (store.key === "farmaplus" && offer.Price > FARMAPLUS_MAX_PRICE_ARS) {
+              skippedExcluded += 1;
               continue;
             }
 
@@ -572,6 +622,30 @@ async function main(): Promise<void> {
 
         if (entries.length < PAGE_SIZE) break;
       }
+
+      // Si el nodo alcanzó el techo duro de VTEX (2.500) y tiene hijos, bajar automáticamente a sus hijos
+      if (hitVtex2500Cap && node.children && node.children.length > 0) {
+        for (const child of node.children) {
+          const childPath = `${node.path} > ${child.name}`;
+          if (isExcludedForStoreNode(store.key, childPath)) continue;
+          const childIds = [...node.idPath, child.id];
+          const childQuery = `fq=C:/${childIds.join("/")}/`;
+          if (!visitedQueries.has(childQuery)) {
+            nodeQueue.push({
+              id: child.id,
+              name: child.name,
+              path: childPath,
+              idPath: childIds,
+              query: childQuery,
+              tanda: node.tanda,
+              priorityGroup: node.priorityGroup,
+              priorityRank: node.priorityRank,
+              isLeaf: !child.children || child.children.length === 0,
+              children: child.children,
+            });
+          }
+        }
+      }
     }
 
     // 4. Persistir el lote completo vía IngestionRunner (resuelve comercio canónico + respeta locks)
@@ -601,6 +675,9 @@ async function main(): Promise<void> {
       },
     };
 
+    console.error(
+      `[expansion-vtex] ${store.key}: crawl completo (nodos=${nodesVisited}, reqs=${requestsMade}, collected=${listingsByKey.size}). Persistiendo en Neon...`
+    );
     const runReport = await runner.persistBatch(batch, fetchedAt);
 
     // Garantizar que si algún listing nuevo quedó con product_id asignado pero sector NULL, nunca ocurra
@@ -630,7 +707,7 @@ async function main(): Promise<void> {
       `[expansion-vtex] ${store.key}: collected=${listingsByKey.size} inserted=${runReport.listingsInserted} updated=${runReport.listingsUpdated} db=${dbMbAfter}MB`
     );
 
-    if (dbMbAfter >= NEON_SAFETY_LIMIT_MB) {
+    if (dbMbAfter >= neonSafetyLimitMb) {
       haltedForDiskLimit = true;
       break;
     }

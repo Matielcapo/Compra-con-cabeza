@@ -48,9 +48,26 @@ const UNIT_ALIASES: Readonly<Record<string, NormalizedUnit>> = {
   litros: "l",
   u: "u",
   un: "u",
+  uni: "u",
   unid: "u",
   unidad: "u",
   unidades: "u",
+  ud: "u",
+  uds: "u",
+  rollo: "u",
+  rollos: "u",
+  saquito: "u",
+  saquitos: "u",
+  capsula: "u",
+  capsulas: "u",
+  sobre: "u",
+  sobres: "u",
+  comprimido: "u",
+  comprimidos: "u",
+  feta: "u",
+  fetas: "u",
+  panal: "u",
+  panales: "u",
   pack: "pack",
   packs: "pack",
   pck: "pack",
@@ -223,9 +240,25 @@ export function normalizeArgentineMeasure(input: {
     }
   }
 
-  // 4. Unidades explícitas (ej. "x 12 u", "6 unid", "24 unidades")
+  // 3B. Formatos pegados de rollos/unidades por longitud o hojas (ej. "4UX30MT", "6Ux50M", "4U X 30MTS", "8R X 50M")
+  const stuckRollUnitRegex =
+    /(?:^|[\s(xX/\-])(\d+)\s*(?:u|un|uni|unid|r|rollos?)\s*x\s*\d+(?:[.,]\d+)?\s*(?:mt|mts|m|metros?|hojas?|panos?)\b/i;
+  const stuckRollMatch = text.match(stuckRollUnitRegex);
+  if (stuckRollMatch) {
+    const qty = parseLocaleDecimal(stuckRollMatch[1]);
+    if (qty !== null) {
+      return {
+        quantity: formatQuantity(qty),
+        numericQuantity: qty,
+        presentationUnit: "u",
+        ...(packCount && packCount > 1 ? { packCount } : {}),
+      };
+    }
+  }
+
+  // 4. Unidades explícitas (ej. "x 12 u", "X12U", "8UNI.", "6 unid", "24 unidades", "20 saquitos", "30 rollos")
   const unitRegex =
-    /(?:\bx\s*)?(\d+(?:[.,]\d+)?)\s*(unidades|unidad|unid|un|u)\b/i;
+    /(?:^|[\s(/\-\[])(?:x\s*)?(\d+(?:[.,]\d+)?)\s*(unidades|unidad|unid|uni|uds|ud|un|u|rollos?|saquitos?|c[aá]psulas?|sobres?|comprimidos?|fetas?|pa[nñ]ales?)\b(?!\.[a-z]|-[a-z0-9])/i;
   const unitMatch = text.match(unitRegex);
   if (unitMatch) {
     const qty = parseLocaleDecimal(unitMatch[1]);

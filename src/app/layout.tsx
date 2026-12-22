@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { CartProvider } from "@/components/CartProvider";
+import { FloatingCartBar } from "@/components/FloatingCartBar";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,7 +21,10 @@ export default function RootLayout({
         <a href="#contenido-principal" className="skip-link">
           Ir al contenido principal
         </a>
-        {children}
+        <CartProvider>
+          {children}
+          <FloatingCartBar />
+        </CartProvider>
       </body>
     </html>
   );

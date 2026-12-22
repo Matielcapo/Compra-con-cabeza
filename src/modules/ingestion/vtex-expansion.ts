@@ -12,11 +12,13 @@ export interface VtexExpansionTargetNode {
   readonly id: number;
   readonly name: string;
   readonly path: string;
+  readonly idPath: readonly number[];
   readonly query: string;
   readonly tanda: "A" | "B";
   readonly priorityGroup: string;
   readonly priorityRank: number;
   readonly isLeaf: boolean;
+  readonly children?: readonly VtexTreeNode[];
 }
 
 function normText(value: string): string {
@@ -128,10 +130,25 @@ export function areGtin14AndEan13Compatible(
 }
 
 const EXCLUDED_CATEGORY_PATH_REGEX =
-  /\b(?:electro|electrodomesticos|tecnologia|celulares|telefonia|televisores|smart tv|audio y video|informatica|computacion|notebooks|tablets|gaming|videojuegos|muebles|colchones|sommiers|indumentaria|ropa y calzado|calzado|zapatillas|neumaticos|cubiertas|baterias para auto|herramientas electricas|maquinas electricas|tabaqueria|cigarrillos|vapeadores|muebles de jardin|climatizacion|aires acondicionados|heladeras|lavarropas|secarropas|cocinas y hornos|calefones|termotanques|bicicletas|rodados|camping y pesca|ferreteria pesada|construccion|pintureria)\b/;
+  /\b(?:electro|electrodomesticos|tecnologia|celulares|telefonia|televisores|smart tv|audio y video|informatica|computacion|notebooks|tablets|gaming|videojuegos|muebles|colchones|sommiers|indumentaria|ropa y calzado|calzado|zapatillas|neumaticos|cubiertas|baterias para auto|herramientas electricas|maquinas electricas|tabaqueria|cigarrillos|vapeadores|muebles de jardin|climatizacion|aires acondicionados|heladeras|lavarropas|secarropas|cocinas y hornos|calefones|termotanques|bicicletas|rodados|camping y pesca|ferreteria pesada|construccion|pintureria|fragancias importadas|perfumes importados|perfumeria selectiva|alta perfumeria|equipamiento veterinario|instrumental veterinario)\b/;
 
 const EXCLUDED_TITLE_REGEX =
   /\b(?:heladera|lavarropas|secarropas|televisor|smart tv|aire acondicionado|microondas|notebook|laptop|celular|smartphone|tablet|colchon|sommier|neumatico|cubierta auto|bateria auto|bateria 12v|taladro|amoladora|sierra circular|bordeadora|cortadora de cesped|bicicleta|monopatin|cigarrillos?|tabaco|vapeador|vaper|pod descartable|papelillos?|sillon|mesa de jardin|silla de jardin|reposera|zapatillas?|botines?|borcegos?|campera|jean|pantalon|remera|buzo|balanza vet|uso veterinario|arenero autolimpiante)\b/;
+
+const FARMAPLUS_EXCLUDED_PATH_REGEX =
+  /\b(?:fragancias?|perfumes?|eau de parfum|eau de toilette|cofres?|maquillaje|make up|makeup|dermocosmetica|electrobelleza|electro)\b/;
+
+export function isExcludedForStoreNode(
+  storeKey: string,
+  categoryPath: string
+): boolean {
+  if (isExcludedNonSupermarketVtexNode(categoryPath)) return true;
+  if (storeKey === "farmaplus") {
+    const n = normText(categoryPath);
+    if (FARMAPLUS_EXCLUDED_PATH_REGEX.test(n)) return true;
+  }
+  return false;
+}
 
 export function isExcludedNonSupermarketVtexNode(
   categoryPath: string
@@ -165,15 +182,22 @@ const PRIORITY_RULES: readonly PriorityRule[] = [
   { tanda: "A", group: "aceitunas-y-encurtidos", rank: 7, regex: /\b(?:aceitunas?|encurtidos?|pickles|pepinillos|alcaparras)\b/ },
   { tanda: "A", group: "mascotas", rank: 8, regex: /\b(?:mascotas?|perros?|gatos?|alimento balanceado|piedras sanitarias)\b/ },
 
-  // Tanda B — Profundización de góndolas core de supermercado
-  { tanda: "B", group: "congelados", rank: 10, regex: /\b(?:congelados?|helados?|hamburguesas|rebozados|papas fritas congeladas)\b/ },
-  { tanda: "B", group: "panaderia", rank: 11, regex: /\b(?:panaderia|pasteleria|panificados|pan lactal|pan de molde|tostadas|grisines|tortillas|fajitas|budines|facturas)\b/ },
-  { tanda: "B", group: "lacteos", rank: 12, regex: /\b(?:lacteos?|leches?|yogures?|mantecas?|cremas?|margarinas?|postres lacteos|bebidas vegetales)\b/ },
-  { tanda: "B", group: "bebidas", rank: 13, regex: /\b(?:bebidas?|aguas?|gaseosas?|jugos?|cervezas?|vinos?|aperitivos?|espumantes?|sidras?|destilados?)\b/ },
+  // Tanda B — Sectores más chicos primero, luego profundización core
+  { tanda: "B", group: "papeles-y-descartables", rank: 10, regex: /\b(?:papeles|descartables|bolsas|rollos de cocina|servilletas|papel aluminio|film)\b/ },
+  { tanda: "B", group: "bazar-y-hogar", rank: 11, regex: /\b(?:bazar|hogar|cocina y comedor|vajilla|utensilios|tuppers|hermeticos|organizacion|pilas|lamparas|libreria|jardineria)\b/ },
+  { tanda: "B", group: "carniceria", rank: 12, regex: /\b(?:carniceria|carnes?|pollo|pollos?|polleria|cerdo|vacuna|pescaderia|pescados?|mariscos?|achuras?)\b/ },
+  { tanda: "B", group: "verduleria", rank: 13, regex: /\b(?:verduleria|fruteria|frutas?|verduras?|hortalizas?|hierbas frescas)\b/ },
   { tanda: "B", group: "conservas", rank: 14, regex: /\b(?:conservas?|enlatados?|tomates?|atun|pescados en conserva)\b/ },
-  { tanda: "B", group: "almacen", rank: 15, regex: /\b(?:almacen|aceites?|vinagres?|aderezos?|mayonesa|condimentos?|especias?|sal|caldos?|sopas?|arroz|fideos?|pastas secas|legumbres?|harinas?|azucar|edulcorantes?|reposteria|desayuno|merienda|yerba|te|infusiones|mermeladas?|dulce de leche|cereales?|galletitas?|snacks?|golosinas?|chocolates?|alfajores?|frutos secos)\b/ },
-  { tanda: "B", group: "limpieza", rank: 16, regex: /\b(?:limpieza|lavado de ropa|lavavajillas?|detergentes?|lavandina|desinfectantes?|insecticidas?|aromatizantes?|papeles|descartables|bolsas|rollos de cocina|servilletas)\b/ },
-  { tanda: "B", group: "salud-e-higiene", rank: 17, regex: /\b(?:perfumeria|cuidado personal|higiene|cabello|shampoo|acondicionador|cuidado bucal|desodorantes?|jabones?|afeitado|depilacion|cuidado facial|proteccion solar|bebes?|panales?|toallitas humedas|suplementos?|farmacia)\b/ },
+  { tanda: "B", group: "harinas", rank: 15, regex: /\b(?:harinas?|premezclas?|reposteria|polenta|pan rallado|rebozadores?)\b/ },
+  { tanda: "B", group: "lacteos", rank: 16, regex: /\b(?:lacteos?|leches?|yogures?|mantecas?|cremas?|margarinas?|postres lacteos|bebidas vegetales)\b/ },
+  { tanda: "B", group: "panaderia", rank: 17, regex: /\b(?:panaderia|pasteleria|panificados|pan lactal|pan de molde|tostadas|grisines|tortillas|fajitas|budines|facturas)\b/ },
+  { tanda: "B", group: "bebidas-sin-alcohol", rank: 18, regex: /\b(?:aguas?|gaseosas?|jugos?|bebidas sin alcohol|isotonic|energizantes?)\b/ },
+  { tanda: "B", group: "pastas-arroz-legumbres", rank: 19, regex: /\b(?:arroz|fideos?|pastas secas|legumbres?)\b/ },
+  { tanda: "B", group: "congelados", rank: 20, regex: /\b(?:congelados?|helados?|hamburguesas|rebozados|papas fritas congeladas)\b/ },
+  { tanda: "B", group: "almacen", rank: 21, regex: /\b(?:almacen|aceites?|vinagres?|aderezos?|mayonesa|condimentos?|especias?|sal|caldos?|sopas?|azucar|edulcorantes?|desayuno|merienda|yerba|te|infusiones|mermeladas?|dulce de leche|cereales?|galletitas?|snacks?|golosinas?|chocolates?|alfajores?|frutos secos)\b/ },
+  { tanda: "B", group: "limpieza", rank: 22, regex: /\b(?:limpieza|lavado de ropa|lavavajillas?|detergentes?|lavandina|desinfectantes?|insecticidas?|aromatizantes?)\b/ },
+  { tanda: "B", group: "bebidas-con-alcohol", rank: 23, regex: /\b(?:bebidas?|cervezas?|vinos?|aperitivos?|espumantes?|sidras?|destilados?)\b/ },
+  { tanda: "B", group: "salud-e-higiene", rank: 24, regex: /\b(?:perfumeria|cuidado personal|higiene|cabello|shampoo|acondicionador|cuidado bucal|desodorantes?|jabones?|afeitado|depilacion|cuidado facial|proteccion solar|bebes?|panales?|toallitas humedas|suplementos?|farmacia)\b/ },
 ];
 
 function matchPriorityRule(pathText: string): PriorityRule | null {
@@ -184,16 +208,24 @@ function matchPriorityRule(pathText: string): PriorityRule | null {
   return null;
 }
 
+export interface DiscoverVtexNodesOptions {
+  readonly includeUnmatchedLeaves?: boolean;
+  readonly storeKey?: string;
+}
+
 /**
- * Recorre el árbol `/api/catalog_system/pub/category/tree/3` de una tienda VTEX,
+ * Recorre el árbol `/api/catalog_system/pub/category/tree/4` (o `/3`) de una tienda VTEX,
  * descarta ramas fuera de supermercado y selecciona nodos hoja (o intermedios cuando no hay hijos)
- * ordenados por Tanda A (góndolas flacas) → Tanda B (core).
+ * ordenados por Tanda A (góndolas flacas) → Tanda B (sectores chicos → core).
  */
 export function discoverVtexExpansionNodes(
   tree: readonly VtexTreeNode[],
-  tandaFilter: "A" | "B" | "all" = "all"
+  tandaFilter: "A" | "B" | "all" = "all",
+  options: DiscoverVtexNodesOptions = {}
 ): VtexExpansionTargetNode[] {
   const byId = new Map<number, VtexExpansionTargetNode>();
+  const includeUnmatchedLeaves = options.includeUnmatchedLeaves ?? false;
+  const storeKey = options.storeKey ?? "";
 
   const visit = (
     node: VtexTreeNode,
@@ -205,7 +237,11 @@ export function discoverVtexExpansionNodes(
     const currentPath = parentPath ? `${parentPath} > ${cleanName}` : cleanName;
     const currentIds = [...parentIds, node.id];
 
-    if (isExcludedNonSupermarketVtexNode(currentPath)) {
+    if (
+      storeKey
+        ? isExcludedForStoreNode(storeKey, currentPath)
+        : isExcludedNonSupermarketVtexNode(currentPath)
+    ) {
       return;
     }
 
@@ -222,19 +258,22 @@ export function discoverVtexExpansionNodes(
     }
 
     const rule = matchPriorityRule(currentPath);
-    if (!rule) return;
-    if (tandaFilter !== "all" && rule.tanda !== tandaFilter) return;
+    if (!rule && !includeUnmatchedLeaves) return;
+    const tanda = rule?.tanda ?? "B";
+    if (tandaFilter !== "all" && tanda !== tandaFilter) return;
 
     if (!byId.has(node.id)) {
       byId.set(node.id, {
         id: node.id,
         name: cleanName,
         path: currentPath,
+        idPath: currentIds,
         query: `fq=C:/${currentIds.join("/")}/`,
-        tanda: rule.tanda,
-        priorityGroup: rule.group,
-        priorityRank: rule.rank,
+        tanda,
+        priorityGroup: rule?.group ?? "otros-supermercado",
+        priorityRank: rule?.rank ?? 30,
         isLeaf: !hasChildren,
+        ...(hasChildren ? { children } : {}),
       });
     }
   };

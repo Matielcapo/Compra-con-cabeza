@@ -11,6 +11,7 @@ import {
   sanitizeExternalUrl,
 } from "@/modules/search-lists/external-links";
 
+import { useCart } from "./CartProvider";
 import {
   formatArs,
   formatAvailabilityLabel,
@@ -39,6 +40,8 @@ export function ProductCard({
   onOpenHistory,
 }: ProductCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
+  const { getQty, addItem, setQty } = useCart();
+  const cartQty = getQty(group.productId);
   const safeImageUrl = !imageFailed ? sanitizeExternalUrl(group.imageUrl) : null;
   const displayTitle = formatProductTitle(group.title);
   const displayBrand = formatBrandName(group.brand);
@@ -159,13 +162,48 @@ export function ProductCard({
             )}
           </div>
 
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => onAddProductToList(group)}
-          >
-            + Agregar
-          </button>
+          <div className="product-card-actions">
+            {group.productId &&
+              (cartQty > 0 ? (
+                <div
+                  className="cart-stepper cart-stepper-compact"
+                  aria-label={`Cantidad de ${displayTitle} en el changuito`}
+                >
+                  <button
+                    type="button"
+                    className="cart-stepper-btn"
+                    aria-label={`Restar 1 unidad de ${displayTitle} del changuito`}
+                    onClick={() => setQty(group.productId!, cartQty - 1)}
+                  >
+                    −
+                  </button>
+                  <span className="cart-stepper-val">{cartQty}</span>
+                  <button
+                    type="button"
+                    className="cart-stepper-btn"
+                    aria-label={`Sumar 1 unidad de ${displayTitle} al changuito`}
+                    onClick={() => setQty(group.productId!, cartQty + 1)}
+                  >
+                    +
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-changuito"
+                  onClick={() => addItem(group.productId!, 1)}
+                >
+                  + Changuito
+                </button>
+              ))}
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => onAddProductToList(group)}
+            >
+              + Agregar
+            </button>
+          </div>
         </div>
       </div>
 
