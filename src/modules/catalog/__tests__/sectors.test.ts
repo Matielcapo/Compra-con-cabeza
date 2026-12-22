@@ -610,4 +610,12 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({ title: "Duraznos en Almíbar Noel 820 g" }),
     { sector: "conservas-y-enlatados", subcategory: "verduras-en-conserva" }
   );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Rebozador Panko Sin TACC Naccato 300 g" }),
+    { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Rebozador Sturla Mezcla De Harinas Garbanzo 500g" }),
+    { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
+  );
 });

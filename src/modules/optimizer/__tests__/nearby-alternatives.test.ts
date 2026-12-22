@@ -454,4 +454,172 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     assert.equal(res[0].listingId, "l-da-barato");
     assert.equal(res[0].unitPrice, 1700);
   });
+
+  it("8) cubre los 6 casos reales: Verao 12g Rinde Dos, Jamón natural vs cocido (sin ahumar primero), Gato salmón vs pescado seco (no húmedo) y Cremette Light vs untable light", () => {
+    // a) Verao 12g Rinde Dos matchea Tang Multifruta 15g (ignora 'rinde dos' / 'rinde 2L')
+    const tangRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Jugo En Polvo Tang Multifruta 15 Gr.",
+        brand: "Tang",
+        sectorSlug: "bebidas-sin-alcohol",
+        subcategorySlug: "jugos-y-polvo",
+        presentationUnit: "g",
+        quantity: "15",
+        productId: "p-tang",
+        referenceMedianPrice: 599,
+      },
+      storeCandidates: [
+        makeCand({
+          listingId: "l-verao",
+          productId: "p-verao",
+          rawTitle: "Jugo En Polvo Verao 12gr Multifruta Rinde Dos",
+          brand: "Verao",
+          sectorSlug: "bebidas-sin-alcohol",
+          subcategorySlug: "jugos-y-polvo",
+          presentationUnit: "l", // incluso si la DB vieja decía 'l' 2
+          quantity: "2",
+          unitPrice: "420.00",
+        }),
+      ],
+    });
+    assert.equal(tangRes.length, 1);
+    assert.equal(tangRes[0].listingId, "l-verao");
+
+    // b) Jamón Natural Dia 120g matchea Cagnoli Cocido Genuino 120g y ordena sin ahumar antes que ahumado
+    const jamonRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Jamón Natural Fetas Finas Dia 120 Gr.",
+        brand: "DIA",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "fiambres",
+        presentationUnit: "g",
+        quantity: "120",
+        productId: "p-dia-j",
+        referenceMedianPrice: 5659,
+      },
+      storeCandidates: [
+        makeCand({
+          listingId: "l-ahumado",
+          productId: "p-ahumado",
+          rawTitle: "Jamón Cocido Horneado Feteado Sabor Ahumado 120 Grs Lario",
+          brand: "Lario",
+          presentationUnit: "g",
+          quantity: "120",
+          unitPrice: "6000.00",
+        }),
+        makeCand({
+          listingId: "l-cagnoli",
+          productId: "p-cagnoli",
+          rawTitle: "Jamón Cocido Genuino Feteado 120 Grs Cagnoli",
+          brand: "Cagnoli",
+          presentationUnit: "g",
+          quantity: "120",
+          unitPrice: "6290.00",
+        }),
+        makeCand({
+          listingId: "l-adler",
+          productId: "p-adler",
+          rawTitle: "Queso Adler Jamón 100 Gr",
+          brand: "Adler",
+          presentationUnit: "g",
+          quantity: "100",
+          unitPrice: "3700.00",
+        }),
+      ],
+    });
+    assert.equal(jamonRes.length, 2);
+    assert.equal(jamonRes[0].listingId, "l-cagnoli"); // sin ahumar primero!
+    assert.equal(jamonRes[1].listingId, "l-ahumado");
+
+    // c) Gato adulto salmón y atún 1kg matchea Cat Chow pescado 1kg y Whiskas pescado 0.5kg (0.5x–1.75x), nunca húmedo 85g
+    const gatoRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Alimento Gato Maintenance Adulto Salmón Y Atún 1kg",
+        brand: "Maintenance",
+        sectorSlug: "mascotas",
+        subcategorySlug: "alimento-gato",
+        presentationUnit: "kg",
+        quantity: "1",
+        productId: "p-maint",
+        referenceMedianPrice: 4900,
+      },
+      storeCandidates: [
+        makeCand({
+          listingId: "l-catchow",
+          productId: "p-catchow",
+          rawTitle: "Alimento Para Gato Cat Chow Adulto Pescado Y Pollo 1kg",
+          brand: "Cat Chow",
+          sectorSlug: "mascotas",
+          subcategorySlug: "alimento-gato",
+          presentationUnit: "kg",
+          quantity: "1",
+          unitPrice: "9450.00",
+        }),
+        makeCand({
+          listingId: "l-whiskas-500",
+          productId: "p-whiskas-500",
+          rawTitle: "Alimento Para Gato Whiskas Adulto Pescado 0.5kg",
+          brand: "Whiskas",
+          sectorSlug: "mascotas",
+          subcategorySlug: "alimento-gato",
+          presentationUnit: "g",
+          quantity: "500",
+          unitPrice: "4350.00",
+        }),
+        makeCand({
+          listingId: "l-humedo",
+          productId: "p-humedo",
+          rawTitle: "Alimento Para Gato Húmedo Whiskas Adulto Pescado 85gr",
+          brand: "Whiskas",
+          sectorSlug: "mascotas",
+          subcategorySlug: "alimento-gato",
+          presentationUnit: "g",
+          quantity: "85",
+          unitPrice: "1650.00",
+        }),
+      ],
+    });
+    assert.equal(gatoRes.length, 2);
+    assert.ok(gatoRes.every((r) => r.listingId !== "l-humedo"));
+
+    // d) Queso Crema Cremette Light Tonadita 290g matchea Casancrem Light 290g y Finlandia Light 180g (no clásico entero)
+    const quesoRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Queso Crema Cremette Light Tonadita 290 Gr",
+        brand: "Tonadita",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "quesos-blandos-y-untables",
+        presentationUnit: "g",
+        quantity: "290",
+        productId: "p-cremette",
+        referenceMedianPrice: 4200,
+      },
+      storeCandidates: [
+        makeCand({
+          listingId: "l-casancrem-light",
+          productId: "p-casancrem-light",
+          rawTitle: "Queso Untable Casancrem Light 290 Gr",
+          brand: "Casancrem",
+          sectorSlug: "quesos-y-fiambres",
+          subcategorySlug: "quesos-blandos-y-untables",
+          presentationUnit: "g",
+          quantity: "290",
+          unitPrice: "4100.00",
+        }),
+        makeCand({
+          listingId: "l-finlandia-clasico",
+          productId: "p-finlandia-clasico",
+          rawTitle: "Queso Crema Finlandia Clásico 290 Gr",
+          brand: "Finlandia",
+          sectorSlug: "quesos-y-fiambres",
+          subcategorySlug: "quesos-blandos-y-untables",
+          presentationUnit: "g",
+          quantity: "290",
+          unitPrice: "4300.00",
+        }),
+      ],
+    });
+    assert.equal(quesoRes.length, 1);
+    assert.equal(quesoRes[0].listingId, "l-casancrem-light");
+  });
 });

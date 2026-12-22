@@ -18,7 +18,8 @@ const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 días
 const MAX_RAM_CACHE_ENTRIES = 10_000;
 const STAGE1_TOP_LIMIT = 10;
-const DEFAULT_GROQ_TIMEOUT_MS = 4_500;
+const DEFAULT_GROQ_TIMEOUT_MS = 8_000;
+const CACHE_PROMPT_VERSION = "v3";
 
 export interface NearbyCandidatePoolItem {
   readonly listingId: string;
@@ -300,15 +301,42 @@ function extractDrinkFormat(text: string, dim: ParsedDimension | null): "powder"
 
 function extractDeliRole(text: string): string | null {
   const t = normPlain(text);
+  if (/\b(?:queso|adler|finlandia|casancrem|mendicrim|muzzarella|mozzarella)\b/.test(t)) return "queso";
   if (/\b(?:pate|picadillo|pasta de)\b/.test(t)) return "pate";
   if (/\bjamon crudo\b/.test(t)) return "jamon_crudo";
-  if (/\bjamon cocido\b/.test(t)) return "jamon_cocido";
+  if (/\b(?:jamon cocido|jamon natural|jamon genuino|jamon feteado|jamon horneado)\b/.test(t)) {
+    return "jamon_cocido";
+  }
   if (/\b(?:paleta cocida|paleta)\b/.test(t)) return "paleta";
   if (/\bmortadela\b/.test(t)) return "mortadela";
   if (/\bsalame\b/.test(t)) return "salame";
   if (/\bbondiola\b/.test(t)) return "bondiola";
   if (/\bsalchichas?\b/.test(t)) return "salchicha";
+  if (/\bpanceta\b/.test(t)) return "panceta";
   return null;
+}
+
+function extractCatFoodFormat(text: string, dim: ParsedDimension | null): "wet" | "dry" | null {
+  const t = normPlain(text);
+  if (/\b(?:humedo|humeda|pouch|sachet|sobre|sobres|lata|souffle|pate|salsa|trocitos en salsa)\b/.test(t)) {
+    return "wet";
+  }
+  if (dim?.dim === "mass" && dim.baseValue <= 150) return "wet";
+  if (dim?.dim === "mass" && dim.baseValue >= 400) return "dry";
+  return null;
+}
+
+function isMarinePetFlavor(text: string): boolean {
+  return /\b(?:salmon|atun|pescado|pescados|sardina|sardinas|merluza|marisco)\b/.test(normPlain(text));
+}
+
+function isLightDairyMod(text: string): boolean {
+  const t = normPlain(text);
+  return /\b(?:light|descremad[ao]|0%|bajo en grasas?|reducid[ao] en grasas?|bajas calorias)\b/.test(t);
+}
+
+function isSmokedVariant(text: string): boolean {
+  return /\b(?:ahumad[ao])\b/.test(normPlain(text));
 }
 
 function extractDeliCutForm(text: string): "sliced" | "whole" | null {
@@ -424,6 +452,13 @@ export function hasHardStage1Contradiction(params: {
     if ((hA || hB) && hA !== hB) return true;
   }
 
+  // 5b. Alimento gato/perro: seco vs húmedo/pouch (nunca mezclar bolsa seca con sobre húmedo)
+  if (subcategorySlug === "alimento-gato" || subcategorySlug === "alimento-perro") {
+    const fA = extractCatFoodFormat(targetTitle, targetDim);
+    const fB = extractCatFoodFormat(candTitle, candDim);
+    if (fA && fB && fA !== fB) return true;
+  }
+
   // 6. Mascotas (perro vs gato, cachorro vs adulto)
   const tMods = extractNormalizedMods(targetTitle);
   const cMods = extractNormalizedMods(candTitle);
@@ -449,12 +484,20 @@ export function hasHardStage1Contradiction(params: {
   }
 
   // 7. Modificadores dietarios simétricos (zero/light/sin azúcar vs regular, entera vs descremada, sin tacc, sin sal, etc.)
-  const isDiet = (m: Set<string>) =>
-    m.has("zero") || m.has("light") || m.has("diet") || m.has("sin azucar");
-  if (isDiet(tMods) !== isDiet(cMods)) return true;
+  // En quesos untables/blandos: agrupar light/descremado/bajo en grasas como una misma familia liviana
+  if (subcategorySlug === "quesos-blandos-y-untables") {
+    if (isLightDairyMod(targetTitle) !== isLightDairyMod(candTitle)) return true;
+  } else {
+    const isDiet = (m: Set<string>) =>
+      m.has("zero") || m.has("light") || m.has("diet") || m.has("sin azucar");
+    if (isDiet(tMods) !== isDiet(cMods)) return true;
+  }
 
   for (const dMod of STRICT_SYMMETRIC_DIETARY_MODS) {
     if (dMod === "zero" || dMod === "light" || dMod === "diet" || dMod === "sin azucar") {
+      continue;
+    }
+    if (subcategorySlug === "quesos-blandos-y-untables" && (dMod === "descremada" || dMod === "entera")) {
       continue;
     }
     if (tMods.has(dMod) !== cMods.has(dMod)) return true;
@@ -560,7 +603,7 @@ export function prefilterNearbyAlternativesStage1(params: {
     const candSub = cand.subcategorySlug ?? candClassified.subcategory;
     if (candSector !== targetSector || candSub !== targetSub) continue;
 
-    // 2. Misma familia de unidad y tamaño dentro de ±35%
+    // 2. Misma familia de unidad y tamaño práctico dentro de 0,5× a 1,75×
     const candDim = parseDimensionFromText(
       cand.rawTitle,
       cand.presentationUnit,
@@ -571,10 +614,9 @@ export function prefilterNearbyAlternativesStage1(params: {
     if (targetDim && candDim) {
       // Prohibido cruzar familias (g vs ml vs u)
       if (targetDim.dim !== candDim.dim) continue;
-      const diffRatio =
-        Math.abs(candDim.baseValue - targetDim.baseValue) /
-        Math.max(targetDim.baseValue, 1);
-      if (diffRatio > 0.35) continue;
+      const sizeRatio = candDim.baseValue / Math.max(targetDim.baseValue, 1);
+      if (sizeRatio < 0.5 || sizeRatio > 1.75) continue;
+      const diffRatio = Math.abs(candDim.baseValue - targetDim.baseValue) / Math.max(targetDim.baseValue, 1);
       sizeMatchExact = diffRatio <= 0.02;
     } else if (!isWeighable) {
       // En productos no pesables, no aceptar candidatos si falta dimensión en alguno
@@ -630,11 +672,19 @@ export function prefilterNearbyAlternativesStage1(params: {
       rawTitle: cand.rawTitle,
     });
 
+    const marineBoost =
+      (targetSub === "alimento-gato" || targetSub === "alimento-perro") &&
+      isMarinePetFlavor(target.query) &&
+      isMarinePetFlavor(cand.rawTitle)
+        ? 1.5
+        : 0;
+
     const tokenScore =
       sim.overlapRatio * 3.0 +
       Math.min(sim.matchedCount, 4) * 0.45 +
       (sizeMatchExact ? 0.6 : 0.2) +
-      (!sameBrand ? 0.15 : 0);
+      (!sameBrand ? 0.15 : 0) +
+      marineBoost;
 
     shortlisted.push({
       candidate: cand,
@@ -668,11 +718,27 @@ export function filterStage1FallbackWithFlavor(
   targetTitle: string,
   shortlisted: readonly Stage1ShortlistedCandidate[]
 ): Stage1ShortlistedCandidate[] {
+  // Alimento gato/perro marino: salmón / atún / pescado / sardina son familia compatible
+  if (
+    shortlisted.length > 0 &&
+    (shortlisted[0].candidate.subcategorySlug === "alimento-gato" ||
+      shortlisted[0].candidate.subcategorySlug === "alimento-perro") &&
+    isMarinePetFlavor(targetTitle)
+  ) {
+    const marineMatches = shortlisted.filter((it) => isMarinePetFlavor(it.candidate.rawTitle));
+    return marineMatches;
+  }
+
   const targetFlavors = extractFlavorSet(targetTitle);
+  // En jamón cocido, "jamon" es el producto mismo, no un sabor excluyente contra "ahumado"
+  targetFlavors.delete("jamon");
+  targetFlavors.delete("queso");
   if (targetFlavors.size === 0) return [...shortlisted];
 
   return shortlisted.filter((item) => {
     const candFlavors = extractFlavorSet(item.candidate.rawTitle);
+    candFlavors.delete("jamon");
+    candFlavors.delete("queso");
     if (candFlavors.size === 0) return false;
     for (const fl of targetFlavors) {
       if (!candFlavors.has(fl)) return false;
@@ -708,9 +774,17 @@ function toSuggestion(
 }
 
 function sortByLowestComparableUnitPrice(
-  items: readonly Stage1ShortlistedCandidate[]
+  items: readonly Stage1ShortlistedCandidate[],
+  targetTitle = ""
 ): Stage1ShortlistedCandidate[] {
+  const targetWantsSmoked = isSmokedVariant(targetTitle);
   return [...items].sort((a, b) => {
+    // Si el original NO es ahumado, ordenar primero opciones sin ahumar
+    if (!targetWantsSmoked) {
+      const aSmoked = isSmokedVariant(a.candidate.rawTitle) ? 1 : 0;
+      const bSmoked = isSmokedVariant(b.candidate.rawTitle) ? 1 : 0;
+      if (aSmoked !== bSmoked) return aSmoked - bSmoked;
+    }
     const upA = a.comparableUnitPrice?.price ?? a.unitPriceNum;
     const upB = b.comparableUnitPrice?.price ?? b.unitPriceNum;
     if (Math.abs(upA - upB) > 0.01) return upA - upB;
@@ -757,7 +831,9 @@ export function findNearbyAlternativesForMissingLine(params: {
   });
   if (stage1.length === 0) return [];
   const filtered = filterStage1FallbackWithFlavor(params.target.query, stage1);
-  return deduplicateFinalShortlisted(sortByLowestComparableUnitPrice(filtered))
+  return deduplicateFinalShortlisted(
+    sortByLowestComparableUnitPrice(filtered, params.target.query)
+  )
     .slice(0, maxResults)
     .map((s) => toSuggestion(s));
 }
@@ -797,11 +873,15 @@ const GROQ_SYSTEM_PROMPT = `Sos un experto en compras de supermercado argentino 
 Tu tarea es juzgar si los productos candidatos en góndola son SUSTITUTOS EQUIVALENTES FIELES de un producto faltante.
 
 Reglas estrictas:
-1. Cambiar de marca es POSITIVO y esperado (ej. Celusal <-> Dos Anclas, Tang <-> Arcor/Verao, Dia <-> Cagnoli/Paladini/Bocatti).
-2. Exigí MISMO TIPO DE PRODUCTO (ej. flan = flan, NO postre ni gelatina; jamón cocido feteado = jamón cocido feteado, NO paté ni jamón crudo ni paleta; sal fina = sal fina, NO sal gruesa).
-3. Exigí MISMO FORMATO / ESTADO (ej. jugo en polvo = jugo en polvo, NUNCA líquido/botella; feteado = feteado, NUNCA pieza entera ni pasta).
-4. Exigí MISMO SABOR O VARIANTE cuando el producto original lo especifica (ej. multifruta = multifruta, NUNCA naranja ni arándanos; vainilla = vainilla, NUNCA dulce de leche ni chocolate; respetar sin tacc, zero/light, descremada, sin sal).
-5. Penalizá o descartá variantes "ahumado" / "horneado ahumado" frente a equivalentes "natural" / estándar cuando el comercio sí ofrece opciones sin ahumar, y entre alternativas válidas dentro del rango ±35% priorizá menor precio por unidad ($/kg, $/L, $/u).
+1. Cambiar de marca es POSITIVO y esperado (ej. Celusal <-> Dos Anclas, Tang <-> Arcor/Verao, Dia <-> Cagnoli/Paladini/Bocatti/Magret, Tonadita Cremette <-> Casancrem/Finlandia/Mendicrim/Tregar/La Paulina, Maintenance <-> Cat Chow/Whiskas/Sabrositos).
+2. Exigí MISMO TIPO DE PRODUCTO:
+   - "Jamón natural" en Argentina es jamón cocido: ACEPTÁ jamón cocido/genuino/premium/feteado de otra marca (ej. Cagnoli, Magret, Paladini, Bocatti, Campo Austral). RECHAZÁ paté, jamón crudo, paleta, pieza entera y queso sabor jamón.
+   - Queso crema / queso untable light = queso crema / untable light o descremado de cualquier marca (NO queso duro ni queso crema entero clásico).
+   - Alimento seco gato adulto salmón/atún: ACEPTÁ alimento seco gato adulto con pescado/salmón/atún/sardina (incluyendo "pescado y pollo" o bolsas de 0.5 kg a 1.5 kg). RECHAZÁ perro y alimento húmedo/pouch.
+   - Flan en sobre = flan en sobre del mismo sabor (NO postre ni gelatina ni otro sabor); sal fina = sal fina (NO gruesa ni entrefina).
+3. Exigí MISMO FORMATO / ESTADO (ej. jugo en polvo = jugo en polvo, NUNCA líquido/botella; feteado = feteado, NUNCA pieza entera).
+4. Exigí MISMO SABOR en jugos y flanes (multifruta = multifruta, vainilla = vainilla; respetar sin tacc, zero/light, descremada, sin sal).
+5. Preferí variantes sin ahumar sobre "ahumado" si el comercio ofrece ambas, y aceptá tamaños cercanos (0.5x–1.75x) priorizando menor precio por unidad ($/kg, $/L).
 6. Si ningún candidato es un sustituto fiel de góndola, devolvé equivalent_ids: [].
 
 Respondé ÚNICAMENTE JSON válido con este formato exacto:
@@ -816,7 +896,8 @@ Respondé ÚNICAMENTE JSON válido con este formato exacto:
 
 async function readDbEquivalenceCache(
   executor: EquivalenceDbExecutor,
-  pairs: ReadonlyArray<{ readonly aId: string; readonly bId: string }>
+  pairs: ReadonlyArray<{ readonly aId: string; readonly bId: string }>,
+  cacheModelTag: string
 ): Promise<Map<string, { readonly isEquivalent: boolean; readonly reason: string | null }>> {
   const out = new Map<string, { readonly isEquivalent: boolean; readonly reason: string | null }>();
   if (pairs.length === 0) return out;
@@ -830,6 +911,7 @@ async function readDbEquivalenceCache(
       FROM product_equivalence_cache
       WHERE product_a_id = ANY(ARRAY[${sql.join(aIds.map((id) => sql`${id}::uuid`), sql`, `)}])
         AND product_b_id = ANY(ARRAY[${sql.join(bIds.map((id) => sql`${id}::uuid`), sql`, `)}])
+        AND model = ${cacheModelTag}
         AND created_at >= NOW() - INTERVAL '14 days'
     `);
     for (const row of res.rows ?? []) {
@@ -893,6 +975,7 @@ export async function resolveHybridNearbyAlternatives(
     process.env.GROQ_EQUIVALENCE_MODEL ??
     process.env.GROQ_MODEL ??
     GROQ_EQUIVALENCE_MODEL;
+  const cacheModelTag = `${model}:${CACHE_PROMPT_VERSION}`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_GROQ_TIMEOUT_MS;
   const apiKey = options.apiKey !== undefined ? options.apiKey : process.env.GROQ_API_KEY ?? null;
   const fetchFn = options.fetchImpl ?? fetch;
@@ -934,7 +1017,7 @@ export async function resolveHybridNearbyAlternatives(
   }
 
   if (options.dbExecutor && dbLookupPairs.length > 0) {
-    const dbHits = await readDbEquivalenceCache(options.dbExecutor, dbLookupPairs);
+    const dbHits = await readDbEquivalenceCache(options.dbExecutor, dbLookupPairs, cacheModelTag);
     for (const [k, v] of dbHits.entries()) {
       resolvedVerdicts.set(k, v);
       cacheHits += 1;
@@ -1005,6 +1088,23 @@ export async function resolveHybridNearbyAlternatives(
         };
       });
 
+      const requestBody: Record<string, unknown> = {
+        model,
+        temperature: 0,
+        max_completion_tokens: 1200,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: GROQ_SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: JSON.stringify({ items: userPayload }),
+          },
+        ],
+      };
+      if (model.includes("gpt-oss") || model.includes("qwen")) {
+        requestBody.reasoning_effort = "low";
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -1014,18 +1114,7 @@ export async function resolveHybridNearbyAlternatives(
             "Content-Type": "application/json",
             Authorization: `Bearer ${apiKey.trim()}`,
           },
-          body: JSON.stringify({
-            model,
-            temperature: 0,
-            response_format: { type: "json_object" },
-            messages: [
-              { role: "system", content: GROQ_SYSTEM_PROMPT },
-              {
-                role: "user",
-                content: JSON.stringify({ items: userPayload }),
-              },
-            ],
-          }),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
         });
 
@@ -1073,7 +1162,7 @@ export async function resolveHybridNearbyAlternatives(
                       bId: it.candidate.productId,
                       isEquivalent: isEq,
                       reason: null,
-                      model,
+                      model: cacheModelTag,
                     });
                   }
                 }
@@ -1131,7 +1220,7 @@ export async function resolveHybridNearbyAlternatives(
     }
 
     const sorted = deduplicateFinalShortlisted(
-      sortByLowestComparableUnitPrice(approvedItems)
+      sortByLowestComparableUnitPrice(approvedItems, line.target.query)
     )
       .slice(0, maxResults)
       .map((s) => toSuggestion(s));
