@@ -402,6 +402,15 @@ function buildBranchIdentityKey(params: {
   return `addr:${n}|${a}|${l}`;
 }
 
+export function resolveListingGtin(
+  recordGtin: unknown,
+  rawData: Record<string, unknown>
+): string | null {
+  return normalizeGtin(
+    recordGtin ?? rawData.gtin ?? rawData.ean ?? rawData.ean13 ?? rawData.vtexEan
+  );
+}
+
 function validateListingRecord(
   record: RawListingRecord
 ):
@@ -444,7 +453,7 @@ function validateListingRecord(
   const rawData = isPlainObject(record.rawData) ? record.rawData : {};
   const brand =
     asNonEmptyString(record.brand) ?? asNonEmptyString(rawData.brand);
-  const gtin = normalizeGtin(record.gtin ?? rawData.gtin);
+  const gtin = resolveListingGtin(record.gtin, rawData);
 
   const rawImageUrl =
     asNonEmptyString(record.imageUrl) ?? asNonEmptyString(rawData.imageUrl);

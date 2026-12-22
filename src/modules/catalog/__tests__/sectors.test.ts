@@ -515,4 +515,83 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     }),
     "galletitas-y-snacks"
   );
+
+  // Prioridades Paso 2: postres-lacteos, bebidas-vegetales, polenta-y-semola, pizzas-y-comidas, ensaladas/hierbas, panales
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Postre Danette Dulce de Leche 95 g" }),
+    { sector: "lacteos-y-huevos", subcategory: "postres-lacteos" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Postre Serenito Chocolate 100 g" }),
+    { sector: "lacteos-y-huevos", subcategory: "postres-lacteos" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Flan Ser Dulce de Leche 100 g" }),
+    { sector: "lacteos-y-huevos", subcategory: "postres-lacteos" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Postre en Polvo Royal Frutilla 75 g" }),
+    { sector: "harinas-y-reposteria", subcategory: "reposteria-y-coberturas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Bebida Vegetal Silk Almendra Sin Azúcar 1 L" }),
+    { sector: "lacteos-y-huevos", subcategory: "bebidas-vegetales" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "NotMilk Chocolate 1 L" }),
+    { sector: "lacteos-y-huevos", subcategory: "bebidas-vegetales" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Ades Bebida de Soja Original 1 L" }),
+    { sector: "lacteos-y-huevos", subcategory: "bebidas-vegetales" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Crema Corporal Silk Almendras 200 ml" }),
+    { sector: "salud-e-higiene", subcategory: "higiene-corporal-y-jabones" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Polenta Harina de Maíz Prestopronta 500 g" }),
+    { sector: "pastas-arroz-y-legumbres", subcategory: "polenta-y-semola" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Fideos Spaghetti de Semolín Matarazzo 500 g" }),
+    { sector: "pastas-arroz-y-legumbres", subcategory: "fideos-secos" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Lasagna Bolognesa Congelada 400 g" }),
+    { sector: "congelados", subcategory: "pizzas-y-comidas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Mix de Hojas Verdes Lavadas 150 g",
+      rawCategories: ["Frutas y Verduras", "Verduras"],
+    }),
+    { sector: "verduleria-y-fruteria", subcategory: "ensaladas-listas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Rúcula Fresca Bandeja 100 g",
+      rawCategories: ["Frutas y Verduras", "Verduras"],
+    }),
+    { sector: "verduleria-y-fruteria", subcategory: "hierbas-frescas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Pastillas de Menta Tic Tac 16 g" }),
+    { sector: "galletitas-y-snacks", subcategory: "chocolates-y-golosinas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Pañales para Adultos Nonisec G x 16 u" }),
+    { sector: "salud-e-higiene", subcategory: "panales" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "POSTRE BON O BON REGULAR X220G" }),
+    { sector: "galletitas-y-snacks", subcategory: "chocolates-y-golosinas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Protector De Camas Nonisec Grande 60 X 90cm",
+      rawCategories: ["Higiene Personal"],
+    }),
+    { sector: "salud-e-higiene", subcategory: "higiene-corporal-y-jabones" }
+  );
 });

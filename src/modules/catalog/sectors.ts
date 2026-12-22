@@ -420,8 +420,28 @@ const PERSONAL_CARE_SOAP_AND_DEO_REGEX =
 const PERSONAL_CARE_SUPPLEMENTS_REGEX =
   /\b(?:suplemento dietario|multivitaminico|colageno|triptofano|creatina|tintura madre|extracto liquido|vitamina c comprimidos|vitamina d comprimidos|magnesio comprimidos|capsulas de magnesio)\b/;
 
+const DAIRY_DESSERT_REGEX =
+  /\b(?:danette|serenito|shimmy|sandy|postre lacteo|arroz con leche)\b/;
+const DAIRY_DESSERT_GENERIC_REGEX = /\b(?:postre|flan)\b/;
+const DAIRY_DESSERT_BRAND_REGEX =
+  /\b(?:la serenisima|ser|ilolay|tregar|milkaut|esnaola|sancor|danone|casanto|conaprole|lacteo|refrigerad)\b/;
+const NOT_DAIRY_DESSERT_REGEX =
+  /\b(?:en polvo|para preparar|royal|exquisita|ravanna|godet|aguila|gusteau|bon o bon|mantecol|nucrem|georgalos|marroc|bizcochuelo|gelatina|premezcla|torta|molde|alfajor|galletit|helado|palito helado|bombon helado|caramelo|chicle|turron|taza|vaso|bowl|cuchara|cuchillo|tenedor|plato|fuente)\b/;
+
+const PLANT_BASED_MILK_REGEX =
+  /\b(?:bebida vegetal|leche vegetal|notmilk|not milk|leche de almendras?|leche de avena|leche de coco|leche de soja|leche de arroz|leche de nuez|leche de castanas?|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de arroz|bebida de nuez|bebida a base de almendras?|bebida a base de avena|bebida a base de soja|bebida a base de coco)\b/;
+const PLANT_BASED_MILK_BRAND_REGEX =
+  /\b(?:silk|ades|la serenisima|vrink|cocoon|pampa vida|tratenfu|bida)\b/;
+const PLANT_BASED_MILK_BASE_REGEX = /\b(?:almendras?|soja|avena|coco|vegetal)\b/;
+const NOT_PLANT_BASED_MILK_REGEX =
+  /\b(?:jabon|shampoo|champu|acondicionador|crema corporal|crema facial|crema manos|protector solar|desodorante|locion|serum|aceite corporal|aceite de coco|aceite vegetal|alfajor|galletit|cereal|granola|barra|turron|bombon|tableta|jugo de|naranja|manzana|durazno|anana|multifruta|pomelo|pera)\b/;
+
+const POLENTA_SEMOLA_REGEX = /\b(?:polenta|semola|semolin|prestopronta)\b/;
+const NOT_POLENTA_SEMOLA_REGEX =
+  /\b(?:fideos?|spaghetti|tallarin|tallarines|mostachol|tirabuzon|penne|rigatoni|fusilli|macarron|municion|dedalito|cabello de angel|pasta|premezcla|chipa|torta|bizcochuelo|panqueque|brownie)\b/;
+
 const FROZEN_REGEX =
-  /\b(?:congelado|congelada|congelados|helado|helados|palito helado|bombon helado|papa noisette|papas prefritas|papas baston|patitas de pollo|nuggets|medallones?|hamburguesas?|paty|pizza congelada|vegetales congelados|arandanos congelados|frutillas congeladas|frambuesas congeladas|milanesas? de soja|milanesas? veggie|bocaditos de pollo|hielo)\b/;
+  /\b(?:congelado|congelada|congelados|helado|helados|palito helado|bombon helado|papa noisette|papas prefritas|papas baston|patitas de pollo|nuggets|medallones?|hamburguesas?|paty|pizzas? congeladas?|lasagnas? congeladas?|lasanas? congeladas?|tartas? congeladas?|empanadas? congeladas?|vegetales congelados|arandanos congelados|frutillas congeladas|frambuesas congeladas|milanesas? de soja|milanesas? veggie|bocaditos de pollo|hielo)\b/;
 
 const FLOUR_BAKING_REGEX =
   /\b(?:harina|harinas|premezcla|almidon|maicena|fecula|azucar|mascabo|edulcorante|stevia|pan rallado|rebozador|levadura|polvo para hornear|bicarbonato|esencia de vainilla|coco rallado|cobertura de chocolate|chocolate para taza|chocolate aguila|dulce de reposteria|gelatina|flan en polvo|postre en polvo|bizcochuelo en polvo|mousse en polvo|reposteria)\b/;
@@ -539,8 +559,20 @@ function pickSubcategory(
       return "carne-vacuna";
 
     case "verduleria-y-fruteria":
-      if (/\b(?:ensalada)\b/.test(t)) return "ensaladas-listas";
-      if (/\b(?:perejil|albahaca|cilantro|verdeo|hierba)\b/.test(t)) return "hierbas-frescas";
+      if (
+        /\b(?:ensaladas?|mix de hojas|mix verde|hojas verdes|brotes?|lechuga lavada|lechuga cortada|bandeja de verduras|listo para consumir)\b/.test(
+          t
+        )
+      ) {
+        return "ensaladas-listas";
+      }
+      if (
+        /\b(?:rucula|puerro|verdeo|cebolla de verdeo|perejil|albahaca|cilantro|ciboulette|menta fresca|romero fresco|tomillo fresco|oregano fresco|salvia fresca|hierbas? frescas?)\b/.test(
+          t
+        )
+      ) {
+        return "hierbas-frescas";
+      }
       if (/\b(?:manzana|banana|naranja|mandarina|limon|pera|uva|frutilla|palta|fruta)\b/.test(t)) return "frutas";
       return "verduras-y-hortalizas";
 
@@ -552,7 +584,7 @@ function pickSubcategory(
 
     case "congelados":
       if (/\b(?:helado|helados|palito helado|bombon helado)\b/.test(t)) return "helados-y-postres";
-      if (/\b(?:pizza|empanada|comida)\b/.test(t)) return "pizzas-y-comidas";
+      if (/\b(?:pizzas?|lasagnas?|lasanas?|tartas?|rellenos? de tarta|empanadas?|canelones|comidas?)\b/.test(t)) return "pizzas-y-comidas";
       if (/\b(?:papa|papas|vegetales|arandanos|frutillas|frambuesas)\b/.test(t)) return "papas-y-vegetales";
       return "hamburguesas-y-rebozados";
 
@@ -576,10 +608,10 @@ function pickSubcategory(
       return "galletitas-dulces";
 
     case "pastas-arroz-y-legumbres":
+      if (/\b(?:polenta|semola|semolin|prestopronta)\b/.test(t) && !NOT_POLENTA_SEMOLA_REGEX.test(t)) return "polenta-y-semola";
       if (/\b(?:pasta fresca|ravioles|sorrentinos|noquis|gnocchi|capelettini|tortellini|tapas? de|tapas? para|pascualina)\b/.test(t)) return "pastas-frescas-y-tapas";
       if (/\b(?:fideos?|pasta|spaghetti|tallarin|tallarines|mostachol|tirabuzon|penne|rigatoni|fusilli|macarron|municion|dedalito|cabello de angel|lasagna|canelones)\b/.test(t)) return "fideos-secos";
       if (/\b(?:arroz|risotto)\b/.test(t)) return "arroz";
-      if (/\b(?:polenta|semola)\b/.test(t)) return "polenta-y-semola";
       if (/\b(?:lentejas?|garbanzos?|porotos?|legumbres?|soja texturizada|quinoa|cuscus|cous cous|sesamo|chia|lino|girasol pelado|amapola|semillas?|alpiste)\b/.test(t)) return "legumbres-secas";
       return "fideos-secos";
 
@@ -614,9 +646,20 @@ function pickSubcategory(
       }
       if (BABY_HYGIENE_BRANDS_REGEX.test(t)) return "higiene-y-cuidado-bebe";
       if (/\b(?:leche infantil|formula infantil|formula hipoalergenica|leche hipoalergenica|neocate|nutrilon|sancor bebe|enfabebe|papilla|leche bebe)\b/.test(t)) return "alimentacion-y-formulas";
-      if (/\b(?:panal|panales|pampers|huggies|babysec|estrella baby|goodnites)\b/.test(t) && !/\b(?:adultos?|plenitud)\b/.test(t)) return "panales";
+      if (
+        (/\b(?:panal|panales)\b/.test(t) ||
+          (/\b(?:pampers|huggies|babysec|estrella baby|goodnites|nonisec|cotidian|comodin)\b/.test(
+            t
+          ) &&
+            !/\b(?:toallitas?|jabon|shampoo|champu|crema|oleo|colonia|talco|protector(?:es)? diarios?|protector(?:es)? de camas?|cubre ?camas?|salea|toallas? femeninas?|aposit)\b/.test(
+              t
+            ))) &&
+        !/\b(?:ropa interior|aposit|protector(?:es)? de camas?|cubre ?camas?|salea)\b/.test(t)
+      ) {
+        return "panales";
+      }
       if (/\b(?:bebe|bebes)\b/.test(t) && /\b(?:shampoo|champu|acondicionador|jabon|crema|colonia|locion|aceite|talco|mamadera|chupete)\b/.test(t)) return "higiene-y-cuidado-bebe";
-      if (/\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud)\b/.test(t)) return "higiene-intima";
+      if (/\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|plenitud|ropa interior|aposit)\b/.test(t)) return "higiene-intima";
       if (/\b(?:pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental)\b/.test(t)) return "cuidado-bucal";
       if (/\b(?:shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|aceite capilar|aceite para cabello)\b/.test(t)) return "cabello";
       if (/\b(?:desodorante|antitranspirante)\b/.test(t)) return "desodorantes";
@@ -791,6 +834,44 @@ export function classifyProductSectorAndSubcategory(
   // 8. Congelados
   if (FROZEN_REGEX.test(combinedAll)) {
     return finish("congelados");
+  }
+
+  // 8a. Postres lácteos refrigerados (Danette, Serenito, Shimmy, Sandy, postre/flan lácteo) antes de chocolates/dulce/repostería
+  if (
+    !NOT_DAIRY_DESSERT_REGEX.test(titleNorm) &&
+    (DAIRY_DESSERT_REGEX.test(combinedTitleBrand) ||
+      (DAIRY_DESSERT_GENERIC_REGEX.test(titleNorm) &&
+        (DAIRY_DESSERT_BRAND_REGEX.test(combinedTitleBrand) ||
+          /\b(?:postres?|lacteos?|flanes?)\b/.test(catNorm))))
+  ) {
+    return {
+      sector: "lacteos-y-huevos",
+      subcategory: "postres-lacteos",
+    };
+  }
+
+  // 8a2. Bebidas vegetales (NotMilk, Silk, Ades/La Serenísima almendra/soja/avena/coco) antes de frutos secos, chocolates, aceites y jugos
+  if (
+    !NOT_PLANT_BASED_MILK_REGEX.test(titleNorm) &&
+    (PLANT_BASED_MILK_REGEX.test(combinedTitleBrand) ||
+      (PLANT_BASED_MILK_BRAND_REGEX.test(combinedTitleBrand) &&
+        PLANT_BASED_MILK_BASE_REGEX.test(titleNorm)))
+  ) {
+    return {
+      sector: "lacteos-y-huevos",
+      subcategory: "bebidas-vegetales",
+    };
+  }
+
+  // 8a3. Polenta, sémola y semolín antes de Harinas y Premezclas (excluye fideos de semolín y premezclas de chipa/torta)
+  if (
+    !NOT_POLENTA_SEMOLA_REGEX.test(titleNorm) &&
+    POLENTA_SEMOLA_REGEX.test(combinedTitleBrand)
+  ) {
+    return {
+      sector: "pastas-arroz-y-legumbres",
+      subcategory: "polenta-y-semola",
+    };
   }
 
   // 8b. Conservas de pescado ("atún en aceite", "caballa en aceite") -> siempre conservas-y-enlatados antes de aceites
