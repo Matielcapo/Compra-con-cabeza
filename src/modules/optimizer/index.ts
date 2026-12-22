@@ -27,3 +27,17 @@ export {
   type StoreListingForSubstitution,
 } from "./substitutions";
 export { optimizeShoppingList, type OptimizerDbExecutor } from "./service";
+export {
+  computeProductEquivalenceGroupKey,
+  findDbAlternativesForMerchant,
+  findNearbyAlternativesForMissingLine,
+  type DbAlternativesExecutor,
+  type DbAlternativesLineRequest,
+  type FindDbAlternativesParams,
+  type GroupKeyInput,
+} from "./nearby-alternatives";
+export {
+  computeAdjustedStoreTotals,
+  type AdjustedStoreTotals,
+  type StoreReplacementSelection,
+} from "./store-replacements";

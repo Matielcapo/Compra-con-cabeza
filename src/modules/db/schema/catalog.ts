@@ -27,6 +27,7 @@ export const products = pgTable(
     category: text("category"),
     sectorSlug: text("sector_slug"),
     subcategorySlug: text("subcategory_slug"),
+    groupKey: text("group_key"),
     classificationSource: text("classification_source"),
     classifiedAt: timestamp("classified_at", { withTimezone: true }),
     masterSku: text("master_sku"),
@@ -63,6 +64,9 @@ export const products = pgTable(
     index("idx_products_sector_subcategory")
       .on(table.sectorSlug, table.subcategorySlug)
       .where(sql`${table.sectorSlug} IS NOT NULL`),
+    index("idx_products_subcat_group_key")
+      .on(table.subcategorySlug, table.groupKey)
+      .where(sql`${table.groupKey} IS NOT NULL`),
     index("idx_products_brand").on(table.brand),
     index("idx_products_product_type").on(table.productType),
     index("idx_products_search_vector_gin").using("gin", table.searchVector),

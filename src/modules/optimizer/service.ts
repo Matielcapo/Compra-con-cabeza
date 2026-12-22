@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { toComparableKey } from "@/modules/catalog";
-import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
 import type { Database } from "@/modules/db";
 import {
   FTS_SPANISH_CONFIG,
@@ -50,12 +49,6 @@ import {
   type StoreListingForSubstitution,
 } from "./substitutions";
 import {
-  prefilterNearbyAlternativesStage1,
-  resolveHybridNearbyAlternatives,
-  type HybridBatchLineInput,
-  type NearbyCandidatePoolItem,
-} from "./nearby-alternatives";
-import {
   OPTIMIZER_PRIMARY_COVERAGE_RULE,
   type ApprovedSubstitution,
   type CoveredLineEvaluation,
@@ -92,6 +85,7 @@ interface LoadedListingRow {
   readonly productId: string | null;
   readonly rawTitle: string;
   readonly brand: string | null;
+  readonly imageUrl: string | null;
   readonly unitPrice: string;
   readonly currency: string;
   readonly origen: DataOrigin;
@@ -550,6 +544,7 @@ export async function optimizeShoppingList(
             observedAt: listings.observedAt,
             pId: products.id,
             pName: products.name,
+            pImageUrl: products.imageUrl,
             pCategory: products.category,
             pProductType: products.productType,
             pBrand: products.brand,
@@ -706,6 +701,9 @@ export async function optimizeShoppingList(
       productId: r.productId,
       rawTitle: r.rawTitle,
       brand: r.pBrand ?? rawBrand,
+      imageUrl:
+        r.pImageUrl ??
+        (typeof r.rawData?.imageUrl === "string" ? r.rawData.imageUrl : null),
       unitPrice: r.unitPrice,
       currency: r.currency,
       origen: r.origen,
@@ -767,6 +765,7 @@ export async function optimizeShoppingList(
   // Referencia económica estimada por línea (para métrica complementaria `economicCoveragePct` y deltas de sustitución)
   const referenceUnitPriceByLineId = new Map<string, number>();
   const referenceProductByLineId = new Map<string, ProductSnapshotForSubstitution>();
+  const referenceImageByLineId = new Map<string, string | null>();
 
   const explicitProductIds = dedupeStrings(
     input.items.map((l) => l.productId ?? "")
@@ -780,6 +779,7 @@ export async function optimizeShoppingList(
     for (const line of input.items) {
       if (line.productId && prodMap.has(line.productId)) {
         const p = prodMap.get(line.productId)!;
+        referenceImageByLineId.set(line.lineId, p.imageUrl ?? null);
         referenceProductByLineId.set(line.lineId, {
           id: p.id,
           name: p.name,
@@ -890,7 +890,10 @@ export async function optimizeShoppingList(
         } else if (exactMatches.length > 0) {
           missingLines.push({
             lineId: line.lineId,
+            productId: line.productId ?? referenceProductByLineId.get(line.lineId)?.id ?? null,
             requestedQuery: line.query,
+            preferredBrand: line.preferredBrand ?? referenceProductByLineId.get(line.lineId)?.brand ?? null,
+            imageUrl: referenceImageByLineId.get(line.lineId) ?? exactMatches[0]?.imageUrl ?? null,
             quantity: safeQty,
             reason: "no_disponible",
             detail: `Publicación encontrada en ${sample.merchantName} marcada como 'no_disponible'.`,
@@ -899,7 +902,10 @@ export async function optimizeShoppingList(
         } else {
           missingLines.push({
             lineId: line.lineId,
+            productId: line.productId ?? referenceProductByLineId.get(line.lineId)?.id ?? null,
             requestedQuery: line.query,
+            preferredBrand: line.preferredBrand ?? referenceProductByLineId.get(line.lineId)?.brand ?? null,
+            imageUrl: referenceImageByLineId.get(line.lineId) ?? null,
             quantity: safeQty,
             reason: "sin_publicacion",
             detail: `Sin publicación coincidente en ${sample.merchantName} bajo los filtros activos.`,
@@ -954,6 +960,7 @@ export async function optimizeShoppingList(
         appliedVolumeTier: priced.appliedVolumeTier,
         availabilityStatus: row.availabilityStatus,
         sourceName: row.sourceName,
+        imageUrl: row.imageUrl,
         productUrl: extractProductUrl(row.sourceUrl),
         cartAddUrl:
           row.availabilityStatus === "disponible"
@@ -1225,267 +1232,6 @@ export async function optimizeShoppingList(
     });
   }
 
-  // 6b. Enriquecer líneas `No encontrado` de los comercios destacados con hasta 3 alternativas cercanas EN STOCK
-  // en esa misma tienda (nunca altera totales, cobertura ni ranking principal).
-  const storesToEnrich = new Set<string>();
-  if (selection.bestCostOption) storesToEnrich.add(selection.bestCostOption.merchantId);
-  if (selection.highestCoverageOption) {
-    storesToEnrich.add(selection.highestCoverageOption.merchantId);
-  }
-  for (const st of sortedStores.slice(0, 12)) {
-    if (st.missingLines.length > 0) storesToEnrich.add(st.merchantId);
-  }
-
-  let finalBest = selection.bestCostOption;
-  let finalHighest = selection.highestCoverageOption;
-
-  if (storesToEnrich.size > 0) {
-    const missingProductIds = [
-      ...new Set(
-        input.items
-          .map((l) => l.productId ?? referenceProductByLineId.get(l.lineId)?.id ?? null)
-          .filter((id): id is string => Boolean(id))
-      ),
-    ];
-
-    const prodSectorById = new Map<
-      string,
-      {
-        readonly sectorSlug: string | null;
-        readonly subcategorySlug: string | null;
-        readonly brand: string | null;
-        readonly presentationUnit: string | null;
-        readonly quantity: string | null;
-      }
-    >();
-
-    const medianPriceByProductId = new Map<string, number>();
-    if (missingProductIds.length > 0) {
-      const pRows = await executor
-        .select({
-          id: products.id,
-          sectorSlug: products.sectorSlug,
-          subcategorySlug: products.subcategorySlug,
-          brand: products.brand,
-          presentationUnit: products.presentationUnit,
-          quantity: products.quantity,
-        })
-        .from(products)
-        .where(inArray(products.id, missingProductIds));
-      for (const p of pRows) {
-        prodSectorById.set(p.id, {
-          sectorSlug: p.sectorSlug,
-          subcategorySlug: p.subcategorySlug,
-          brand: p.brand,
-          presentationUnit: p.presentationUnit,
-          quantity: p.quantity,
-        });
-      }
-
-      if (executor.execute) {
-        const medRes = await executor.execute(sql`
-          SELECT
-            l.product_id::text AS pid,
-            percentile_cont(0.5) WITHIN GROUP (ORDER BY l.unit_price::numeric)::double precision AS med_price
-          FROM listings l
-          INNER JOIN merchants m ON m.id = l.merchant_id AND m.is_active = true
-          WHERE l.product_id = ANY(ARRAY[${sql.join(missingProductIds.map((id) => sql`${id}::uuid`), sql`, `)}])
-            AND l.origen = ${appliedOrigin}
-            AND l.is_active = true
-            AND l.availability_status = 'disponible'
-            AND l.mapping_status <> 'ignorado'
-            AND l.unit_price > 0
-          GROUP BY l.product_id
-        `);
-        for (const row of (medRes.rows ?? []) as Array<{ pid?: unknown; med_price?: unknown }>) {
-          if (typeof row.pid === "string" && typeof row.med_price === "number" && row.med_price > 0) {
-            medianPriceByProductId.set(row.pid, row.med_price);
-          }
-        }
-      }
-    }
-
-    const missingLineRefProducts = new Map<
-      string,
-      {
-        readonly sectorSlug: string | null;
-        readonly subcategorySlug: string | null;
-        readonly brand: string | null;
-        readonly presentationUnit: string | null;
-        readonly quantity: string | null;
-        readonly productId: string | null;
-        readonly referenceMedianPrice: number | null;
-      }
-    >();
-    const neededSectors = new Set<string>();
-    const neededSubcategories = new Set<string>();
-    for (const line of input.items) {
-      const pid = line.productId ?? referenceProductByLineId.get(line.lineId)?.id ?? null;
-      const meta = pid ? prodSectorById.get(pid) : undefined;
-      const fallbackClassified =
-        meta?.sectorSlug && meta?.subcategorySlug
-          ? { sector: meta.sectorSlug, subcategory: meta.subcategorySlug }
-          : classifyProductSectorAndSubcategory({
-              title: line.query,
-              brand: meta?.brand ?? line.preferredBrand ?? null,
-            });
-      const resolvedSector = meta?.sectorSlug ?? fallbackClassified.sector ?? null;
-      const resolvedSub = meta?.subcategorySlug ?? fallbackClassified.subcategory ?? null;
-      missingLineRefProducts.set(line.lineId, {
-        sectorSlug: resolvedSector,
-        subcategorySlug: resolvedSub,
-        brand: meta?.brand ?? line.preferredBrand ?? null,
-        presentationUnit: meta?.presentationUnit ?? null,
-        quantity: meta?.quantity ?? null,
-        productId: pid,
-        referenceMedianPrice: pid ? (medianPriceByProductId.get(pid) ?? null) : null,
-      });
-      if (resolvedSector) neededSectors.add(resolvedSector);
-      if (resolvedSub) neededSubcategories.add(resolvedSub);
-    }
-
-    const enrichMerchantIds = [...storesToEnrich];
-    const nearbyConds: SQL[] = [
-      eq(listings.origen, appliedOrigin),
-      eq(listings.isActive, true),
-      eq(listings.availabilityStatus, "disponible"),
-      sql`${listings.mappingStatus} <> 'ignorado'`,
-      sql`${products.id} IS NOT NULL`,
-      sql`${products.catalogStatus} <> 'ignorado'`,
-      inArray(listings.merchantId, enrichMerchantIds),
-      sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`,
-      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
-        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
-        sql`, `
-      )}]::text[])`,
-    ];
-    if (neededSubcategories.size > 0) {
-      nearbyConds.push(inArray(products.subcategorySlug, [...neededSubcategories]));
-    } else if (neededSectors.size > 0) {
-      nearbyConds.push(inArray(products.sectorSlug, [...neededSectors]));
-    }
-
-    const rawNearbyRows = await executor
-      .select({
-        listingId: listings.id,
-        merchantId: listings.merchantId,
-        merchantWebsiteUrl: merchants.websiteUrl,
-        productId: listings.productId,
-        rawTitle: listings.rawTitle,
-        brand: sql<string | null>`COALESCE(${products.brand}, ${listings.rawData}->>'brand')`,
-        sectorSlug: products.sectorSlug,
-        subcategorySlug: products.subcategorySlug,
-        presentationUnit: products.presentationUnit,
-        quantity: products.quantity,
-        unitPrice: listings.unitPrice,
-        currency: listings.currency,
-        availabilityStatus: listings.availabilityStatus,
-        sourceUrl: listings.sourceUrl,
-        externalId: listings.externalId,
-        rawData: listings.rawData,
-      })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .leftJoin(products, eq(listings.productId, products.id))
-      .where(and(...nearbyConds))
-      .limit(5000);
-
-    const poolByMerchant = new Map<string, NearbyCandidatePoolItem[]>();
-    for (const r of rawNearbyRows) {
-      const mUrl = extractStoreOriginUrl(r.merchantWebsiteUrl);
-      const rawFlags = Array.isArray(r.rawData?.qualityFlags)
-        ? (r.rawData!.qualityFlags as unknown[]).filter((f): f is string => typeof f === "string")
-        : [];
-      const item: NearbyCandidatePoolItem = {
-        listingId: r.listingId,
-        merchantId: r.merchantId,
-        productId: r.productId,
-        rawTitle: r.rawTitle,
-        brand: r.brand,
-        sectorSlug: r.sectorSlug,
-        subcategorySlug: r.subcategorySlug,
-        presentationUnit: r.presentationUnit,
-        quantity: r.quantity,
-        unitPrice: r.unitPrice,
-        currency: r.currency,
-        availabilityStatus: r.availabilityStatus,
-        productUrl: extractProductUrl(r.sourceUrl),
-        cartAddUrl: buildVerifiedCartAddUrl({
-          merchantUrl: mUrl,
-          sourceUrl: r.sourceUrl,
-          externalId: r.externalId,
-          wcId:
-            typeof r.rawData?.wcId === "string" || typeof r.rawData?.wcId === "number"
-              ? r.rawData.wcId
-              : null,
-          quantity: 1,
-        }),
-        qualityFlags: rawFlags,
-      };
-      const arr = poolByMerchant.get(r.merchantId) ?? [];
-      arr.push(item);
-      poolByMerchant.set(r.merchantId, arr);
-    }
-
-    const enrichStoreOption = async (
-      opt: EvaluatedStoreOption
-    ): Promise<EvaluatedStoreOption> => {
-      if (!storesToEnrich.has(opt.merchantId) || opt.missingLines.length === 0) {
-        return opt;
-      }
-      const pool = poolByMerchant.get(opt.merchantId) ?? [];
-      const batchInputs: HybridBatchLineInput[] = opt.missingLines.map((m) => {
-        const ref = missingLineRefProducts.get(m.lineId);
-        const target = {
-          query: m.requestedQuery,
-          brand: ref?.brand ?? null,
-          sectorSlug: ref?.sectorSlug ?? null,
-          subcategorySlug: ref?.subcategorySlug ?? null,
-          presentationUnit: ref?.presentationUnit ?? null,
-          quantity: ref?.quantity ?? null,
-          productId: ref?.productId ?? null,
-          referenceMedianPrice: ref?.referenceMedianPrice ?? null,
-        };
-        const shortlisted = prefilterNearbyAlternativesStage1({
-          target,
-          storeCandidates: pool,
-          topLimit: 10,
-        });
-        return { lineId: m.lineId, target, shortlisted };
-      });
-
-      const judged = await resolveHybridNearbyAlternatives(batchInputs, {
-        dbExecutor: executor.execute
-          ? { execute: executor.execute.bind(executor) }
-          : undefined,
-        maxResults: 3,
-      });
-
-      const enrichedMissing = opt.missingLines.map((m) => ({
-        ...m,
-        nearbyAlternatives: judged.suggestionsByLineId.get(m.lineId) ?? [],
-      }));
-      return { ...opt, missingLines: enrichedMissing };
-    };
-
-    const enrichedById = new Map<string, EvaluatedStoreOption>();
-    const enrichedStores = await Promise.all(
-      sortedStores.map((st) => enrichStoreOption(st))
-    );
-    for (let idx = 0; idx < enrichedStores.length; idx += 1) {
-      const updated = enrichedStores[idx];
-      sortedStores[idx] = updated;
-      enrichedById.set(updated.merchantId, updated);
-    }
-
-    if (finalBest) {
-      finalBest = enrichedById.get(finalBest.merchantId) ?? finalBest;
-    }
-    if (finalHighest) {
-      finalHighest = enrichedById.get(finalHighest.merchantId) ?? finalHighest;
-    }
-  }
-
   return {
     appliedOrigin,
     config: {
@@ -1496,8 +1242,8 @@ export async function optimizeShoppingList(
       budgetMode: budget.mode,
       budgetAmountArs: budget.amountArs,
     },
-    bestCostOption: finalBest,
-    highestCoverageOption: finalHighest,
+    bestCostOption: selection.bestCostOption,
+    highestCoverageOption: selection.highestCoverageOption,
     evaluatedStores: sortedStores,
     substitutionCandidates,
     appliedSubstitutionsCount: maxAppliedSubstitutions,

@@ -618,4 +618,29 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({ title: "Rebozador Sturla Mezcla De Harinas Garbanzo 500g" }),
     { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
   );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Rebozador Crispy Mama Cocina 500 g" }),
+    { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Rebozador para Horno Preferido 500 g" }),
+    { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Pan Rallado Sin TACC Kapac 500 g" }),
+    { sector: "harinas-y-reposteria", subcategory: "pan-rallado-y-rebozadores" }
+  );
+  // Negativos: milanesas, copos de maíz y premezclas dulces NO deben ir a pan-rallado-y-rebozadores
+  assert.notEqual(
+    classifyProductSectorAndSubcategory({ title: "Milanesa de Pollo Rebozada x kg" }).subcategory,
+    "pan-rallado-y-rebozadores"
+  );
+  assert.notEqual(
+    classifyProductSectorAndSubcategory({ title: "Copos de Maíz Sin Azúcar Granix 300 g" }).subcategory,
+    "pan-rallado-y-rebozadores"
+  );
+  assert.notEqual(
+    classifyProductSectorAndSubcategory({ title: "Premezcla Bizcochuelo Vainilla Exquisita 450 g" }).subcategory,
+    "pan-rallado-y-rebozadores"
+  );
 });

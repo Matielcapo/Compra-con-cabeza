@@ -115,6 +115,7 @@ export interface CoveredLineEvaluation {
   readonly appliedVolumeTier: AppliedVolumeTierInfo | null;
   readonly availabilityStatus: AvailabilityStatus;
   readonly sourceName: string;
+  readonly imageUrl?: string | null;
   readonly productUrl?: string | null;
   readonly cartAddUrl?: string | null;
   readonly observedAt: string;
@@ -127,6 +128,7 @@ export interface NearbyAlternativeSuggestion {
   readonly productId: string | null;
   readonly title: string;
   readonly brand: string | null;
+  readonly imageUrl?: string | null;
   readonly unitPrice: number;
   readonly currency: string;
   readonly comparableUnitPrice: ComparableUnitPrice | null;
@@ -136,9 +138,35 @@ export interface NearbyAlternativeSuggestion {
   readonly cartAddUrl: string | null;
 }
 
+export interface OtherMerchantAvailability {
+  readonly merchantId: string;
+  readonly merchantName: string;
+  readonly listingId: string;
+  readonly unitPrice: number;
+  readonly currency: string;
+  readonly productUrl: string | null;
+  readonly cartAddUrl: string | null;
+}
+
+export interface MissingLineAlternativesResponse {
+  readonly merchantId: string;
+  readonly byLineId: Readonly<
+    Record<
+      string,
+      {
+        readonly alternatives: readonly NearbyAlternativeSuggestion[];
+        readonly otherMerchants: readonly OtherMerchantAvailability[];
+      }
+    >
+  >;
+}
+
 export interface MissingLineEvaluation {
   readonly lineId: string;
+  readonly productId?: string | null;
   readonly requestedQuery: string;
+  readonly preferredBrand?: string | null;
+  readonly imageUrl?: string | null;
   readonly quantity: number;
   readonly reason: MissingLineReason;
   readonly detail: string;

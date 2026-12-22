@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  clearEquivalenceRamCache,
+  computeProductEquivalenceGroupKey,
   findNearbyAlternativesForMissingLine,
-  prefilterNearbyAlternativesStage1,
-  resolveHybridNearbyAlternatives,
   type NearbyCandidatePoolItem,
 } from "../nearby-alternatives";
+import { computeAdjustedStoreTotals } from "../store-replacements";
+import type { EvaluatedStoreOption } from "../types";
 
 function makeCand(overrides: Partial<NearbyCandidatePoolItem>): NearbyCandidatePoolItem {
   return {
@@ -16,8 +18,10 @@ function makeCand(overrides: Partial<NearbyCandidatePoolItem>): NearbyCandidateP
     productId: overrides.productId ?? "p-cand-1",
     rawTitle: overrides.rawTitle ?? "Producto genérico 100 g",
     brand: overrides.brand ?? "Marca B",
+    imageUrl: overrides.imageUrl ?? null,
     sectorSlug: overrides.sectorSlug ?? "quesos-y-fiambres",
     subcategorySlug: overrides.subcategorySlug ?? "fiambres",
+    groupKey: overrides.groupKey ?? null,
     presentationUnit: overrides.presentationUnit ?? "g",
     quantity: overrides.quantity ?? "100",
     unitPrice: overrides.unitPrice ?? "5000.00",
@@ -29,7 +33,7 @@ function makeCand(overrides: Partial<NearbyCandidatePoolItem>): NearbyCandidateP
   };
 }
 
-describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges)", () => {
+describe("Alternativas 100% desde DB (group_key + prefiltrado determinístico + recálculo)", () => {
   it("1) Jugo en polvo Tang Multifruta 15 g: acepta Arcor Multifruta 15 g, rechaza Gergal Arándanos 500 ml y Tang Naranja 15 g", () => {
     const res = findNearbyAlternativesForMissingLine({
       target: {
@@ -114,7 +118,7 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
           brand: "Bocatti",
           presentationUnit: "g",
           quantity: "130",
-          unitPrice: "5590.00", // menor $/kg que Cagnoli (43000 vs 45000)
+          unitPrice: "5590.00",
         }),
         makeCand({
           listingId: "l-pate-90",
@@ -138,7 +142,6 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     });
 
     assert.equal(res.length, 2);
-    // Ordenado por menor $/kg: Bocatti 130g ($43.000/kg) antes que Cagnoli 120g ($45.000/kg)
     assert.equal(res[0].listingId, "l-bocatti-130");
     assert.equal(res[0].kind, "alternativa_tamano");
     assert.equal(res[0].differenceLabel, "Otra marca · 130 g vs. 120 g");
@@ -307,108 +310,105 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     assert.equal(resSinSal.length, 0);
   });
 
-  it("6) Etapa 2 Groq mockeado: filtra con juez semántico, cachea en RAM en la 2da llamada y hace fallback limpio ante HTTP 429", async () => {
-    clearEquivalenceRamCache();
-
-    const target = {
-      query: "Jugo en Polvo Tang Multifruta 15 g",
-      brand: "Tang",
-      sectorSlug: "bebidas-sin-alcohol",
-      subcategorySlug: "jugos-y-polvo",
-      presentationUnit: "g",
-      quantity: "15",
-      productId: "11111111-1111-4111-8111-111111111111",
-      referenceMedianPrice: 550,
-    };
-    const pool: NearbyCandidatePoolItem[] = [
-      makeCand({
-        listingId: "l-arcor",
-        productId: "22222222-2222-4222-8222-222222222222",
-        rawTitle: "Jugo en Polvo Arcor Multifruta 15 g",
-        brand: "Arcor",
+  it("6) computeProductEquivalenceGroupKey agrupa consistentemente los 6 casos reales sin depender de marca ni LLM", () => {
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Jamón Natural Fetas Finas Dia 120 Gr.",
+        brand: "DIA",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "fiambres",
+      }),
+      "jamon-cocido|feteado"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Jamón Cocido Genuino Feteado 120 Grs Cagnoli",
+        brand: "Cagnoli",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "fiambres",
+      }),
+      "jamon-cocido|feteado"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Queso Crema Cremette Light Tonadita 290 Gr",
+        brand: "Tonadita",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "quesos-blandos-y-untables",
+      }),
+      "queso-crema|light"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Queso Untable Casancrem Light 290 Gr",
+        brand: "Casancrem",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "quesos-blandos-y-untables",
+      }),
+      "queso-crema|light"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Queso Crema Finlandia Clásico 290 Gr",
+        brand: "Finlandia",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "quesos-blandos-y-untables",
+      }),
+      "queso-crema|clasico"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Jugo En Polvo Tang Multifruta 15 Gr.",
+        brand: "Tang",
         sectorSlug: "bebidas-sin-alcohol",
         subcategorySlug: "jugos-y-polvo",
-        presentationUnit: "g",
-        quantity: "15",
-        unitPrice: "480.00",
       }),
-      makeCand({
-        listingId: "l-naranja",
-        productId: "33333333-3333-4333-8333-333333333333",
-        rawTitle: "Jugo en Polvo Verao Naranja 15 g",
+      "jugo-polvo|multifruta"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Jugo En Polvo Verao 12gr Multifruta Rinde Dos",
         brand: "Verao",
         sectorSlug: "bebidas-sin-alcohol",
         subcategorySlug: "jugos-y-polvo",
-        presentationUnit: "g",
-        quantity: "15",
-        unitPrice: "450.00",
       }),
-    ];
-
-    const stage1 = prefilterNearbyAlternativesStage1({ target, storeCandidates: pool });
-    assert.equal(stage1.length, 2);
-
-    let fetchCalls = 0;
-    const mockFetchOk: typeof fetch = async () => {
-      fetchCalls += 1;
-      return new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  decisions: [
-                    {
-                      line_id: "line-1",
-                      equivalent_ids: ["22222222-2222-4222-8222-222222222222"],
-                    },
-                  ],
-                }),
-              },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
-    };
-
-    // Llamada 1: invoca Groq y aprueba solo Arcor Multifruta
-    const first = await resolveHybridNearbyAlternatives(
-      [{ lineId: "line-1", target, shortlisted: stage1 }],
-      { apiKey: "test-key", fetchImpl: mockFetchOk }
+      "jugo-polvo|multifruta"
     );
-    assert.equal(first.usedGroq, true);
-    assert.equal(fetchCalls, 1);
-    assert.equal(first.suggestionsByLineId.get("line-1")?.length, 1);
     assert.equal(
-      first.suggestionsByLineId.get("line-1")?.[0].productId,
-      "22222222-2222-4222-8222-222222222222"
+      computeProductEquivalenceGroupKey({
+        title: "Alimento Gato Maintenance Adulto Salmón Y Atún 1kg",
+        brand: "Maintenance",
+        sectorSlug: "mascotas",
+        subcategorySlug: "alimento-gato",
+      }),
+      "gato-seco|adulto|pescado"
     );
-
-    // Llamada 2: 100% cache hit en RAM (0 llamadas a Groq)
-    const second = await resolveHybridNearbyAlternatives(
-      [{ lineId: "line-1", target, shortlisted: stage1 }],
-      { apiKey: "test-key", fetchImpl: mockFetchOk }
-    );
-    assert.equal(second.usedGroq, false);
-    assert.equal(second.cacheHits, 2);
-    assert.equal(fetchCalls, 1);
-    assert.equal(second.suggestionsByLineId.get("line-1")?.length, 1);
-
-    // Llamada 3 sin caché ante HTTP 429: hace fallback limpio a Etapa 1 + sabor
-    clearEquivalenceRamCache();
-    const mockFetch429: typeof fetch = async () =>
-      new Response("rate limit", { status: 429 });
-    const fallbackRes = await resolveHybridNearbyAlternatives(
-      [{ lineId: "line-1", target, shortlisted: stage1 }],
-      { apiKey: "test-key", fetchImpl: mockFetch429 }
-    );
-    assert.equal(fallbackRes.usedGroq, false);
-    assert.equal(fallbackRes.groqFallbackReason, "groq_http_429");
-    assert.equal(fallbackRes.suggestionsByLineId.get("line-1")?.length, 1);
     assert.equal(
-      fallbackRes.suggestionsByLineId.get("line-1")?.[0].listingId,
-      "l-arcor"
+      computeProductEquivalenceGroupKey({
+        title: "Alimento Para Gato Cat Chow Adulto Pescado Y Pollo 1kg",
+        brand: "Cat Chow",
+        sectorSlug: "mascotas",
+        subcategorySlug: "alimento-gato",
+      }),
+      "gato-seco|adulto|pescado"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Flan en Sobre Exquisita Vainilla 40 Gr.",
+        brand: "Exquisita",
+        sectorSlug: "harinas-y-reposteria",
+        subcategorySlug: "reposteria-y-coberturas",
+      }),
+      "flan-polvo|vainilla"
+    );
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Sal Fina Celusal 500 Gr",
+        brand: "Celusal",
+        sectorSlug: "aceites-y-condimentos",
+        subcategorySlug: "especias-y-condimentos",
+      }),
+      "sal-fina"
     );
   });
 
@@ -456,7 +456,6 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
   });
 
   it("8) cubre los 6 casos reales: Verao 12g Rinde Dos, Jamón natural vs cocido (sin ahumar primero), Gato salmón vs pescado seco (no húmedo) y Cremette Light vs untable light", () => {
-    // a) Verao 12g Rinde Dos matchea Tang Multifruta 15g (ignora 'rinde dos' / 'rinde 2L')
     const tangRes = findNearbyAlternativesForMissingLine({
       target: {
         query: "Jugo En Polvo Tang Multifruta 15 Gr.",
@@ -476,7 +475,7 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
           brand: "Verao",
           sectorSlug: "bebidas-sin-alcohol",
           subcategorySlug: "jugos-y-polvo",
-          presentationUnit: "l", // incluso si la DB vieja decía 'l' 2
+          presentationUnit: "l",
           quantity: "2",
           unitPrice: "420.00",
         }),
@@ -485,7 +484,6 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     assert.equal(tangRes.length, 1);
     assert.equal(tangRes[0].listingId, "l-verao");
 
-    // b) Jamón Natural Dia 120g matchea Cagnoli Cocido Genuino 120g y ordena sin ahumar antes que ahumado
     const jamonRes = findNearbyAlternativesForMissingLine({
       target: {
         query: "Jamón Natural Fetas Finas Dia 120 Gr.",
@@ -528,10 +526,9 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
       ],
     });
     assert.equal(jamonRes.length, 2);
-    assert.equal(jamonRes[0].listingId, "l-cagnoli"); // sin ahumar primero!
+    assert.equal(jamonRes[0].listingId, "l-cagnoli");
     assert.equal(jamonRes[1].listingId, "l-ahumado");
 
-    // c) Gato adulto salmón y atún 1kg matchea Cat Chow pescado 1kg y Whiskas pescado 0.5kg (0.5x–1.75x), nunca húmedo 85g
     const gatoRes = findNearbyAlternativesForMissingLine({
       target: {
         query: "Alimento Gato Maintenance Adulto Salmón Y Atún 1kg",
@@ -582,7 +579,6 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     assert.equal(gatoRes.length, 2);
     assert.ok(gatoRes.every((r) => r.listingId !== "l-humedo"));
 
-    // d) Queso Crema Cremette Light Tonadita 290g matchea Casancrem Light 290g y Finlandia Light 180g (no clásico entero)
     const quesoRes = findNearbyAlternativesForMissingLine({
       target: {
         query: "Queso Crema Cremette Light Tonadita 290 Gr",
@@ -621,5 +617,266 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
     });
     assert.equal(quesoRes.length, 1);
     assert.equal(quesoRes[0].listingId, "l-casancrem-light");
+  });
+
+  it("9) computeAdjustedStoreTotals recalcula subtotal, cobertura y total en vivo al elegir y deshacer reemplazos (incl. ×13)", () => {
+    const store: EvaluatedStoreOption = {
+      merchantId: "m-jumbo",
+      merchantName: "Jumbo Argentina",
+      effectiveEstablishmentType: "supermercado",
+      classificationStatus: "clasificado",
+      branch: null,
+      coveredLinesCount: 1,
+      totalLinesCount: 2,
+      lineCoveragePct: 50,
+      economicCoveragePct: 50,
+      meetsMinCoverage: false,
+      productsSubtotal: 1000,
+      knownExtraFees: 0,
+      shipping: {
+        modality: "envio",
+        costType: "tarifa_publicada",
+        shippingCostKnown: 500,
+        hasUnknownShippingCost: false,
+        isEstimated: false,
+        estimationMethod: null,
+        minOrderAmount: null,
+        notes: null,
+        label: "Envío $ 500",
+      },
+      confirmedTotalCost: 1500,
+      knownTotalCost: 1500,
+      hasUnknownShippingCost: false,
+      hasUnknownAvailability: false,
+      comparisonWarning: null,
+      budgetCompliant: true,
+      budgetDifferenceArs: null,
+      coveredLines: [],
+      missingLines: [
+        {
+          lineId: "line-queso",
+          productId: "p-cremette",
+          requestedQuery: "Queso Crema Cremette Light Tonadita 290 Gr",
+          quantity: 13,
+          reason: "sin_publicacion",
+          detail: "No encontrado",
+        },
+      ],
+    };
+
+    const before = computeAdjustedStoreTotals(store, {});
+    assert.equal(before.coveredCount, 1);
+    assert.equal(before.missingCount, 1);
+    assert.equal(before.displayTotal, 1500);
+
+    const after = computeAdjustedStoreTotals(store, {
+      "line-queso": {
+        listingId: "l-casancrem",
+        productId: "p-casancrem",
+        title: "Queso Untable Casancrem Light 290 Gr",
+        brand: "Casancrem",
+        unitPrice: 4100,
+        currency: "ARS",
+        comparableUnitPrice: null,
+        kind: "equivalente",
+        differenceLabel: "Otra marca · Mismo tamaño (290 g)",
+        productUrl: "https://www.jumbo.com.ar/casancrem/p",
+        cartAddUrl: null,
+      },
+    });
+    assert.equal(after.coveredCount, 2);
+    assert.equal(after.missingCount, 0);
+    assert.equal(after.replacementsCount, 1);
+    assert.equal(after.productsSubtotal, 1000 + 4100 * 13);
+    assert.equal(after.displayTotal, 1000 + 4100 * 13 + 500);
+  });
+
+  it("10) Fixture real contra data/master/ (si existe en disco): verifica los 6 casos exactos en Jumbo Argentina sin Groq", () => {
+    const prodPath = path.resolve(process.cwd(), "data/master/master_products.csv");
+    const mapPath = path.resolve(process.cwd(), "data/master/master_mappings.csv");
+    if (!fs.existsSync(prodPath) || !fs.existsSync(mapPath)) {
+      return; // Entorno CI sin CSV local
+    }
+
+    const parseCsvLine = (line: string): string[] => {
+      const fields: string[] = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"' && line[i + 1] === '"') {
+            cur += '"';
+            i += 1;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ",") {
+          fields.push(cur);
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      fields.push(cur);
+      return fields;
+    };
+
+    const prodMeta = new Map<
+      string,
+      {
+        name: string;
+        brand: string | null;
+        sector: string | null;
+        subcat: string | null;
+        unit: string | null;
+        qty: string | null;
+        imageUrl: string | null;
+      }
+    >();
+    const prodLines = fs.readFileSync(prodPath, "utf8").split(/\r?\n/);
+    for (let i = 1; i < prodLines.length; i += 1) {
+      if (!prodLines[i]) continue;
+      const c = parseCsvLine(prodLines[i]);
+      const status = c[3];
+      if (status === "ignorado") continue;
+      prodMeta.set(c[1], {
+        name: c[5],
+        brand: c[6] || null,
+        sector: c[7] || null,
+        subcat: c[8] || null,
+        unit: c[9] || null,
+        qty: c[10] || null,
+        imageUrl: c[12] || null,
+      });
+    }
+
+    const jumboPool: NearbyCandidatePoolItem[] = [];
+    const mapLines = fs.readFileSync(mapPath, "utf8").split(/\r?\n/);
+    for (let i = 1; i < mapLines.length; i += 1) {
+      if (!mapLines[i] || !mapLines[i].includes(",Jumbo Argentina,")) continue;
+      const c = parseCsvLine(mapLines[i]);
+      if (c[1] !== "Jumbo Argentina") continue;
+      if (c[5] !== "disponible" || c[9] === "ignorado") continue;
+      const pid = c[7];
+      const meta = prodMeta.get(pid);
+      if (!meta) continue;
+      jumboPool.push({
+        listingId: c[0],
+        merchantId: "jumbo-real",
+        productId: pid,
+        rawTitle: c[3],
+        brand: meta.brand,
+        imageUrl: meta.imageUrl,
+        sectorSlug: meta.sector,
+        subcategorySlug: meta.subcat,
+        groupKey: computeProductEquivalenceGroupKey({
+          title: meta.name,
+          brand: meta.brand,
+          sectorSlug: meta.sector,
+          subcategorySlug: meta.subcat,
+          presentationUnit: meta.unit,
+          quantity: meta.qty,
+        }),
+        presentationUnit: meta.unit,
+        quantity: meta.qty,
+        unitPrice: c[4],
+        currency: "ARS",
+        availabilityStatus: "disponible",
+        productUrl: c[6] || null,
+        cartAddUrl: null,
+      });
+    }
+
+    assert.ok(jumboPool.length > 500, `Jumbo pool debe tener > 500 listings reales, obtuvo ${jumboPool.length}`);
+
+    // 1. Jugo en polvo Tang Multifruta 15g -> encuentra polvo multifruta (Arcor/Verao), NUNCA líquido
+    const jugoRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Jugo En Polvo Tang Multifruta 15 Gr.",
+        brand: "Tang",
+        sectorSlug: "bebidas-sin-alcohol",
+        subcategorySlug: "jugos-y-polvo",
+        presentationUnit: "g",
+        quantity: "15",
+        productId: "target-tang",
+        referenceMedianPrice: 550,
+      },
+      storeCandidates: jumboPool,
+    });
+    assert.ok(jugoRes.length >= 1, "Debe encontrar al menos 1 jugo en polvo multifruta en Jumbo");
+    assert.ok(jugoRes.every((r) => !/botella|500\s*ml|1\s*l/i.test(r.title)));
+
+    // 2. Jamón Natural Fetas Finas Dia 120g -> encuentra jamón cocido feteado, NUNCA paté ni queso
+    const jamonRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Jamón Natural Fetas Finas Dia 120 Gr.",
+        brand: "DIA",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "fiambres",
+        presentationUnit: "g",
+        quantity: "120",
+        productId: "target-jamon",
+        referenceMedianPrice: 5500,
+      },
+      storeCandidates: jumboPool,
+    });
+    assert.ok(jamonRes.length >= 1, "Debe encontrar jamón cocido feteado en Jumbo");
+    assert.ok(jamonRes.every((r) => !/pate|queso|crudo/i.test(r.title)));
+
+    // 3. Sal Fina Celusal 500g -> encuentra sal fina 500g (sin duplicar Dos Anclas), NUNCA gruesa ni 90g
+    const salRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Sal Fina Celusal 500 Gr",
+        brand: "Celusal",
+        sectorSlug: "aceites-y-condimentos",
+        subcategorySlug: "especias-y-condimentos",
+        presentationUnit: "g",
+        quantity: "500",
+        productId: "target-sal",
+        referenceMedianPrice: 1800,
+      },
+      storeCandidates: jumboPool,
+    });
+    assert.ok(salRes.length >= 1, "Debe encontrar sal fina 500g en Jumbo");
+    assert.ok(salRes.every((r) => !/gruesa|entrefina|90\s*g/i.test(r.title)));
+
+    // 4. Queso Crema Cremette Light Tonadita 290g -> encuentra queso crema/untable light en Jumbo
+    const quesoRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Queso Crema Cremette Light Tonadita 290 Gr",
+        brand: "Tonadita",
+        sectorSlug: "quesos-y-fiambres",
+        subcategorySlug: "quesos-blandos-y-untables",
+        presentationUnit: "g",
+        quantity: "290",
+        productId: "target-queso",
+        referenceMedianPrice: 4500,
+      },
+      storeCandidates: jumboPool,
+    });
+    assert.ok(quesoRes.length >= 1, "Debe encontrar queso crema/untable light en Jumbo");
+    assert.ok(quesoRes.every((r) => /light|descrem|bajo|0%/i.test(r.title)));
+
+    // 5. Alimento Gato Maintenance Adulto Salmón Y Atún 1kg -> encuentra seco pescado (no húmedo/perro)
+    const gatoRes = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Alimento Gato Maintenance Adulto Salmón Y Atún 1kg",
+        brand: "Maintenance",
+        sectorSlug: "mascotas",
+        subcategorySlug: "alimento-gato",
+        presentationUnit: "kg",
+        quantity: "1",
+        productId: "target-gato",
+        referenceMedianPrice: 6500,
+      },
+      storeCandidates: jumboPool,
+    });
+    assert.ok(gatoRes.length >= 1, "Debe encontrar alimento seco gato pescado en Jumbo");
+    assert.ok(gatoRes.every((r) => !/humedo|pouch|sobre|85\s*g|perro/i.test(r.title)));
   });
 });

@@ -7,6 +7,7 @@ import {
   normalizeShippingOption,
 } from "@/modules/catalog";
 import { classifyMerchant } from "@/modules/classification";
+import { computeProductEquivalenceGroupKey } from "@/modules/optimizer/nearby-alternatives";
 import { postgisSql } from "@/modules/db";
 import {
   listings,
@@ -1046,6 +1047,14 @@ export class IngestionRunner {
               brand: candidate.brand,
               sectorSlug: classified.sector,
               subcategorySlug: classified.subcategory,
+              groupKey: computeProductEquivalenceGroupKey({
+                title: candidate.cleanedTitle || sample.rawTitle,
+                brand: candidate.brand,
+                sectorSlug: classified.sector,
+                subcategorySlug: classified.subcategory,
+                presentationUnit: candidate.presentationUnit,
+                quantity: candidate.quantity,
+              }),
               classificationSource: "rule",
               classifiedAt: new Date(),
               presentationUnit: candidate.presentationUnit,

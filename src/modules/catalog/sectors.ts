@@ -449,7 +449,7 @@ const FROZEN_REGEX =
   /\b(?:congelado|congelada|congelados|helado|helados|palito helado|bombon helado|papa noisette|papas prefritas|papas baston|patitas de pollo|nuggets|medallones?|hamburguesas?|paty|pizzas? congeladas?|lasagnas? congeladas?|lasanas? congeladas?|tartas? congeladas?|empanadas? congeladas?|vegetales congelados|arandanos congelados|frutillas congeladas|frambuesas congeladas|milanesas? de soja|milanesas? veggie|bocaditos de pollo|hielo)\b/;
 
 const FLOUR_BAKING_REGEX =
-  /\b(?:harina|harinas|premezcla|almidon|maicena|fecula|azucar|mascabo|edulcorante|stevia|pan rallado|rebozador|rebozadores|panko|levadura|polvo para hornear|bicarbonato|esencia de vainilla|coco rallado|cobertura de chocolate|chocolate para taza|chocolate aguila|dulce de reposteria|gelatina|flan en polvo|postre en polvo|bizcochuelo en polvo|mousse en polvo|reposteria)\b/;
+  /\b(?:harina|harinas|premezcla|almidon|maicena|fecula|azucar|mascabo|edulcorante|stevia|pan rallado|rebozador|rebozadores|empanizador|empanizadores|panko|levadura|polvo para hornear|bicarbonato|esencia de vainilla|coco rallado|cobertura de chocolate|chocolate para taza|chocolate aguila|dulce de reposteria|gelatina|flan en polvo|postre en polvo|bizcochuelo en polvo|mousse en polvo|reposteria)\b/;
 const NOT_FLOUR_BAKING_REGEX =
   /\b(?:tubitos?|galletit|galletas?|talitas?|snack|fideos?|spaghetti|aceite en aerosol|rocio vegetal|harina de hueso|azucarera)\b/;
 
@@ -524,7 +524,7 @@ function pickSubcategory(
 ): string {
   switch (sector) {
     case "harinas-y-reposteria":
-      if (/\b(?:pan rallado|rebozador|rebozadores|panko|premezcla.*milanesa)\b/.test(t)) return "pan-rallado-y-rebozadores";
+      if (/\b(?:pan rallado|rebozador|rebozadores|empanizador|empanizadores|panko|premezcla.*milanesa)\b/.test(t)) return "pan-rallado-y-rebozadores";
       if (/\b(?:harina|harinas|premezcla)\b/.test(t)) return "harinas-y-premezclas";
       if (/\b(?:azucar|mascabo|edulcorante|stevia)\b/.test(stripSugarModifiers(t))) return "azucar-y-edulcorantes";
       if (/\b(?:levadura|polvo para hornear|bicarbonato|gelatina|flan|postre en polvo|mousse|cobertura|chocolate para taza|esencia de vainilla|coco rallado|reposteria)\b/.test(t)) return "reposteria-y-coberturas";
