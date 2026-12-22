@@ -1232,7 +1232,7 @@ export async function optimizeShoppingList(
   if (selection.highestCoverageOption) {
     storesToEnrich.add(selection.highestCoverageOption.merchantId);
   }
-  for (const st of sortedStores.slice(0, 5)) {
+  for (const st of sortedStores.slice(0, 12)) {
     if (st.missingLines.length > 0) storesToEnrich.add(st.merchantId);
   }
 
@@ -1469,8 +1469,11 @@ export async function optimizeShoppingList(
     };
 
     const enrichedById = new Map<string, EvaluatedStoreOption>();
-    for (let idx = 0; idx < sortedStores.length; idx += 1) {
-      const updated = await enrichStoreOption(sortedStores[idx]);
+    const enrichedStores = await Promise.all(
+      sortedStores.map((st) => enrichStoreOption(st))
+    );
+    for (let idx = 0; idx < enrichedStores.length; idx += 1) {
+      const updated = enrichedStores[idx];
       sortedStores[idx] = updated;
       enrichedById.set(updated.merchantId, updated);
     }

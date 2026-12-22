@@ -26,17 +26,20 @@ interface SourceSyncLog {
   readonly listingsFailed?: number;
   readonly priceHistoryRecorded?: number;
   readonly errorsCount?: number;
+  readonly httpStatus?: number;
   readonly error?: string;
 }
 
 function parseArgs(argv: readonly string[]): {
   readonly dryRun: boolean;
+  readonly probeHttp: boolean;
   readonly skipIngestion: boolean;
   readonly staleHours: number;
   readonly maxDbMb: number;
   readonly runMode?: "price_only" | "new_as_pending";
 } {
   let dryRun = false;
+  let probeHttp = false;
   let skipIngestion = false;
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
   let maxDbMb = 360;
@@ -45,6 +48,8 @@ function parseArgs(argv: readonly string[]): {
   for (const arg of argv) {
     if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--probe-http") {
+      probeHttp = true;
     } else if (arg === "--skip-ingestion") {
       skipIngestion = true;
     } else if (arg === "--price-only") {
@@ -64,7 +69,18 @@ function parseArgs(argv: readonly string[]): {
     }
   }
 
-  return { dryRun, skipIngestion, staleHours, maxDbMb, runMode };
+  return { dryRun, probeHttp, skipIngestion, staleHours, maxDbMb, runMode };
+}
+
+function extractProbeUrlFromSource(config: Record<string, unknown> | null | undefined): string | null {
+  if (!config) return null;
+  for (const key of ["endpointUrl", "baseUrl", "sitemapUrl", "feedUrl", "url"]) {
+    const val = config[key];
+    if (typeof val === "string" && /^https?:\/\//i.test(val.trim())) {
+      return val.trim();
+    }
+  }
+  return null;
 }
 
 async function main(): Promise<void> {
@@ -93,7 +109,50 @@ async function main(): Promise<void> {
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
   const sourceLogs: SourceSyncLog[] = [];
 
-  if (!args.skipIngestion && !args.dryRun) {
+  if (!args.skipIngestion && args.dryRun && args.probeHttp) {
+    for (const source of activeSources) {
+      const t0 = Date.now();
+      const probeUrl = extractProbeUrlFromSource(
+        (source as { config?: Record<string, unknown> }).config
+      );
+      if (!probeUrl) {
+        sourceLogs.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          connectorKey: source.connectorKey,
+          ok: true,
+          durationMs: 0,
+          error: "no_probe_url",
+        });
+        continue;
+      }
+      try {
+        const res = await fetch(probeUrl, {
+          method: "GET",
+          headers: { "User-Agent": "ComparadorPreciosAR/1.0 (probe)" },
+          signal: AbortSignal.timeout(8_000),
+        });
+        sourceLogs.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          connectorKey: source.connectorKey,
+          ok: res.status >= 200 && res.status < 400,
+          httpStatus: res.status,
+          durationMs: Date.now() - t0,
+          ...(res.status >= 400 ? { error: `HTTP ${res.status}` } : {}),
+        });
+      } catch (err: unknown) {
+        sourceLogs.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          connectorKey: source.connectorKey,
+          ok: false,
+          durationMs: Date.now() - t0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  } else if (!args.skipIngestion && !args.dryRun) {
     for (const source of activeSources) {
       const t0 = Date.now();
       try {
