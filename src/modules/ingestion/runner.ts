@@ -38,6 +38,7 @@ import type {
   SourceRegistryContract,
 } from "./contracts";
 import type { IngestionDbExecutor } from "./registry";
+import { hasPackUnitDivergence } from "./vtex-expansion";
 
 const LISTING_INSERT_CHUNK_SIZE = 100;
 const AUX_INSERT_CHUNK_SIZE = 200;
@@ -928,6 +929,7 @@ export class IngestionRunner {
 
     // 4. Vinculación determinística por GTIN/EAN-13 entre comercios (crea producto normalizado si no existe)
     const productIdByGtin = new Map<string, string>();
+    const productNameByGtin = new Map<string, string>();
     const gtinSampleMap = new Map<string, ValidatedListingPayload>();
     for (const entry of validatedEntries) {
       if (entry.data.gtin && !gtinSampleMap.has(entry.data.gtin)) {
@@ -941,6 +943,7 @@ export class IngestionRunner {
         const existingGtinRows = await this.executor
           .select({
             id: products.id,
+            name: products.name,
             gtin: sql<string>`${products.attributes}->>'gtin'`,
           })
           .from(products)
@@ -949,6 +952,7 @@ export class IngestionRunner {
         for (const row of existingGtinRows) {
           if (row.gtin) {
             productIdByGtin.set(row.gtin, row.id);
+            if (row.name) productNameByGtin.set(row.gtin, row.name);
           }
         }
       }
@@ -1000,6 +1004,7 @@ export class IngestionRunner {
 
           for (let j = 0; j < insertedProducts.length; j += 1) {
             productIdByGtin.set(prodChunk[j].gtin, insertedProducts[j].id);
+            productNameByGtin.set(prodChunk[j].gtin, prodChunk[j].values.name);
           }
         }
       }
@@ -1116,7 +1121,14 @@ export class IngestionRunner {
         let productId: string | null = existing?.productId ?? null;
         if (!isExistingLocked && !(runMode === "new_as_pending" && !existing)) {
           if (data.gtin) {
-            productId = productIdByGtin.get(data.gtin) ?? null;
+            const candidatePid = productIdByGtin.get(data.gtin) ?? null;
+            const candidateName = productNameByGtin.get(data.gtin) ?? "";
+            // Evitar mezclar multipack/sixpack/caja cerrada con unidad suelta bajo el mismo product_id
+            productId =
+              candidatePid &&
+              (!candidateName || !hasPackUnitDivergence(data.rawTitle, candidateName))
+                ? candidatePid
+                : null;
           } else if (runMode === "default") {
             const candidate = buildNormalizedProductCandidate({
               rawTitle: data.rawTitle,

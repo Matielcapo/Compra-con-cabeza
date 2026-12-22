@@ -17,8 +17,10 @@ import {
   resolveIngestionRunMode,
 } from "../../ingestion/runner";
 import {
+  areGtin14AndEan13Compatible,
   cleanVtexProductTitle,
   discoverVtexExpansionNodes,
+  hasPackUnitDivergence,
   isExcludedNonSupermarketVtexNode,
 } from "../../ingestion/vtex-expansion";
 import { formatEstablishmentType, formatStoreName } from "../../../components/formatters";
@@ -390,6 +392,38 @@ test("vtex-expansion: limpia títulos dobles, excluye categorías no-supermercad
   assert.equal(
     cleanVtexProductTitle("Atún\u00a0en  Aceite   170 g."),
     "Atún en Aceite 170 g"
+  );
+  assert.equal(
+    cleanVtexProductTitle("Alimento Pro Plan Adulto 15 kg 15 kg"),
+    "Alimento Pro Plan Adulto 15 kg"
+  );
+  assert.equal(
+    cleanVtexProductTitle("Alimento Royal Canin Gato 1,5 Kg 1,5kg"),
+    "Alimento Royal Canin Gato 1,5 Kg"
+  );
+
+  // Divergencia pack/bulto vs. unidad suelta
+  assert.equal(
+    hasPackUnitDivergence("Cerveza Corona Lata 410 ml", "Sixpack Cerveza Corona Lata 410 ml"),
+    true
+  );
+  assert.equal(
+    hasPackUnitDivergence("Nutrilon Profutura 1 Brick 200 ml", "Nutrilon Profutura 1 Pack x 24 u"),
+    true
+  );
+  assert.equal(
+    hasPackUnitDivergence("Cerveza Corona Lata 410 ml", "Cerveza Corona 410 ml"),
+    false
+  );
+
+  // Compatibilidad segura GTIN-14 -> EAN-13 (solo si ratio <= 2x y sin divergencia pack/unidad)
+  assert.equal(
+    areGtin14AndEan13Compatible("07790070431509", "7790070431509", 2800, 2950, "Arroz 1kg", "Arroz 1 kg"),
+    true
+  );
+  assert.equal(
+    areGtin14AndEan13Compatible("17790070431506", "7790070431509", 2800, 28000, "Arroz 1kg", "Arroz 1kg Caja x 10 u"),
+    false
   );
 
   assert.equal(isExcludedNonSupermarketVtexNode("Electrodomésticos > Heladeras"), true);

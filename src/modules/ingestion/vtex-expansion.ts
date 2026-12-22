@@ -34,6 +34,7 @@ function normText(value: string): string {
  * - Decodifica entidades HTML y reemplaza NBSP.
  * - Quita espacios redundantes y puntos finales sueltos.
  * - Deduplica el bug frecuente de VTEX de títulos repetidos ("Producto X Producto X").
+ * - Elimina sufijos de peso/volumen repetidos al final ("15 kg 15 kg", "1,5 Kg 1,5kg").
  */
 export function cleanVtexProductTitle(raw: string): string {
   let cleaned = decodeHtmlEntities(raw)
@@ -61,14 +62,76 @@ export function cleanVtexProductTitle(raw: string): string {
     }
   }
 
+  // Deduplicar sufijos repetidos de peso/volumen al final ("15 kg 15 kg", "1,5 Kg 1,5kg", "500 g 500 g")
+  cleaned = cleaned.replace(
+    /(\b\d+(?:[.,]\d+)?\s*(?:kg|grs?|g|ml|cc|lts?|l|unid(?:ades)?|un|u)\b)\s+\1$/i,
+    "$1"
+  );
+  // También cuando difiere solo el espacio entre número y unidad ("1,5 Kg 1,5kg" o "3kg 3 kg")
+  const measureTail = cleaned.match(
+    /^(.*?\b(\d+(?:[.,]\d+)?)\s*(kg|grs?|g|ml|cc|lts?|l))\s+(\d+(?:[.,]\d+)?)\s*(kg|grs?|g|ml|cc|lts?|l)$/i
+  );
+  if (measureTail) {
+    const n1 = measureTail[2].replace(",", ".");
+    const u1 = measureTail[3].toLowerCase().replace(/^grs?$/, "g").replace(/^lts?$/, "l");
+    const n2 = measureTail[4].replace(",", ".");
+    const u2 = measureTail[5].toLowerCase().replace(/^grs?$/, "g").replace(/^lts?$/, "l");
+    if (n1 === n2 && u1 === u2) {
+      cleaned = measureTail[1].trim();
+    }
+  }
+
   return cleaned.replace(/\.+$/g, "").trim();
+}
+
+const MULTIPACK_OR_BULK_REGEX =
+  /\b(?:six\s*pack|sixpack|pack\s*x?\s*\d+|caja\s*x?\s*\d+|caja\s+cerrada|bulto|display|exhibidor|x\s*(?:6|8|10|12|16|18|20|24|30|36|48)\s*(?:u|un|unid(?:ades)?|latas?|bot(?:ellas?)?|paq(?:uetes?)?|rollos?|bricks?|sobres?))\b/i;
+
+/**
+ * Detecta si un título corresponde explícitamente a un multipack, sixpack, display o caja cerrada.
+ */
+export function isMultipackOrBulkTitle(title: string): boolean {
+  return MULTIPACK_OR_BULK_REGEX.test(title);
+}
+
+/**
+ * Impide vincular bajo el mismo `product_id` (por EAN compartido) un multipack/caja/bulto
+ * con una unidad suelta.
+ */
+export function hasPackUnitDivergence(titleA: string, titleB: string): boolean {
+  return isMultipackOrBulkTitle(titleA) !== isMultipackOrBulkTitle(titleB);
+}
+
+/**
+ * Verifica si un GTIN-14 corresponde de forma segura al mismo producto que un EAN-13
+ * (núcleo `[1:13] === [0:12]`, precios compatibles `ratio <= 2x` y sin divergencia pack vs. unidad).
+ */
+export function areGtin14AndEan13Compatible(
+  gtin14: string,
+  ean13: string,
+  priceA: number,
+  priceB: number,
+  titleA = "",
+  titleB = ""
+): boolean {
+  const a = gtin14.replace(/\D/g, "");
+  const b = ean13.replace(/\D/g, "");
+  if (a.length !== 14 || b.length !== 13) return false;
+  if (a.slice(1, 13) !== b.slice(0, 12)) return false;
+  if (!Number.isFinite(priceA) || !Number.isFinite(priceB) || priceA <= 0 || priceB <= 0) {
+    return false;
+  }
+  const ratio = Math.max(priceA, priceB) / Math.min(priceA, priceB);
+  if (ratio > 2.0) return false;
+  if (titleA && titleB && hasPackUnitDivergence(titleA, titleB)) return false;
+  return true;
 }
 
 const EXCLUDED_CATEGORY_PATH_REGEX =
   /\b(?:electro|electrodomesticos|tecnologia|celulares|telefonia|televisores|smart tv|audio y video|informatica|computacion|notebooks|tablets|gaming|videojuegos|muebles|colchones|sommiers|indumentaria|ropa y calzado|calzado|zapatillas|neumaticos|cubiertas|baterias para auto|herramientas electricas|maquinas electricas|tabaqueria|cigarrillos|vapeadores|muebles de jardin|climatizacion|aires acondicionados|heladeras|lavarropas|secarropas|cocinas y hornos|calefones|termotanques|bicicletas|rodados|camping y pesca|ferreteria pesada|construccion|pintureria)\b/;
 
 const EXCLUDED_TITLE_REGEX =
-  /\b(?:heladera|lavarropas|secarropas|televisor|smart tv|aire acondicionado|microondas|notebook|laptop|celular|smartphone|tablet|colchon|sommier|neumatico|cubierta auto|bateria auto|bateria 12v|taladro|amoladora|sierra circular|bordeadora|cortadora de cesped|bicicleta|monopatin|cigarrillos?|tabaco|vapeador|vaper|pod descartable|papelillos?|sillon|mesa de jardin|silla de jardin|reposera|zapatillas?|botines?|borcegos?|campera|jean|pantalon|remera|buzo)\b/;
+  /\b(?:heladera|lavarropas|secarropas|televisor|smart tv|aire acondicionado|microondas|notebook|laptop|celular|smartphone|tablet|colchon|sommier|neumatico|cubierta auto|bateria auto|bateria 12v|taladro|amoladora|sierra circular|bordeadora|cortadora de cesped|bicicleta|monopatin|cigarrillos?|tabaco|vapeador|vaper|pod descartable|papelillos?|sillon|mesa de jardin|silla de jardin|reposera|zapatillas?|botines?|borcegos?|campera|jean|pantalon|remera|buzo|balanza vet|uso veterinario|arenero autolimpiante)\b/;
 
 export function isExcludedNonSupermarketVtexNode(
   categoryPath: string

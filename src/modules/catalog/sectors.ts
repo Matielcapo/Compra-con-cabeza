@@ -194,7 +194,7 @@ export const CATALOG_SECTORS = [
     subcategories: [
       { slug: "tomate-y-pure", label: "Tomate y Puré" },
       { slug: "atun-y-pescados", label: "Atún y Pescados" },
-      { slug: "verduras-en-conserva", label: "Verduras y Legumbres en Conserva" },
+      { slug: "verduras-en-conserva", label: "Frutas, Verduras y Legumbres en Conserva" },
       { slug: "aceitunas-y-encurtidos", label: "Aceitunas y Encurtidos" },
     ],
   },
@@ -366,7 +366,7 @@ function norm(text: string): string {
 }
 
 const EXCLUDED_NON_GROCERY_REGEX =
-  /\b(?:tabaco|cigarrillos?|papelillos?|blunt|encendedor(?:es)?|clipper|papel ocb|papel smoking|papel stamps|papel zeus|papel gizeh|papel celulosa|papel de arroz zeus|bandeja 3rayos|picador|grinder|pipa|bong|filtros? gizeh|filtros? ocb|filtros? slim|filtros? regulares|anafe|heladera|lavarropas|secarropas|televisor|smart tv|microondas|aire acondicionado|notebook|celular|smartphone|colchon|sommier|neumatico|bordeadora|taladro|amoladora|bicicleta)\b/;
+  /\b(?:tabaco|cigarrillos?|papelillos?|blunt|encendedor(?:es)?|clipper|papel ocb|papel smoking|papel stamps|papel zeus|papel gizeh|papel celulosa|papel de arroz zeus|bandeja 3rayos|picador|grinder|pipa|bong|filtros? gizeh|filtros? ocb|filtros? slim|filtros? regulares|anafe|heladera|lavarropas|secarropas|televisor|smart tv|microondas|aire acondicionado|notebook|celular|smartphone|colchon|sommier|neumatico|bordeadora|taladro|amoladora|bicicleta|balanza vet|uso veterinario|arenero autolimpiante)\b/;
 
 const SUPPLEMENTS_FITNESS_REGEX =
   /\b(?:proteina|proteinas|whey|whey protein|star nutrition|ena sport|ena proteina|ampk|natier|natufarma|organikal|tintura madre|levadura de cerveza|barra proteica|barras proteicas|barrita proteica|suplemento dietario|multivitaminico|colageno|triptofano|creatina|bcaa|glutamina|pre entreno|pre workout|omega 3|espirulina|spirulina|clorofila|vitamina c comprimidos|vitamina d comprimidos|magnesio comprimidos|capsulas de magnesio|extracto liquido)\b/;
@@ -397,7 +397,7 @@ const BABY_HYGIENE_BRANDS_REGEX =
   /\b(?:baby dove|dove baby|johnsons? baby|johnson s baby|dermaglos bebes?|huggies (?:jabon|shampoo|toallitas)|oleo calcareo|aceite para bebe|aceite bebe|shampoo bebe|colonia bebe|jabon bebe|crema bebe|toallitas? humedas|toallitas? bebe)\b/;
 
 const BABY_REGEX =
-  /\b(?:panal|panales|bebe|bebes|mamadera|chupete|toallitas humedas|toallitas bebe|leche infantil|formula infantil|nutrilon|sancor bebe|enfabebe|pampers|huggies|babysec|estrella baby|oleo calcareo|aceite para bebe|aceite bebe|mordillo|biberon|papilla|goodnites|baby dove|dove baby|johnsons? baby|johnson s baby|dermaglos bebes?)\b/;
+  /\b(?:panal|panales|bebe|bebes|mamadera|chupete|toallitas humedas|toallitas bebe|leche infantil|formula infantil|formula hipoalergenica|leche hipoalergenica|neocate|nutrilon|sancor bebe|enfabebe|pampers|huggies|babysec|estrella baby|oleo calcareo|aceite para bebe|aceite bebe|mordillo|biberon|papilla|goodnites|baby dove|dove baby|johnsons? baby|johnson s baby|dermaglos bebes?)\b/;
 
 const MEDICINAL_ALCOHOL_REGEX =
   /\b(?:alcohol en gel|alcohol etilico|alcohol 70|alcohol 96|alcohol medicinal|alcohol rectificado|alcohol puro|alcohol boricado|alcohol fino)\b/;
@@ -409,7 +409,7 @@ const DISPOSABLES_REGEX =
   /\b(?:papel higienico|servilletas?|rollo de cocina|rollo cocina|papel de cocina|papel cocina|papel aluminio|papel manteca|film adherente|film pvc|bolsas? de residuos?|bolsas? residuos?|bolsa consorcio|bolsa arranque|vasos? descartables?|platos? descartables?|cubiertos? descartables?|bandejas? descartables?|cinta de embalar|cinta embalar|escarbadientes|palillos|sorbetes?|guantes descartables?|filtros? de cafe|filtro de cafe)\b/;
 
 const PERSONAL_CARE_EXPLICIT_REGEX =
-  /\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud|pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental|shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|mascarilla facial|crema facial|crema corporal|crema hidratante|crema nutritiva|crema antiage|crema para manos|crema manos|crema de manos|crema de afeitar|crema depilatoria|crema hialuro|protector solar|bronceador|leche corporal|leche limpiadora|leche desmaquillante|leche reafirmante|leche ultra reafirmante|leche solar|leche hidratante|aceite corporal|aceite bronceador|aceite esencial|aceite capilar|aceite para cabello|aceite para barba|aceite de jojoba|aceite de rosa mosqueta|aceite de ricino|sales? de bano|sal de bano|esponja de bano|esponja vegetal|esponja corporal|esponja exfoliante|esponja marina|jabon de tocador|jabon tocador|jabon liquido manos|jabon liquido para manos|jabon para manos|jabon liquido corporal|jabon corporal|jabon de glicerina|jabon glicerina|jabon cremoso|jabon facial|jabon antibacterial|gel de ducha|desodorante corporal|desodorante aerosol|desodorante roll on|desodorante barra|antitranspirante|agua micelar|desmaquillante|quitaesmalte|esmalte de unas|prestobarba|maquina de afeitar|espuma de afeitar|after shave|algodon|hisopos?|cotonetes?|repelente|perfume|colonia|body splash|serum facial|balsamo labial|talco|higiene personal|cosmetica)\b/;
+  /\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud|pasta dental|crema dental|gel dental|dentifrico|cepillo dental|enjuague bucal|hilo dental|shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|enjuague capilar|mascarilla facial|crema facial|crema corporal|crema hidratante|crema nutritiva|crema antiage|crema para manos|crema manos|crema de manos|crema de afeitar|crema depilatoria|crema hialuro|protector solar|bronceador|leche corporal|leche limpiadora|leche desmaquillante|leche reafirmante|leche ultra reafirmante|leche solar|leche hidratante|aceite corporal|aceite bronceador|aceite esencial|aceite capilar|aceite para cabello|aceite para barba|aceite de jojoba|aceite de rosa mosqueta|aceite de ricino|sales? de bano|sal de bano|esponja de bano|esponja vegetal|esponja corporal|esponja exfoliante|esponja marina|jabon de tocador|jabon tocador|jabon liquido manos|jabon liquido para manos|jabon para manos|jabon liquido corporal|jabon corporal|jabon de glicerina|jabon glicerina|jabon bicarbonato|jabon de bicarbonato|jabon con bicarbonato|jabon cremoso|jabon facial|jabon antibacterial|gel de ducha|desodorante corporal|desodorante aerosol|desodorante roll on|desodorante barra|antitranspirante|agua micelar|desmaquillante|quitaesmalte|esmalte de unas|prestobarba|maquina de afeitar|espuma de afeitar|after shave|algodon|hisopos?|cotonetes?|repelente|perfume|colonia|body splash|serum facial|balsamo labial|talco|higiene personal|cosmetica)\b/;
 
 const CLEANING_REGEX =
   /\b(?:lavandina|detergente|lavavajilla|jabon liquido para ropa|jabon liquido ropa|jabon para la ropa|jabon en polvo|jabon polvo|jabon ropa|jabon blanco|jabon en pan|jabon pan|jabon platos|jabon baja espuma|jabon para diluir|suavizante|quitamanchas|desinfectante|limpiador|limpiavidrios|desodorante de ambiente|desodorante ambiente|aerosol ambiente|aromatizante|glade|insecticida|espiral|tableta mosquito|raid|lysoform|ayudin|procenex|poett|cif|magistral|skip|ariel|downy|vivere|comfort|blem|esponja de cocina|esponja cocina|esponja de acero|esponja acero|esponja fibra|esponja doble uso|esponja abrasiva|esponja limpieza|esponja|escoba|secador de piso|trapo de piso|trapo piso|rejilla|balde|mopa|lustramuebles|cera para piso|destapacanerias|pastilla inodoro|canasta inodoro|guantes de limpieza|virulana|lana de acero|desengrasante|antisarro|cloro)\b/;
@@ -437,19 +437,19 @@ const NOT_CHEESE_DELI_REGEX =
   /\b(?:sabor queso|sabor jamon|sabor panceta|bondiola de cerdo|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
 
 const DAIRY_EGGS_REGEX =
-  /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
+  /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida lactea|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
 
 const MEAT_POULTRY_REGEX =
   /\b(?:pollo fresco|pollo entero|pollo trozado|pollo sin menudos|pechuga de pollo|pechuga|pata muslo|pata de pollo|muslo de pollo|alitas? de pollo|suprema de pollo|suprema|milanesa de pollo|milanesa de carne|milanesa de nalga|milanesa de peceto|milanesa de bola de lomo|milanesa de cuadrada|carne vacuna|carne picada|asado|tira de asado|tapa de asado|tapa de nalga|vacio|bife|bife ancho|bife angosto|bife de chorizo|ojo de bife|churrasco|nalga|bola de lomo|cuadrada|peceto|cuadril|colita de cuadril|paleta vacuna|roast beef|osobuco|matambre|entrana|falda|marucha|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|costilla de cerdo|costillita de cerdo|solomillo de cerdo|matambrito|paleta de cerdo|chorizo fresco|chorizo criollo|chorizo bombon|chorizo puro cerdo|chorizo mezcla|morcilla|chinchulin|molleja|mondongo|higado|rinon|lengua vacuna|filet de merluza|merluza|salmon rosado|salmon|lenguado|abadejo|gatuzo|langostinos?|camarones?|calamar|pescado fresco)\b/;
 
 const NOT_SUPPLEMENTS_COMMON_FOOD_OR_COSMETIC_REGEX =
-  /\b(?:shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|crema facial|crema corporal|serum|fideos?|spaghetti|tallarin|pasta|arroz|yogur|yogurt|leche|galletit|pan lactal|pan de molde)\b/;
+  /\b(?:shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|crema facial|crema corporal|serum|fideos?|spaghetti|tallarin|pasta|arroz|yogur|yogurt|leche|queso|quesos|zafran|galletit|pan lactal|pan de molde)\b/;
 
 const CANNED_FISH_REGEX =
   /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?)\b/;
 
 const CANNED_REGEX =
-  /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?|arvejas|choclo en lata|choclo cremoso|choclo amarillo|lentejas en lata|garbanzos en lata|porotos en lata|jardinera|pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|salsa de tomate|salsa fileto|salsa pomarola|salsa bolognesa|salsa portuguesa|aceitunas?|pickles|pepinillos|alcaparras|palmitos|champinones?|morron en conserva|conserva|enlatado)\b/;
+  /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?|duraznos? en almibar|duraznos? en mitades|duraznos? mitades|peras? en almibar|peras? en mitades|anana en rodajas|anana en almibar|coctel de frutas|ensalada de frutas en lata|copa de oro|arvejas|choclo en lata|choclo cremoso|choclo amarillo|lentejas en lata|garbanzos en lata|porotos en lata|jardinera|pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|salsa de tomate|salsa fileto|salsa pomarola|salsa bolognesa|salsa portuguesa|aceitunas?|pickles|pepinillos|alcaparras|palmitos|champinones?|morron en conserva|conserva|enlatado)\b/;
 
 const SNACKS_COOKIES_REGEX =
   /\b(?:galletitas?|galletas? de arroz|barras? de arroz|barras? arroz|cookie|cookies|bizcochos?|don satur|oreo|pepitos|chocolinas|sonrisas|opera|rumba|melba|lincoln|criollitas|traviata|kesitas|club social|cerealitas|okebon|talitas|snack|snacks|tubitos? de harina|3d mega|papas fritas|lays|pringles|doritos|cheetos|chizitos|palitos salados|nachos|mani|castanas|almendras|nueces|pistachos|avellanas|frutos secos|mix energetico|mix fitness|mix frutos|pasas de uva|chips|pochoclo|chocolate|chocolatines|alfajor|alfajores|bon o bon|ferrero|bombon|bombones|caramelo|caramelos|gomitas?|chupetin|pastillas?|tic tac|turron|mantecol|oblea|barrita|barra de cereal|barra proteica|barra integra|chicle|beldent|topline|golosinas?|confites?|rocklets|keto bites|roll crocante|palito de maiz|arrocitas|crispino|crisppino)\b/;
@@ -458,7 +458,7 @@ const PASTA_RICE_LEGUMES_REGEX =
   /\b(?:fideos?|spaghetti|tallarin|tallarines|mostachol|tirabuzon|penne|rigatoni|fusilli|macarron|municion|dedalito|cabello de angel|noquis|gnocchi|ravioles|sorrentinos|capelettini|tortellini|lasagna|canelones|pasta seca|pasta fresca|tapas? de empanadas?|tapas? para empanadas?|tapas? de tarta|tapas? para tarta|pascualina|arroz|risotto|quinoa|cuscus|cous cous|polenta|semola|legumbres?|lentejas?|garbanzos?|porotos?|soja texturizada|sesamo|chia|lino|girasol pelado|amapola|semillas?|alpiste)\b/;
 
 const SOFT_DRINKS_REGEX =
-  /\b(?:gaseosa|coca cola|pepsi|sprite|fanta|seven up|7up|paso de los toros|schweppes|mirinda|manaos|cunnington|agua mineral|agua sin gas|agua con gas|agua saborizada|agua tonica|amargo terma|amargo blanco|terma|levite|aquarius|h2oh|villavicencio|eco de los andes|glaciar|bonaqua|soda|jugo|nectar|cepita|baggio|ades|citric|tang|clight|verao|isotonica|gatorade|powerade|energizante|red bull|monster|speed|kombucha|kefir|ice tea|te frio|limonada|pomelo 1 5|naranja 1 5|cola 2 25)\b/;
+  /\b(?:gaseosa|coca cola|pepsi|sprite|fanta|seven up|7up|paso de los toros|schweppes|mirinda|manaos|cunnington|agua mineral|agua sin gas|agua con gas|agua saborizada|agua tonica|perrier|suerox|bebida hidratante|amargo terma|amargo blanco|terma|levite|aquarius|h2oh|villavicencio|eco de los andes|glaciar|bonaqua|soda|jugo|nectar|cepita|baggio|ades|citric|tang|clight|verao|isotonica|gatorade|powerade|energizante|red bull|monster|speed|kombucha|kefir|ice tea|te frio|limonada|pomelo 1 5|naranja 1 5|cola 2 25)\b/;
 
 const BAKERY_REGEX =
   /\b(?:pan lactal|pan de molde|pan integral|pan salvado|pan blanco|pan hamburguesa|pan pancho|mignon|baguette|figazza|flautita|grisines|marineras|tostadas?|tostaditas|bizcochuelo|budin|magdalena|madalena|muffin|medialuna|factura|croissant|torta|tartaleta|pionono|pan dulce|rosca|pasteleria|panificado|prepizza|chipa|pan pita|pan arabe|fajitas?|tortillas? de trigo|rapiditas)\b/;
@@ -506,15 +506,15 @@ function pickSubcategory(
       return "harinas-y-premezclas";
 
     case "bebidas-sin-alcohol":
-      if (/\b(?:isotonica|gatorade|powerade|energizante|red bull|monster|speed)\b/.test(t)) return "isotonicas-y-energizantes";
+      if (/\b(?:isotonica|gatorade|powerade|suerox|bebida hidratante|energizante|red bull|monster|speed)\b/.test(t)) return "isotonicas-y-energizantes";
       if (/\b(?:agua saborizada|levite|aquarius|h2oh|ser saborizada|terma|amargo)\b/.test(t)) return "aguas-saborizadas";
       if (/\b(?:gaseosa|coca cola|pepsi|sprite|fanta|seven up|7up|paso de los toros|schweppes|mirinda|manaos|cunnington|agua tonica|cola 2 25)\b/.test(t)) return "gaseosas";
       if (/\b(?:jugo|nectar|cepita|baggio|citric|tang|clight|verao|limonada|kombucha|kefir|ice tea|te frio)\b/.test(t)) return "jugos-y-polvo";
       return "aguas";
 
     case "bebidas-con-alcohol":
+      if (/\b(?:espumante|champagne|brut|moet|chandon|sidra|frizze)\b/.test(t)) return "espumantes-y-sidras";
       if (/\b(?:cerveza|cervezas|birra|quilmes|brahma|heineken|stella|andes origen|patagonia|corona|imperial)\b/.test(t)) return "cervezas";
-      if (/\b(?:espumante|champagne|chandon|sidra|frizze)\b/.test(t)) return "espumantes-y-sidras";
       if (/\b(?:fernet|branca|aperitivo|vermouth|vermut|campari|gancia|aperol|cynar|carpano|amargo obrero)\b/.test(t)) return "aperitivos-y-fernet";
       if (/\b(?:whisky|whiskey|gin|vodka|licor|ron|tequila|smirnoff|absolut|johnnie walker|baileys)\b/.test(t)) return "destilados-y-licores";
       return "vinos";
@@ -568,7 +568,7 @@ function pickSubcategory(
 
     case "galletitas-y-snacks":
       if (/\b(?:alfajor|alfajores|oblea|opera|rhodesia|tita)\b/.test(t)) return "alfajores-y-obleas";
-      if (/\b(?:barrita|barra de cereal|barra proteica|barra integra|barras? de arroz|barras? arroz)\b/.test(t)) return "barras-de-cereal";
+      if (/\b(?:barritas?|barras? de cereal|barras? proteicas?|barras? integra|barras? de arroz|barras? arroz)\b/.test(t)) return "barras-de-cereal";
       if (/\b(?:mani|castanas|almendras|nueces|pistachos|avellanas|frutos secos|mix energetico|mix fitness|mix frutos|pasas de uva)\b/.test(t)) return "frutos-secos-y-mix";
       if (/\b(?:snack|snacks|papas fritas|lays|pringles|doritos|cheetos|chizitos|palitos salados|nachos|tubitos?|3d|chips|pochoclo|arrocitas|crispino|crisppino|roll crocante|palito de maiz|keto bites)\b/.test(t)) return "snacks-salados";
       if (/\b(?:chocolate|chocolatines|bon o bon|ferrero|bombon|bombones|caramelo|caramelos|gomitas?|chupetin|pastillas?|tic tac|turron|mantecol|chicle|beldent|topline|golosinas?|confites?|rocklets)\b/.test(t)) return "chocolates-y-golosinas";
@@ -613,7 +613,7 @@ function pickSubcategory(
         return "suplementos-y-fitness";
       }
       if (BABY_HYGIENE_BRANDS_REGEX.test(t)) return "higiene-y-cuidado-bebe";
-      if (/\b(?:leche infantil|formula infantil|nutrilon|sancor bebe|enfabebe|papilla|leche bebe)\b/.test(t)) return "alimentacion-y-formulas";
+      if (/\b(?:leche infantil|formula infantil|formula hipoalergenica|leche hipoalergenica|neocate|nutrilon|sancor bebe|enfabebe|papilla|leche bebe)\b/.test(t)) return "alimentacion-y-formulas";
       if (/\b(?:panal|panales|pampers|huggies|babysec|estrella baby|goodnites)\b/.test(t) && !/\b(?:adultos?|plenitud)\b/.test(t)) return "panales";
       if (/\b(?:bebe|bebes)\b/.test(t) && /\b(?:shampoo|champu|acondicionador|jabon|crema|colonia|locion|aceite|talco|mamadera|chupete)\b/.test(t)) return "higiene-y-cuidado-bebe";
       if (/\b(?:copa menstrual|toallas? femeninas?|toallitas? femeninas?|protector(?:es)? diarios?|tampon(?:es)?|panales? para adultos?|plenitud)\b/.test(t)) return "higiene-intima";
@@ -626,7 +626,7 @@ function pickSubcategory(
 
     case "mascotas":
       if (/\b(?:snack|dentastix|premio|hueso|galletit)\b/.test(t)) return "snacks-y-premios";
-      if (/\b(?:piedras|arena sanitaria|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud|collar|correa|rascador|juguete|comedero|bebedero|cama)\b/.test(t)) return "accesorios-mascotas";
+      if (/\b(?:casa|cucha|cama|rascador|collar|correa|arnes|arenero|comedero|bebedero|transportadora|bolso transportador|juguete|piedras|arena sanitaria|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud)\b/.test(t)) return "accesorios-mascotas";
       if (/\b(?:gato|gatos|gatito|whiskas|cat chow|felino)\b/.test(t)) return "alimento-gato";
       return "alimento-perro";
 
@@ -678,6 +678,14 @@ export function classifyProductSectorAndSubcategory(
     sector,
     subcategory: pickSubcategory(sector, combinedTitleBrand || catNorm),
   });
+
+  // 0. Bebidas con Alcohol antes de Mascotas (evita que "Vino Perro Callejero" caiga en mascotas; excluye vinagre/aceto/levadura de cerveza)
+  if (
+    !/\b(?:vinagre|aceto|levadura|alimento|balanceado|perro adulto|cachorro|gato)\b/.test(titleNorm) &&
+    ALCOHOL_REGEX.test(combinedTitleBrand)
+  ) {
+    return finish("bebidas-con-alcohol");
+  }
 
   // 1. Mascotas
   if (
@@ -796,7 +804,17 @@ export function classifyProductSectorAndSubcategory(
     return finish("harinas-y-reposteria");
   }
 
-  // 10. Aceites y Condimentos (ignora "sin sal" / "con sal" / "en aceite" y snacks saborizados)
+  // 10. Quesos y Fiambres antes de Aceites y Condimentos (evita que quesos/lomos con pimienta/orégano/pesto/chimichurri caigan en condimentos)
+  if (
+    !NOT_CHEESE_DELI_REGEX.test(titleNorm) &&
+    !/\bsnacks?\b/.test(catNorm) &&
+    !MEAT_CATEGORY_FRESH_REGEX.test(catNorm) &&
+    CHEESE_DELI_REGEX.test(combinedTitleBrand)
+  ) {
+    return finish("quesos-y-fiambres");
+  }
+
+  // 11. Aceites y Condimentos (ignora "sin sal" / "con sal" / "en aceite" y snacks saborizados)
   const titleBrandForCondiments = stripSaltAndOilModifiers(combinedTitleBrand);
   if (
     !/\b(?:papas fritas|snack|snacks|chips|galletit|sabor miel y mostaza|sabor mostaza|tostadas?|tostaditas?|manteca|margarina|arvejas|choclo|conserva)\b/.test(
@@ -805,16 +823,6 @@ export function classifyProductSectorAndSubcategory(
     OILS_CONDIMENTS_REGEX.test(titleBrandForCondiments)
   ) {
     return finish("aceites-y-condimentos");
-  }
-
-  // 11. Quesos y Fiambres (no capturar carnes frescas de carnicería como bondiola/paleta de cerdo)
-  if (
-    !NOT_CHEESE_DELI_REGEX.test(titleNorm) &&
-    !/\bsnacks?\b/.test(catNorm) &&
-    !MEAT_CATEGORY_FRESH_REGEX.test(catNorm) &&
-    CHEESE_DELI_REGEX.test(combinedTitleBrand)
-  ) {
-    return finish("quesos-y-fiambres");
   }
 
   // 12. Lácteos y Huevos
@@ -827,9 +835,9 @@ export function classifyProductSectorAndSubcategory(
     return finish("lacteos-y-huevos");
   }
 
-  // 13. Carnicería y Pollería
+  // 13. Carnicería y Pollería (excluye galletas de arroz "cuadrada", caldos, snacks, etc.)
   if (
-    !/\b(?:caldo|sopa|snack|roll crocante|salsa|condimento|carbon|lena)\b/.test(titleNorm) &&
+    !/\b(?:caldo|sopa|snack|roll crocante|salsa|condimento|carbon|lena|galleta|galletitas?|arrozen|arroz)\b/.test(titleNorm) &&
     (MEAT_POULTRY_REGEX.test(combinedTitleBrand) ||
       (MEAT_CATEGORY_FRESH_REGEX.test(catNorm) &&
         !/\b(?:congelad|conserva|enlatad|fiambre|queso|embutido seco|carbon|lena)\b/.test(catNorm)))
@@ -893,9 +901,9 @@ export function classifyProductSectorAndSubcategory(
     return finish("verduleria-y-fruteria");
   }
 
-  // 21. Bazar y Hogar (excluye copa menstrual; incluye librería, juguetes e indumentaria)
+  // 21. Bazar y Hogar (excluye copa menstrual y "Copa de Oro" en conservas; incluye librería, juguetes e indumentaria)
   if (
-    !/\bcopa menstrual\b/.test(titleNorm) &&
+    !/\b(?:copa menstrual|copa de oro|en almibar|en mitades)\b/.test(titleNorm) &&
     (HOME_BAZAAR_REGEX.test(combinedTitleBrand) ||
       BOOKS_STATIONERY_REGEX.test(combinedTitleBrand) ||
       TOYS_LEISURE_REGEX.test(combinedTitleBrand) ||

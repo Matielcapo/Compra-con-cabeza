@@ -330,6 +330,104 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     { sector: "pastas-arroz-y-legumbres", subcategory: "fideos-secos" }
   );
 
+  // 7+ trampas nuevas auditadas post-27k
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Vino Tinto Malbec 750 Ml Perro Callejero",
+    }),
+    { sector: "bebidas-con-alcohol", subcategory: "vinos" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Champagne Brut Impérial Moet & Chandon 750 ml",
+    }),
+    { sector: "bebidas-con-alcohol", subcategory: "espumantes-y-sidras" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Galleta de Arroz Cuadrada Arrozen 150 g",
+    }),
+    { sector: "galletitas-y-snacks", subcategory: "crackers-y-saladas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Bebida Hidratante Suerox Frutilla Kiwi 630 ml",
+    }),
+    { sector: "bebidas-sin-alcohol", subcategory: "isotonicas-y-energizantes" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Agua Mineral con Gas Perrier Frutilla 330 ml",
+    }),
+    { sector: "bebidas-sin-alcohol", subcategory: "aguas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Bebida Lactea La Serenisima Frutilla 1 L",
+    }),
+    { sector: "lacteos-y-huevos", subcategory: "leches" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Lomo Ahumado a la Pimienta Paladini 150 g",
+    }),
+    { sector: "quesos-y-fiambres", subcategory: "fiambres" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Queso Saborizado al Oregano y Pesto 200 g",
+    }),
+    { sector: "quesos-y-fiambres", subcategory: "quesos-semiduros-y-duros" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Duraznos En Mitades Copa De Oro 820 g",
+    }),
+    { sector: "conservas-y-enlatados", subcategory: "verduras-en-conserva" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Jabón Bicarbonato de Sodio 100 gr",
+    }),
+    { sector: "salud-e-higiene", subcategory: "higiene-corporal-y-jabones" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Queso Proteina La Serenisima 300 g",
+    }),
+    { sector: "quesos-y-fiambres", subcategory: "quesos-semiduros-y-duros" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Barras Proteicas Zafran Chocolate 45 g",
+    }),
+    { sector: "galletitas-y-snacks", subcategory: "barras-de-cereal" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Fórmula Hipoalergénica Neocate LCP 400 g",
+    }),
+    { sector: "salud-e-higiene", subcategory: "alimentacion-y-formulas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Cucha Casa Plastica Perro Grande",
+    }),
+    { sector: "mascotas", subcategory: "accesorios-mascotas" }
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Balanza Vet Uso Veterinario Kretz 150 kg",
+    }),
+    null
+  );
+  assert.equal(
+    classifyProductSector({
+      title: "Arenero Autolimpiante Gadnic Gatos",
+    }),
+    null
+  );
+
   // Casos nuevos auditados en Tanda 3 / Fase 6C
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
