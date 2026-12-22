@@ -389,7 +389,7 @@ const APPAREL_TEXTILE_REGEX =
 const FOOD_CATEGORY_HINT_REGEX =
   /\b(?:almacen|harinas?|despensa|dietetica|bebidas?|lacteos?|quesos?|fiambres?|pastas?|arroz|golosinas?|galletitas?|snacks?|panaderia|congelados?|carniceria|verduleria|frutas?|verduras?|conservas?|aderezos?|desayuno|merienda|infusiones|yerbas?|reposteria|kiosco)\b/;
 
-const PET_STORE_REGEX = /\b(?:nutrican|timoteo pet|pet shop|petshop)\b/;
+const PET_STORE_REGEX = /\b(?:puppis|nutrican|timoteo pet|pet shop|petshop)\b/;
 const PET_REGEX =
   /\b(?:perro|perros|gato|gatos|cachorro|cachorros|adulto razas|raza pequena|raza mediana|raza grande|pipeta|piedras sanitarias|alimento balanceado|alimento seco|alimento humedo|snack dental|dentastix|whiskas|pedigree|royal canin|pro plan|dog chow|cat chow|fawna|eukanuba|iams|sabrositos|vitalcan|excellent gato|excellent perro|pouch perro|pouch gato|alimento adulto carne|alimento para gato|alimento para perro|collares? perro|correa perro|correa ajuste|arena sanitaria|rascador|dogui|old prince)\b/;
 
@@ -679,7 +679,13 @@ export function classifyProductSectorAndSubcategory(
     subcategory: pickSubcategory(sector, combinedTitleBrand || catNorm),
   });
 
-  // 0. Bebidas con Alcohol antes de Mascotas (evita que "Vino Perro Callejero" caiga en mascotas; excluye vinagre/aceto/levadura de cerveza)
+  // 0a. Tiendas exclusivamente de mascotas (Puppis, Timoteo Pet Shop, Nutrican) -> siempre mascotas
+  //     (prioridad absoluta antes de palabras ambiguas como juguete, pelota, tazón, vino, salmón, condimento, barra)
+  if (PET_STORE_REGEX.test(merchantNorm)) {
+    return finish("mascotas");
+  }
+
+  // 0b. Bebidas con Alcohol antes de Mascotas genérico (evita que "Vino Perro Callejero" caiga en mascotas; excluye vinagre/aceto/levadura de cerveza)
   if (
     !/\b(?:vinagre|aceto|levadura|alimento|balanceado|perro adulto|cachorro|gato)\b/.test(titleNorm) &&
     ALCOHOL_REGEX.test(combinedTitleBrand)
@@ -687,11 +693,11 @@ export function classifyProductSectorAndSubcategory(
     return finish("bebidas-con-alcohol");
   }
 
-  // 1. Mascotas
+  // 1. Mascotas (incluye marcas pet-only inequívocas como Golocan, Mon Ami, Pawise, CanCat, M-Pets, Benebone)
   if (
-    PET_STORE_REGEX.test(merchantNorm) ||
     /\bmascotas?\b/.test(catNorm) ||
-    PET_REGEX.test(combinedTitleBrand)
+    PET_REGEX.test(combinedTitleBrand) ||
+    /\b(?:golocan|mon ami|pawise|cancat|m pets|mpets|benebone)\b/.test(combinedTitleBrand)
   ) {
     return finish("mascotas");
   }

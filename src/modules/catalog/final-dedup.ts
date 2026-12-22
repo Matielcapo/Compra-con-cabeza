@@ -197,13 +197,20 @@ export function buildConservativeSignature(
   const rawTokens = withoutMeasures.split(/\s+/).filter(Boolean);
   const contentTokens: string[] = [];
   const residualNumbers: string[] = [];
+  const SIZE_TOKENS = new Set(["s", "m", "l", "xs", "xl", "xxl", "xxxl"]);
+
+  // Preservar calibre explícito (ej. "calibre 1", "calibre 2")
+  const calibreMatch = lower.match(/\bcalibre\s*(\d+)\b/);
+  if (calibreMatch) {
+    residualNumbers.push(`cal:${calibreMatch[1]}`);
+  }
 
   for (const tok of rawTokens) {
     if (/^\d+$/.test(tok)) {
       residualNumbers.push(tok);
       continue;
     }
-    if (tok.length <= 1) continue;
+    if (tok.length <= 1 && !SIZE_TOKENS.has(tok)) continue;
     if (CONTAINER_STOPWORDS.has(tok)) continue;
     contentTokens.push(tok);
   }
@@ -257,8 +264,15 @@ export function buildWeighableSignature(
     /\b(?:por\s+kg|x\s*kg|1\s*kg|kg)\b/.test(lower);
   if (!isWeighableGtin && !isKgUnit) return null;
 
-  // No mezclar paquetes de gramos fijos (ej. 250g, 500g) como si fueran por kg
+  // No mezclar paquetes de gramos fijos (ej. 250g, 500g) ni pesos fijos distintos de 1 kg (ej. 2 kg, 2,5 kg, 3 kg, bandeja 2 kg)
   if (/\b\d+\s*(?:g|gr|grs|ml|cc)\b/.test(lower)) return null;
+  for (const kgMatch of lower.matchAll(/\b(\d+(?:[.,]\d+)?)\s*kg\b/g)) {
+    const val = Number(kgMatch[1].replace(",", "."));
+    if (Number.isFinite(val) && Math.abs(val - 1) > 0.01) {
+      return null;
+    }
+  }
+  if (/\bcalibre\s*\d+\b/.test(lower)) return null;
 
   let cleaned = lower;
   for (const re of WEIGHABLE_STRIP_PHRASES) {

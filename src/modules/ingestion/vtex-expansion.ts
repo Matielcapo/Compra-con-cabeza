@@ -87,7 +87,7 @@ export function cleanVtexProductTitle(raw: string): string {
 }
 
 const MULTIPACK_OR_BULK_REGEX =
-  /\b(?:six\s*pack|sixpack|pack\s*x?\s*\d+|caja\s*x?\s*\d+|caja\s+cerrada|bulto|display|exhibidor|x\s*(?:6|8|10|12|16|18|20|24|30|36|48)\s*(?:u|un|unid(?:ades)?|latas?|bot(?:ellas?)?|paq(?:uetes?)?|rollos?|bricks?|sobres?))\b/i;
+  /\b(?:six\s*pack|sixpack|pack\s*x?\s*\d+|caja\s*x?\s*\d+|caja\s+cerrada|bulto|display|exhibidor|(?:x\s*)?(?:2|3|4|5|6|8|10|12|16|18|20|24|30|36|48)\s*(?:u|un|uni|unid(?:ades)?|latas?|bot(?:ellas?)?|paq(?:uetes?)?|rollos?|bricks?|sobres?)|x\s*(?:2|3|4|5)\b)\b/i;
 
 /**
  * Detecta si un título corresponde explícitamente a un multipack, sixpack, display o caja cerrada.

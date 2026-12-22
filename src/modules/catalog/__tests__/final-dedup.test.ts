@@ -8,7 +8,12 @@ import {
 } from "../final-dedup";
 import { normalizeArgentineMeasure } from "../normalize";
 import { isPlaceholderGtin, normalizeGtin } from "@/modules/ingestion/adapters/helpers";
-import { shouldBlockSameMerchantGtinCollision } from "@/modules/ingestion/runner";
+import {
+  normalizeExternalIdKey,
+  shouldBlockSameMerchantGtinCollision,
+} from "@/modules/ingestion/runner";
+import { isMultipackOrBulkTitle } from "@/modules/ingestion/vtex-expansion";
+import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
 
 describe("normalizeArgentineMeasure — formatos pegados y variantes argentinas", () => {
   it("parsea 4UX30MT, 8UNI., 250CC, 500GRS, 1,5LT y X12U correctamente", () => {
@@ -258,5 +263,66 @@ describe("blindaje ingesta — GTINs sintéticos y colisión mismo comercio", ()
       ),
       false
     );
+  });
+
+  it("endurecimiento adenda: 2u/4u multipack, talles L/M, lavandina 25g 2lt vs 4lt, pesable 2kg bloqueado, LTRIM external_id y Puppis -> mascotas", () => {
+    // 1. Multipack 2u/3u/4u/x2/x4/pack 2/pack 4
+    assert.equal(isMultipackOrBulkTitle("Postre Danette Dulce de Leche 2u 95g"), true);
+    assert.equal(isMultipackOrBulkTitle("Postre Danette Dulce de Leche 4u 95g"), true);
+    assert.equal(isMultipackOrBulkTitle("Postre Danette Dulce de Leche 95g"), false);
+
+    // 2. Talles de 1 letra (L vs M) y calibre 1 vs 2 NO producen misma firma
+    const sL = buildConservativeSignature("Snack para perros Carrefour hueso saborizado L 1 u", "Carrefour");
+    const sM = buildConservativeSignature("Snack para perros Carrefour hueso saborizado M 1 u", "Carrefour");
+    assert.notEqual(sL.fullKey, sM.fullKey);
+
+    // 3. Lavandina 25g 2lt vs 4lt prioriza volumen sobre concentración
+    const lav2 = normalizeArgentineMeasure({ title: "Lavandina Limpialin Clasica 25g 2lt" });
+    const lav4 = normalizeArgentineMeasure({ title: "Lavandina Limpialin Clasica 25g 4lt" });
+    assert.equal(lav2?.presentationUnit, "l");
+    assert.equal(lav2?.numericQuantity, 2);
+    assert.equal(lav4?.presentationUnit, "l");
+    assert.equal(lav4?.numericQuantity, 4);
+
+    // 4. Pesable con peso fijo distinto de 1 kg (2 kg / 2,5 kg / 3 kg) NO fusiona con x kg
+    const planWeigh = planConservativeMerges([
+      {
+        id: "00000000-0000-4000-8000-000000000051",
+        name: "Pollo Parrillero Bandeja 2 kg",
+        brand: null,
+        sectorSlug: "carniceria-y-polleria",
+        gtin: null,
+        catalogStatus: "borrador",
+        lockedByMaster: false,
+        storesCount: 1,
+        medianPrice: 12000,
+        presentationUnit: "kg",
+        quantity: 2,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000052",
+        name: "Pollo Parrillero x kg",
+        brand: null,
+        sectorSlug: "carniceria-y-polleria",
+        gtin: null,
+        catalogStatus: "borrador",
+        lockedByMaster: false,
+        storesCount: 3,
+        medianPrice: 7500,
+        presentationUnit: "kg",
+        quantity: 1,
+      },
+    ]);
+    assert.equal(planWeigh.merges.length, 0);
+
+    // 5. Normalización LTRIM ceros en external_id + tiendas pet-only -> mascotas
+    assert.equal(normalizeExternalIdKey("000144574"), "144574");
+    assert.equal(normalizeExternalIdKey("144574"), "144574");
+    const pup = classifyProductSectorAndSubcategory({
+      title: "Juguete Pelota Pawise Vino Tazón 7 cm",
+      brand: "Pawise",
+      merchantName: "Puppis",
+    });
+    assert.equal(pup.sector, "mascotas");
   });
 });

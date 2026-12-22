@@ -334,6 +334,14 @@ export function shouldBlockSameMerchantGtinCollision(
   return minSize > 0 && inter / minSize < 0.55;
 }
 
+export function normalizeExternalIdKey(externalId: string): string {
+  const trimmed = externalId.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed.replace(/^0+/, "") || "0";
+  }
+  return trimmed;
+}
+
 function chunkArray<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -1133,6 +1141,11 @@ export class IngestionRunner {
         };
         if (row.externalId) {
           existingByMerchantExt.set(`${row.merchantId}::${row.externalId}`, row);
+          const normExt = normalizeExternalIdKey(row.externalId);
+          const normKey = `${row.merchantId}::${normExt}`;
+          if (!existingByMerchantExt.has(normKey)) {
+            existingByMerchantExt.set(normKey, row);
+          }
         }
         if (row.sourceUrl) {
           existingByMerchantUrl.set(`${row.merchantId}::${row.sourceUrl}`, row);
@@ -1166,7 +1179,10 @@ export class IngestionRunner {
       try {
         const existing =
           (data.externalId
-            ? existingByMerchantExt.get(`${merchantId}::${data.externalId}`)
+            ? existingByMerchantExt.get(`${merchantId}::${data.externalId}`) ??
+              existingByMerchantExt.get(
+                `${merchantId}::${normalizeExternalIdKey(data.externalId)}`
+              )
             : undefined) ??
           (!data.externalId && data.sourceUrl
             ? existingByMerchantUrl.get(`${merchantId}::${data.sourceUrl}`)

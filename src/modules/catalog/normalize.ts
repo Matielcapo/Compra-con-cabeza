@@ -201,9 +201,24 @@ export function normalizeArgentineMeasure(input: {
   //    Itera todas las coincidencias para saltar falsos positivos como "00000 l.f." (harinas/arroces),
   //    códigos de modelo con guion ("91LT-32DA71252V"), rendimientos preparados ("rinde 2L 12 g"),
   //    y abreviaturas con punto como "l.f." ("largo fino").
+  //    En lavandinas/hipoclorito ("25g 2lt", "25g cl/l 4lt"), priorizar volumen (l/ml/cc) sobre concentración (g).
+  const isBleachOrHypochlorite = /\b(?:lavandina|hipoclorito|cloro)\b/i.test(text);
   const weightVolRegex =
     /(\d+(?:[.,]\d+)?)\s*(kg|kgrs?|kilos?|kilogramos?|grs?|g|gramos?|lts?|l|litros?|ml|cc|cm3|mililitros?)\b(?!\.[a-z]|-[a-z0-9])/gi;
-  for (const wvMatch of text.matchAll(weightVolRegex)) {
+  const allWvMatches = [...text.matchAll(weightVolRegex)];
+  const orderedWvMatches = isBleachOrHypochlorite
+    ? [
+        ...allWvMatches.filter((m) => {
+          const u = normalizeUnitToken(m[2]);
+          return u === "l" || u === "ml";
+        }),
+        ...allWvMatches.filter((m) => {
+          const u = normalizeUnitToken(m[2]);
+          return u !== "l" && u !== "ml";
+        }),
+      ]
+    : allWvMatches;
+  for (const wvMatch of orderedWvMatches) {
     const matchIndex = wvMatch.index ?? 0;
     const prefix = text.slice(Math.max(0, matchIndex - 16), matchIndex);
     if (/\brinde\s*(?:hasta\s*)?$/i.test(prefix)) {
