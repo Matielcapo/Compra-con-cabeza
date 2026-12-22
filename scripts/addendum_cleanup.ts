@@ -84,6 +84,9 @@ const SPLIT_SPECS: readonly SplitListingSpec[] = [
   },
 ];
 
+const COLGATE_PLAX_LISTING_ID = "93a5325f-87fb-45cc-8632-193ea4ef31c1";
+const COLGATE_PLAX_PRODUCT_ID = "cda74f7d-4683-4a8e-9084-e272113d6141";
+
 // A1, A18, A23, A24, A26 para reporte de timestamps (NO fusionar)
 const TIMESTAMPS_REPORT_PRODUCT_IDS = [
   "00d69475-563a-4128-b14a-c321a109a3ae", // A1 Vea Cheddar $26.200
@@ -247,8 +250,102 @@ async function main(): Promise<void> {
     petFromSectorCounts[k] = (petFromSectorCounts[k] ?? 0) + 1;
   }
 
+  // 7. Chequeo solo lectura: alimentos en `ignorado` con listings `auto` activos (excluyendo Distribuidora Pop tabaco y electro/vet)
+  const ignoredFoodsRes = await queryRaw<{
+    product_id: string;
+    name: string;
+    locked_by_master: boolean;
+    listings_count: number;
+    stores: string;
+    merged_into_id: string | null;
+    merged_into_name: string | null;
+    merged_into_status: string | null;
+    active_equiv_name: string | null;
+  }>(`
+    SELECT
+      p.id::text AS product_id,
+      p.name,
+      p.locked_by_master,
+      COUNT(DISTINCT l.id)::int AS listings_count,
+      STRING_AGG(DISTINCT m.name, ', ') AS stores,
+      ml.canonical_product_id::text AS merged_into_id,
+      p2.name AS merged_into_name,
+      p2.catalog_status AS merged_into_status,
+      (
+        SELECT p3.name
+        FROM products p3
+        WHERE p3.catalog_status <> 'ignorado'
+          AND p3.id <> p.id
+          AND p3.sector_slug = p.sector_slug
+          AND similarity(lower(p3.name), lower(p.name)) > 0.55
+        ORDER BY similarity(lower(p3.name), lower(p.name)) DESC
+        LIMIT 1
+      ) AS active_equiv_name
+    FROM products p
+    JOIN listings l ON l.product_id = p.id AND l.origen = 'real' AND l.is_active = true AND l.availability_status = 'disponible' AND l.mapping_status = 'auto'
+    JOIN merchants m ON m.id = l.merchant_id AND m.is_active = true AND m.name <> 'Distribuidora Pop'
+    JOIN sources s ON s.id = l.source_id AND s.status = 'activo' AND s.source_type <> 'sepa_mayoristas_zip'
+    LEFT JOIN product_merge_log ml ON ml.merged_product_id = p.id
+    LEFT JOIN products p2 ON p2.id = ml.canonical_product_id
+    WHERE p.catalog_status = 'ignorado'
+      AND p.name !~* '(termotanque|arenero autolimpiante|balanza vet|tabaco|filtros|papel ocb)'
+    GROUP BY p.id, p.name, p.locked_by_master, ml.canonical_product_id, p2.name, p2.catalog_status
+    ORDER BY listings_count DESC, p.name ASC
+  `).catch(async () => {
+    // Fallback si pg_trgm similarity() no está habilitada
+    return queryRaw<{
+      product_id: string;
+      name: string;
+      locked_by_master: boolean;
+      listings_count: number;
+      stores: string;
+      merged_into_id: string | null;
+      merged_into_name: string | null;
+      merged_into_status: string | null;
+      active_equiv_name: string | null;
+    }>(`
+      SELECT
+        p.id::text AS product_id,
+        p.name,
+        p.locked_by_master,
+        COUNT(DISTINCT l.id)::int AS listings_count,
+        STRING_AGG(DISTINCT m.name, ', ') AS stores,
+        ml.canonical_product_id::text AS merged_into_id,
+        p2.name AS merged_into_name,
+        p2.catalog_status AS merged_into_status,
+        (
+          SELECT p3.name
+          FROM products p3
+          WHERE p3.catalog_status <> 'ignorado'
+            AND p3.id <> p.id
+            AND LOWER(LEFT(p3.name, 16)) = LOWER(LEFT(p.name, 16))
+          LIMIT 1
+        ) AS active_equiv_name
+      FROM products p
+      JOIN listings l ON l.product_id = p.id AND l.origen = 'real' AND l.is_active = true AND l.availability_status = 'disponible' AND l.mapping_status = 'auto'
+      JOIN merchants m ON m.id = l.merchant_id AND m.is_active = true AND m.name <> 'Distribuidora Pop'
+      JOIN sources s ON s.id = l.source_id AND s.status = 'activo' AND s.source_type <> 'sepa_mayoristas_zip'
+      LEFT JOIN product_merge_log ml ON ml.merged_product_id = p.id
+      LEFT JOIN products p2 ON p2.id = ml.canonical_product_id
+      WHERE p.catalog_status = 'ignorado'
+        AND p.name !~* '(termotanque|arenero autolimpiante|balanza vet|tabaco|filtros|papel ocb)'
+      GROUP BY p.id, p.name, p.locked_by_master, ml.canonical_product_id, p2.name, p2.catalog_status
+      ORDER BY listings_count DESC, p.name ASC
+    `);
+  });
+
+  const activeListingsRes = await queryRaw<{ active_listings: number }>(`
+    SELECT COUNT(*)::int AS active_listings
+    FROM listings l
+    JOIN merchants m ON m.id = l.merchant_id AND m.is_active = true
+    JOIN sources s ON s.id = l.source_id AND s.status = 'activo' AND s.source_type <> 'sepa_mayoristas_zip'
+    WHERE l.origen = 'real' AND l.is_active = true AND l.availability_status = 'disponible'
+      AND l.mapping_status <> 'ignorado' AND l.unit_price > 0
+  `);
+
   const report = {
     mode: apply ? "apply" : "dry-run",
+    sec1_colgateListingTargeted: COLGATE_PLAX_LISTING_ID,
     sec1_splitGroupsPlanned: SPLIT_SPECS.length,
     sec2_timestampsReport: tsRes.rows,
     sec3_paddedDuplicateGroups: paddedByKey.size,
@@ -256,7 +353,11 @@ async function main(): Promise<void> {
     sec3_paddedByStore: paddedByStore,
     sec4_petReclassifyTotal: petReclassifyPlan.length,
     sec4_petReclassifyFromSector: petFromSectorCounts,
+    sec7_ignoredFoodsReadOnly: ignoredFoodsRes.rows,
+    activeListingsBefore: activeListingsRes.rows[0]?.active_listings ?? 0,
     applied: {
+      colgateListingIgnored: 0,
+      colgateProductIgnored: 0,
       splitsCreated: 0,
       lavandina4ltFixed: 0,
       sandiaMerged: 0,
@@ -272,6 +373,24 @@ async function main(): Promise<void> {
   if (apply) {
     await queryRaw("BEGIN");
     try {
+      // 0. Colgate Plax Ice Infinity 700ml ($14.309 MasOnline bug) -> ignorado
+      const rColg = await queryRaw(
+        `UPDATE listings SET mapping_status = 'ignorado', updated_at = NOW() WHERE id = $1::uuid AND mapping_status <> 'ignorado'`,
+        [COLGATE_PLAX_LISTING_ID]
+      );
+      report.applied.colgateListingIgnored = rColg.rowCount ?? 0;
+      const colgRem = await queryRaw<{ c: number }>(
+        `SELECT COUNT(*)::int AS c FROM listings WHERE product_id = $1::uuid AND is_active = true AND mapping_status <> 'ignorado' AND availability_status = 'disponible'`,
+        [COLGATE_PLAX_PRODUCT_ID]
+      );
+      if ((colgRem.rows[0]?.c ?? 0) === 0) {
+        const rColgP = await queryRaw(
+          `UPDATE products SET catalog_status = 'ignorado', updated_at = NOW() WHERE id = $1::uuid AND catalog_status <> 'ignorado'`,
+          [COLGATE_PLAX_PRODUCT_ID]
+        );
+        report.applied.colgateProductIgnored = rColgP.rowCount ?? 0;
+      }
+
       // 1. Splits (6 falsas fusiones + Ala 200g)
       for (const spec of SPLIT_SPECS) {
         const lRes = await queryRaw<{
