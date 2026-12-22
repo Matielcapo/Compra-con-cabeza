@@ -36,8 +36,13 @@ const EXPECTED_SLUGS = [
   "descartables-y-embalaje",
 ] as const;
 
-test("CATALOG_SECTORS defines exactly 19 sectors without 'almacen' and with unique subcategories", () => {
+test("CATALOG_SECTORS defines exactly 19 sectors and 97 subcategories without 'almacen'", () => {
   assert.equal(CATALOG_SECTORS.length, 19);
+  const totalSubcategories = CATALOG_SECTORS.reduce(
+    (acc, s) => acc + s.subcategories.length,
+    0
+  );
+  assert.equal(totalSubcategories, 97);
   const actualSlugs = CATALOG_SECTORS.map((s) => s.slug);
   assert.deepEqual(actualSlugs, [...EXPECTED_SLUGS]);
   assert.equal(isValidSectorSlug("almacen"), false);
@@ -56,7 +61,7 @@ test("CATALOG_SECTORS defines exactly 19 sectors without 'almacen' and with uniq
     assert.equal(sector.iconPath, `/sectors/${sector.slug}.svg`);
     assert.equal(isValidSectorSlug(sector.slug), true);
     assert.equal(getSectorBySlug(sector.slug)?.label, sector.label);
-    assert.ok(sector.subcategories.length >= 4);
+    assert.ok(sector.subcategories.length >= 3);
 
     const subSlugs = new Set(sector.subcategories.map((sub) => sub.slug));
     assert.equal(subSlugs.size, sector.subcategories.length);
@@ -112,7 +117,7 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({ title: "Copa Agua Fiore 400ml" }),
-    { sector: "bazar-y-hogar", subcategory: "vajilla-y-vasos" }
+    { sector: "bazar-y-hogar", subcategory: "cocina-y-utensilios" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
@@ -155,13 +160,13 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({ title: "Sal Fina Celusal 500 g" }),
-    { sector: "aceites-y-condimentos", subcategory: "sal" }
+    { sector: "aceites-y-condimentos", subcategory: "especias-y-condimentos" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
       title: "Papel Higiénico Higienol Doble Hoja x 4",
     }),
-    { sector: "salud-e-higiene", subcategory: "papel-higienico" }
+    { sector: "descartables-y-embalaje", subcategory: "papel-higienico" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
@@ -237,12 +242,12 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     { sector: "salud-e-higiene", subcategory: "suplementos-y-fitness" }
   );
 
-  // Nuevas subcategorías de bazar-y-hogar
+  // Nuevas subcategorías consolidadas de bazar-y-hogar (5)
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
       title: "Cuaderno Universitario Rayado 80 Hojas",
     }),
-    { sector: "bazar-y-hogar", subcategory: "libros-y-libreria" }
+    { sector: "bazar-y-hogar", subcategory: "juguetes-y-tiempo-libre" }
   );
   assert.deepEqual(
     classifyProductSectorAndSubcategory({
@@ -260,7 +265,69 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     classifyProductSectorAndSubcategory({
       title: "Toallon de Algodon 500 g",
     }),
-    { sector: "bazar-y-hogar", subcategory: "indumentaria-y-textil" }
+    { sector: "bazar-y-hogar", subcategory: "organizacion-y-hogar" }
+  );
+
+  // Casos trampa endurecidos para expansión a 25k
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Gaseosa 7Up Sin Azucar 2.25 Lt",
+    }),
+    { sector: "bebidas-sin-alcohol", subcategory: "gaseosas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Atun Lomitos en Aceite La Campagnola 170 g",
+    }),
+    { sector: "conservas-y-enlatados", subcategory: "atun-y-pescados" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Tostadas de Arroz Sin Sal Riera 120 g",
+    }),
+    { sector: "panaderia-y-pasteleria", subcategory: "tostadas-y-grisines" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Shampoo Elvive Colageno Lifter 400 ml",
+    }),
+    { sector: "salud-e-higiene", subcategory: "cabello" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Jabon Liquido Baby Dove Humectacion Enriquecida 200 ml",
+    }),
+    { sector: "salud-e-higiene", subcategory: "higiene-y-cuidado-bebe" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Mate Cocido Taragui 25 Saquitos",
+    }),
+    { sector: "desayuno-y-merienda", subcategory: "te-e-infusiones" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Cerveza Heineken 0.0 Sin Alcohol 473 ml",
+    }),
+    { sector: "bebidas-con-alcohol", subcategory: "cervezas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Harina integral Pureza con levadura pizza 1 kg",
+    }),
+    { sector: "harinas-y-reposteria", subcategory: "harinas-y-premezclas" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Queso Fundido Adler Con Salame 100 G",
+    }),
+    { sector: "quesos-y-fiambres", subcategory: "quesos-blandos-y-untables" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({
+      title: "Pasta Multicereal Con Chia Wakas 250 Gr",
+    }),
+    { sector: "pastas-arroz-y-legumbres", subcategory: "fideos-secos" }
   );
 
   // Casos nuevos auditados en Tanda 3 / Fase 6C
