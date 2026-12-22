@@ -436,9 +436,14 @@ const PLANT_BASED_MILK_BASE_REGEX = /\b(?:almendras?|soja|avena|coco|vegetal)\b/
 const NOT_PLANT_BASED_MILK_REGEX =
   /\b(?:jabon|shampoo|champu|acondicionador|crema corporal|crema facial|crema manos|protector solar|desodorante|locion|serum|aceite corporal|aceite de coco|aceite vegetal|alfajor|galletit|cereal|granola|barra|turron|bombon|tableta|jugo de|naranja|manzana|durazno|anana|multifruta|pomelo|pera)\b/;
 
-const POLENTA_SEMOLA_REGEX = /\b(?:polenta|semola|semolin|prestopronta)\b/;
+const POLENTA_SEMOLA_REGEX = /\b(?:polenta|semola|semolin|prestopronta|presto pronta|presta pronta)\b/;
 const NOT_POLENTA_SEMOLA_REGEX =
   /\b(?:fideos?|spaghetti|tallarin|tallarines|mostachol|tirabuzon|penne|rigatoni|fusilli|macarron|municion|dedalito|cabello de angel|pasta|premezcla|chipa|torta|bizcochuelo|panqueque|brownie)\b/;
+
+const TOMATO_SAUCE_PUREE_REGEX =
+  /\b(?:pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|pulpa de tomate|passata|salsa de tomate|salsa lista|salsa fileto|salsa filetto|filetto|salsa pomarola|pomarola|salsa bolognesa|salsa bolonesa|salsa portuguesa|salsa tuco|tuco|salsa pizza|salsa para pizza|salsa para pastas?)\b/;
+const NOT_TOMATO_SAUCE_REGEX =
+  /\b(?:fid|fideos?|spaghetti|tallarin|tallarines|ravioles|sorrentinos|noquis|gnocchi|lasagna|canelones|pizza congelada|empanadas?|caldo|sopa|ketchup|barbacoa|golf|salsa de soja|salsa soja)\b/;
 
 const FROZEN_REGEX =
   /\b(?:congelado|congelada|congelados|helado|helados|palito helado|bombon helado|papa noisette|papas prefritas|papas baston|patitas de pollo|nuggets|medallones?|hamburguesas?|paty|pizzas? congeladas?|lasagnas? congeladas?|lasanas? congeladas?|tartas? congeladas?|empanadas? congeladas?|vegetales congelados|arandanos congelados|frutillas congeladas|frambuesas congeladas|milanesas? de soja|milanesas? veggie|bocaditos de pollo|hielo)\b/;
@@ -460,7 +465,7 @@ const DAIRY_EGGS_REGEX =
   /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida lactea|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
 
 const MEAT_POULTRY_REGEX =
-  /\b(?:pollo fresco|pollo entero|pollo trozado|pollo sin menudos|pechuga de pollo|pechuga|pata muslo|pata de pollo|muslo de pollo|alitas? de pollo|suprema de pollo|suprema|milanesa de pollo|milanesa de carne|milanesa de nalga|milanesa de peceto|milanesa de bola de lomo|milanesa de cuadrada|carne vacuna|carne picada|asado|tira de asado|tapa de asado|tapa de nalga|vacio|bife|bife ancho|bife angosto|bife de chorizo|ojo de bife|churrasco|nalga|bola de lomo|cuadrada|peceto|cuadril|colita de cuadril|paleta vacuna|roast beef|osobuco|matambre|entrana|falda|marucha|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|costilla de cerdo|costillita de cerdo|solomillo de cerdo|matambrito|paleta de cerdo|chorizo fresco|chorizo criollo|chorizo bombon|chorizo puro cerdo|chorizo mezcla|morcilla|chinchulin|molleja|mondongo|higado|rinon|lengua vacuna|filet de merluza|merluza|salmon rosado|salmon|lenguado|abadejo|gatuzo|langostinos?|camarones?|calamar|pescado fresco)\b/;
+  /\b(?:pollo fresco|pollo entero|pollo trozado|pollo sin menudos|pechuga de pollo|pechuga|pata muslo|pata de pollo|muslo de pollo|alitas? de pollo|suprema de pollo|suprema|milanesa de pollo|milanesa de carne|milanesa de nalga|milanesa de peceto|milanesa de bola de lomo|milanesa de cuadrada|carne vacuna|carne picada|asado|tira de asado|tapa de asado|tapa de nalga|vacio|bife|bife ancho|bife angosto|bife de chorizo|ojo de bife|churrasco|nalga|bola de lomo|cuadrada|peceto|cuadril|colita de cuadril|paleta vacuna|roast beef|osobuco|matambre|entrana|falda|marucha|lomo vacuno|bondiola de cerdo|carre de cerdo|pechito de cerdo|costilla de cerdo|costillita de cerdo|solomillo de cerdo|matambrito|paleta de cerdo|chorizo fresco|chorizo criollo|chorizo bombon|chorizo puro cerdo|chorizo mezcla|morcilla|chinchulin|molleja|mondongo|higado|rinon|lengua vacuna|filet de merluza|merluza|salmon rosado|salmon|trucha|pejerrey|kanikama|lenguado|abadejo|gatuzo|langostinos?|camarones?|calamar|pescado fresco)\b/;
 
 const NOT_SUPPLEMENTS_COMMON_FOOD_OR_COSMETIC_REGEX =
   /\b(?:shampoo|champu|acondicionador|crema de enjuague|mascara capilar|tratamiento capilar|crema facial|crema corporal|serum|fideos?|spaghetti|tallarin|pasta|arroz|yogur|yogurt|leche|queso|quesos|zafran|galletit|pan lactal|pan de molde)\b/;
@@ -469,7 +474,7 @@ const CANNED_FISH_REGEX =
   /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?)\b/;
 
 const CANNED_REGEX =
-  /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?|duraznos? en almibar|duraznos? en mitades|duraznos? mitades|peras? en almibar|peras? en mitades|anana en rodajas|anana en almibar|coctel de frutas|ensalada de frutas en lata|copa de oro|arvejas|choclo en lata|choclo cremoso|choclo amarillo|lentejas en lata|garbanzos en lata|porotos en lata|jardinera|pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|salsa de tomate|salsa fileto|salsa pomarola|salsa bolognesa|salsa portuguesa|aceitunas?|pickles|pepinillos|alcaparras|palmitos|champinones?|morron en conserva|conserva|enlatado)\b/;
+  /\b(?:atun|caballa|sardina|sardinas|jurel|anchoas?|mejillones?|berberechos?|duraznos? en almibar|duraznos? en mitades|duraznos? mitades|peras? en almibar|peras? en mitades|anana en rodajas|anana en almibar|frutas? en almibar|coctel de frutas|ensalada de frutas en lata|copa de oro|arvejas|choclo en lata|choclo cremoso|choclo amarillo|lentejas en lata|garbanzos en lata|porotos en lata|remolacha en lata|remolacha en conserva|jardinera|pure de tomate|tomate triturado|tomate cubeteado|tomate perita|extracto de tomate|pulpa de tomate|passata|salsa de tomate|salsa lista|salsa fileto|salsa filetto|filetto|salsa pomarola|pomarola|salsa bolognesa|salsa bolonesa|salsa portuguesa|salsa tuco|tuco|aceitunas?|pickles|pepinillos|alcaparras|palmitos|champinones?|morron(?:es)? en conserva|berenjenas? en escabeche|escabeche|conserva|enlatado)\b/;
 
 const SNACKS_COOKIES_REGEX =
   /\b(?:galletitas?|galletas? de arroz|barras? de arroz|barras? arroz|cookie|cookies|bizcochos?|don satur|oreo|pepitos|chocolinas|sonrisas|opera|rumba|melba|lincoln|criollitas|traviata|kesitas|club social|cerealitas|okebon|talitas|snack|snacks|tubitos? de harina|3d mega|papas fritas|lays|pringles|doritos|cheetos|chizitos|palitos salados|nachos|mani|castanas|almendras|nueces|pistachos|avellanas|frutos secos|mix energetico|mix fitness|mix frutos|pasas de uva|chips|pochoclo|chocolate|chocolatines|alfajor|alfajores|bon o bon|ferrero|bombon|bombones|caramelo|caramelos|gomitas?|chupetin|pastillas?|tic tac|turron|mantecol|oblea|barrita|barra de cereal|barra proteica|barra integra|chicle|beldent|topline|golosinas?|confites?|rocklets|keto bites|roll crocante|palito de maiz|arrocitas|crispino|crisppino)\b/;
@@ -553,9 +558,9 @@ function pickSubcategory(
       return "quesos-semiduros-y-duros";
 
     case "carniceria-y-polleria":
-      if (/\b(?:pollo|pechuga|pata muslo|suprema)\b/.test(t)) return "pollo-y-aves";
-      if (/\b(?:cerdo|bondiola|carre|pechito)\b/.test(t)) return "cerdo";
-      if (/\b(?:merluza|salmon|pescado|mariscos)\b/.test(t)) return "pescados-y-mariscos";
+      if (/\b(?:pollo|pechuga|pata muslo|suprema|alitas?)\b/.test(t)) return "pollo-y-aves";
+      if (/\b(?:cerdo|bondiola|carre|pechito|solomillo|matambrito)\b/.test(t)) return "cerdo";
+      if (/\b(?:merluza|salmon|trucha|pejerrey|kanikama|lenguado|abadejo|gatuzo|langostinos?|camarones?|calamar|pescado|mariscos)\b/.test(t)) return "pescados-y-mariscos";
       return "carne-vacuna";
 
     case "verduleria-y-fruteria":
@@ -624,9 +629,9 @@ function pickSubcategory(
       return "especias-y-condimentos";
 
     case "conservas-y-enlatados":
-      if (/\b(?:tomate|salsa fileto|salsa pomarola|salsa bolognesa|salsa portuguesa)\b/.test(t)) return "tomate-y-pure";
+      if (/\b(?:tomate|passata|salsa lista|salsa fileto|salsa filetto|filetto|salsa pomarola|pomarola|salsa bolognesa|salsa bolonesa|salsa portuguesa|salsa tuco|tuco|salsa pizza|salsa para pizza|salsa para pastas?)\b/.test(t)) return "tomate-y-pure";
       if (CANNED_FISH_REGEX.test(t)) return "atun-y-pescados";
-      if (/\b(?:aceitunas?|pickles|pepinillos|alcaparras)\b/.test(t)) return "aceitunas-y-encurtidos";
+      if (/\b(?:aceitunas?|pickles|pepinillos|alcaparras|morron(?:es)? en conserva|escabeche)\b/.test(t)) return "aceitunas-y-encurtidos";
       return "verduras-en-conserva";
 
     case "limpieza-del-hogar":
@@ -879,6 +884,17 @@ export function classifyProductSectorAndSubcategory(
     return {
       sector: "conservas-y-enlatados",
       subcategory: "atun-y-pescados",
+    };
+  }
+
+  // 8c. Salsas listas / puré de tomate / filetto / pomarola / tuco -> siempre conservas-y-enlatados / tomate-y-pure
+  if (
+    !NOT_TOMATO_SAUCE_REGEX.test(titleNorm) &&
+    TOMATO_SAUCE_PUREE_REGEX.test(combinedTitleBrand)
+  ) {
+    return {
+      sector: "conservas-y-enlatados",
+      subcategory: "tomate-y-pure",
     };
   }
 

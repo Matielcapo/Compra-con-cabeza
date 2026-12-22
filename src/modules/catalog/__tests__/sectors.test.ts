@@ -594,4 +594,20 @@ test("classifyProductSectorAndSubcategory disambiguates overlapping categories a
     }),
     { sector: "salud-e-higiene", subcategory: "higiene-corporal-y-jabones" }
   );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Salsa Lista Filetto Knorr 340 g" }),
+    { sector: "conservas-y-enlatados", subcategory: "tomate-y-pure" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Salsa Pomarola Arcor 340 g" }),
+    { sector: "conservas-y-enlatados", subcategory: "tomate-y-pure" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Polenta Presta Pronta 730 g" }),
+    { sector: "pastas-arroz-y-legumbres", subcategory: "polenta-y-semola" }
+  );
+  assert.deepEqual(
+    classifyProductSectorAndSubcategory({ title: "Duraznos en Almíbar Noel 820 g" }),
+    { sector: "conservas-y-enlatados", subcategory: "verduras-en-conserva" }
+  );
 });
