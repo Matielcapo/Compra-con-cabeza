@@ -11,7 +11,6 @@ import {
   sanitizeExternalUrl,
 } from "@/modules/search-lists/external-links";
 
-import { useCart } from "./CartProvider";
 import {
   formatArs,
   formatAvailabilityLabel,
@@ -40,8 +39,6 @@ export function ProductCard({
   onOpenHistory,
 }: ProductCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
-  const { getQty, addItem, setQty } = useCart();
-  const cartQty = getQty(group.productId);
   const safeImageUrl = !imageFailed ? sanitizeExternalUrl(group.imageUrl) : null;
   const displayTitle = formatProductTitle(group.title);
   const displayBrand = formatBrandName(group.brand);
@@ -84,34 +81,53 @@ export function ProductCard({
   return (
     <article className="offer-card product-card">
       <div className="offer-header">
-        <div style={{ minWidth: 0 }}>
-          <h3 className="offer-title">{displayTitle}</h3>
-          <div className="offer-meta-row">
-            {displayBrand &&
-              !displayTitle
-                .toLowerCase()
-                .includes(displayBrand.toLowerCase()) && (
-                <span className="muted-note">{displayBrand}</span>
+        <div className="product-card-lead">
+          {safeImageUrl && (
+            <div className="product-thumb-wrap" aria-hidden="true">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={safeImageUrl}
+                alt=""
+                width={52}
+                height={52}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="product-thumb-img"
+                onError={() => setImageFailed(true)}
+              />
+            </div>
+          )}
+
+          <div style={{ minWidth: 0, flex: "1 1 auto" }}>
+            <h3 className="offer-title">{displayTitle}</h3>
+            <div className="offer-meta-row">
+              {displayBrand &&
+                !displayTitle
+                  .toLowerCase()
+                  .includes(displayBrand.toLowerCase()) && (
+                  <span className="muted-note">{displayBrand}</span>
+                )}
+              {displayBrand &&
+                !displayTitle
+                  .toLowerCase()
+                  .includes(displayBrand.toLowerCase()) && (
+                  <span className="muted-note">·</span>
+                )}
+              <span className="product-store-count">{storeCountLabel}</span>
+              {cheapestIsBulk && (
+                <span className="badge badge-info">Por bulto</span>
               )}
-            {displayBrand &&
-              !displayTitle
-                .toLowerCase()
-                .includes(displayBrand.toLowerCase()) && (
-                <span className="muted-note">·</span>
+              {hasLowPriceAnomaly && (
+                <span
+                  className="badge badge-warn"
+                  title="El precio publicado es inusualmente bajo; conviene confirmarlo antes de comprar."
+                >
+                  Precio a confirmar
+                </span>
               )}
-            <span className="product-store-count">{storeCountLabel}</span>
-            {cheapestIsBulk && (
-              <span className="badge badge-info">Por bulto</span>
-            )}
-            {hasLowPriceAnomaly && (
-              <span
-                className="badge badge-warn"
-                title="El precio publicado es inusualmente bajo; conviene confirmarlo antes de comprar."
-              >
-                Precio a confirmar
-              </span>
-            )}
-            {hasDemoOffer && <span className="badge badge-warn">Demo</span>}
+              {hasDemoOffer && <span className="badge badge-warn">Demo</span>}
+            </div>
           </div>
         </div>
 
@@ -162,52 +178,17 @@ export function ProductCard({
             )}
           </div>
 
-          <div className="product-card-actions">
-            {group.productId &&
-              (cartQty > 0 ? (
-                <div
-                  className="cart-stepper cart-stepper-compact"
-                  aria-label={`Cantidad de ${displayTitle} en el changuito`}
-                >
-                  <button
-                    type="button"
-                    className="cart-stepper-btn"
-                    aria-label={`Restar 1 unidad de ${displayTitle} del changuito`}
-                    onClick={() => setQty(group.productId!, cartQty - 1)}
-                  >
-                    −
-                  </button>
-                  <span className="cart-stepper-val">{cartQty}</span>
-                  <button
-                    type="button"
-                    className="cart-stepper-btn"
-                    aria-label={`Sumar 1 unidad de ${displayTitle} al changuito`}
-                    onClick={() => setQty(group.productId!, cartQty + 1)}
-                  >
-                    +
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-changuito"
-                  onClick={() => addItem(group.productId!, 1)}
-                >
-                  + Changuito
-                </button>
-              ))}
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => onAddProductToList(group)}
-            >
-              + Agregar
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => onAddProductToList(group)}
+          >
+            + Agregar
+          </button>
         </div>
       </div>
 
-      {/* Pie de tarjeta: desplegable de precios por comercio + mini preview discreta a la derecha */}
+      {/* Pie de tarjeta: desplegable de precios por comercio */}
       <div className="product-card-footer-row">
         <details className="product-offers-details">
           <summary>
@@ -470,23 +451,6 @@ export function ProductCard({
           })}
         </div>
         </details>
-
-        {safeImageUrl && (
-          <div className="product-thumb-wrap" aria-hidden="true">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={safeImageUrl}
-              alt=""
-              width={56}
-              height={56}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="product-thumb-img"
-              onError={() => setImageFailed(true)}
-            />
-          </div>
-        )}
       </div>
     </article>
   );

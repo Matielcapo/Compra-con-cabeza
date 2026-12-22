@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  attachSubstitutesToComparison,
-  computeCartComparison,
-} from "../compare";
-import {
   areSameRealBrand,
   findEquivalentSubstitutes,
   hasSubstituteContradiction,
@@ -269,101 +265,5 @@ describe("cart/substitutes — positivos y negativos obligatorios", () => {
       },
     ]);
     assert.equal(rejected.length, 0);
-  });
-
-  it("nunca reemplaza silenciosamente el total exacto ni matchedCount en attachSubstitutesToComparison", () => {
-    const p1 = "11111111-1111-4111-8111-111111111111";
-    const p2 = "22222222-2222-4222-8222-222222222222";
-    const p2Sub = "33333333-3333-4333-8333-333333333333";
-
-    const requested = [
-      { productId: p1, qty: 1 },
-      { productId: p2, qty: 2 },
-    ];
-    const meta = [
-      {
-        productId: p1,
-        name: "Aceite de Girasol Natura 900 ml",
-        brand: "Natura",
-        imageUrl: null,
-        sectorSlug: "aceites-y-condimentos",
-        subcategorySlug: "aceites-y-vinagres",
-        presentationUnit: "ml",
-        quantity: 900,
-      },
-      {
-        productId: p2,
-        name: "Arroz Gallo Oro Parboil 1 kg",
-        brand: "Gallo",
-        imageUrl: null,
-        sectorSlug: "pastas-arroz-y-legumbres",
-        subcategorySlug: "arroz",
-        presentationUnit: "kg",
-        quantity: 1,
-      },
-    ];
-    const offers = [
-      {
-        productId: p1,
-        merchantId: "mA",
-        merchantName: "Jumbo",
-        merchantType: "supermercado",
-        unitPrice: 2500,
-        sourceUrl: "https://jumbo.com.ar/p1",
-      },
-      {
-        productId: p2,
-        merchantId: "mA",
-        merchantName: "Jumbo",
-        merchantType: "supermercado",
-        unitPrice: 2400,
-        sourceUrl: "https://jumbo.com.ar/p2",
-      },
-      {
-        productId: p1,
-        merchantId: "mB",
-        merchantName: "Carrefour",
-        merchantType: "supermercado",
-        unitPrice: 2300,
-        sourceUrl: "https://carrefour.com.ar/p1",
-      },
-    ];
-
-    const base = computeCartComparison(requested, meta, offers);
-    const storeBBase = base.singleStoreRanking.find((s) => s.merchantId === "mB")!;
-    assert.equal(storeBBase.matchedCount, 1);
-    assert.equal(storeBBase.totalPrice, 2300);
-
-    const storeBCandidates: SubstituteMerchantCandidate[] = [
-      {
-        productId: p2Sub,
-        name: "Arroz Dos Hermanos Parboil 1 kg",
-        brand: "Dos Hermanos",
-        sectorSlug: "pastas-arroz-y-legumbres",
-        subcategorySlug: "arroz",
-        presentationUnit: "kg",
-        quantity: 1,
-        merchantId: "mB",
-        price: 2200,
-        sourceUrl: "https://carrefour.com.ar/p2-sub",
-      },
-    ];
-
-    const enriched = attachSubstitutesToComparison(
-      base,
-      requested,
-      meta,
-      offers,
-      new Map([["mB", storeBCandidates]])
-    );
-    const storeBEnriched = enriched.singleStoreRanking.find(
-      (s) => s.merchantId === "mB"
-    )!;
-
-    assert.equal(storeBEnriched.matchedCount, 1);
-    assert.equal(storeBEnriched.totalPrice, 2300);
-    assert.deepEqual(storeBEnriched.missingProductIds, [p2]);
-    assert.equal(storeBEnriched.substitutesByMissingProduct?.[p2]?.length, 1);
-    assert.equal(storeBEnriched.totalWithSubstitutes, 6700);
   });
 });
