@@ -37,10 +37,22 @@ const PAGE_SIZE = 50;
 const NEON_SAFETY_LIMIT_MB = 320;
 
 interface StoreSpec {
-  readonly key: "jumbo" | "disco" | "vea" | "carrefour" | "dia" | "masonline";
+  readonly key:
+    | "jumbo"
+    | "disco"
+    | "vea"
+    | "carrefour"
+    | "dia"
+    | "masonline"
+    | "josimar"
+    | "toledo"
+    | "cordiez"
+    | "farmaplus"
+    | "puppis";
   readonly merchantName: string;
   readonly merchantExternalRef: string;
   readonly baseUrl: string;
+  readonly establishmentTypeHint: string;
   readonly sourceNameHints: readonly string[];
 }
 
@@ -50,6 +62,7 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "Carrefour",
     merchantExternalRef: "vtex:carrefour.com.ar",
     baseUrl: "https://www.carrefour.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["carrefour"],
   },
   {
@@ -57,6 +70,7 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "Jumbo Argentina",
     merchantExternalRef: "vtex:jumbo.com.ar",
     baseUrl: "https://www.jumbo.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["jumbo"],
   },
   {
@@ -64,6 +78,7 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "Disco Argentina",
     merchantExternalRef: "vtex:disco.com.ar",
     baseUrl: "https://www.disco.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["disco"],
   },
   {
@@ -71,6 +86,7 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "Vea Argentina",
     merchantExternalRef: "vtex:vea.com.ar",
     baseUrl: "https://www.vea.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["vea"],
   },
   {
@@ -78,6 +94,7 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "Supermercados DIA",
     merchantExternalRef: "vtex:diaonline.supermercadosdia.com.ar",
     baseUrl: "https://diaonline.supermercadosdia.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["dia"],
   },
   {
@@ -85,7 +102,48 @@ const STORES: readonly StoreSpec[] = [
     merchantName: "MasOnline",
     merchantExternalRef: "vtex:masonline.com.ar",
     baseUrl: "https://www.masonline.com.ar",
+    establishmentTypeHint: "supermercado",
     sourceNameHints: ["masonline"],
+  },
+  {
+    key: "josimar",
+    merchantName: "Josimar",
+    merchantExternalRef: "vtex:josimar.com.ar",
+    baseUrl: "https://www.josimar.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["josimar"],
+  },
+  {
+    key: "toledo",
+    merchantName: "Toledo Digital",
+    merchantExternalRef: "vtex:toledodigital.com.ar",
+    baseUrl: "https://www.toledodigital.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["toledo"],
+  },
+  {
+    key: "cordiez",
+    merchantName: "Cordiez",
+    merchantExternalRef: "vtex:cordiez.com.ar",
+    baseUrl: "https://www.cordiez.com.ar",
+    establishmentTypeHint: "supermercado",
+    sourceNameHints: ["cordiez"],
+  },
+  {
+    key: "farmaplus",
+    merchantName: "Farmaplus",
+    merchantExternalRef: "vtex:farmaplus.com.ar",
+    baseUrl: "https://www.farmaplus.com.ar",
+    establishmentTypeHint: "farmacia",
+    sourceNameHints: ["farmaplus"],
+  },
+  {
+    key: "puppis",
+    merchantName: "Puppis",
+    merchantExternalRef: "vtex:puppis.com.ar",
+    baseUrl: "https://www.puppis.com.ar",
+    establishmentTypeHint: "petshop",
+    sourceNameHints: ["puppis"],
   },
 ];
 
@@ -197,9 +255,16 @@ async function main(): Promise<void> {
   );
   const delayMs = Math.max(150, Number(parseArgValue("--delay-ms=") ?? "260"));
 
-  const selectedStores = merchantArg
-    ? STORES.filter((s) => s.key === merchantArg)
-    : STORES;
+  const requestedKeys = merchantArg
+    ? merchantArg
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean)
+    : [];
+  const selectedStores =
+    requestedKeys.length > 0
+      ? STORES.filter((s) => requestedKeys.includes(s.key))
+      : STORES;
 
   if (selectedStores.length === 0) {
     throw new Error(
@@ -209,7 +274,7 @@ async function main(): Promise<void> {
 
   const connectorRegistry = createDefaultConnectorRegistry();
   const sourceRegistry = new DbSourceRegistry(db, connectorRegistry);
-  const activeSources = await sourceRegistry.listActive();
+  const activeSources = [...(await sourceRegistry.listActive())];
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
 
   // Pre-cargar GTINs ignorados para jamás resucitar un producto marcado `ignorado`
@@ -238,8 +303,8 @@ async function main(): Promise<void> {
       break;
     }
 
-    // Buscar fuente VTEX Catalog API registrada para esta cadena
-    const matchedSource =
+    // Buscar fuente VTEX Catalog API registrada para esta cadena; si es nueva, registrarla dinámicamente
+    let matchedSource =
       activeSources.find(
         (s) =>
           s.connectorKey === "vtex-catalog-api" &&
@@ -249,11 +314,38 @@ async function main(): Promise<void> {
         store.sourceNameHints.some((h) => s.name.toLowerCase().includes(h))
       );
 
+    if (!matchedSource && !dryRun) {
+      const upserted = await sourceRegistry.upsertSource({
+        connectorKey: "vtex-catalog-api",
+        name: `${store.merchantName} (VTEX Catalog API)`,
+        sourceType: "vtex_catalog_api",
+        status: "activo",
+        config: {
+          baseUrl: store.baseUrl,
+          merchantName: store.merchantName,
+          merchantExternalRef: store.merchantExternalRef,
+          merchantTypeHint: store.establishmentTypeHint,
+          websiteUrl: store.baseUrl,
+          origen: "real",
+          defaultVerificacion: "no_verificado",
+          maxPagesPerQuery: 3,
+          maxListingsPerRun: 600,
+          delayMs: 300,
+          respectRobotsTxt: true,
+          skipOutOfStock: true,
+        },
+        metadata: { addedIn: "paso3_expansion" },
+      });
+      matchedSource = upserted.source;
+      activeSources.push(matchedSource);
+    }
+
     if (!matchedSource) {
       storeReports.push({
         store: store.key,
-        ok: false,
-        reason: "No se encontró fuente activa en `sources` para esta cadena.",
+        mode: "dry-run",
+        note: "Fuente nueva (se registrará dinámicamente en --apply)",
+        dbSizeMb: dbMbBefore,
       });
       continue;
     }
@@ -487,7 +579,7 @@ async function main(): Promise<void> {
       externalRef: store.merchantExternalRef,
       name: store.merchantName,
       websiteUrl: origin,
-      establishmentTypeHint: "supermercado",
+      establishmentTypeHint: store.establishmentTypeHint,
       rawData: { platform: "vtex_catalog_api", origin },
     };
 

@@ -352,9 +352,30 @@ test("ingestion runner: resuelve comercio canónico entre fuentes VTEX (Sitemap 
   });
   assert.equal(resolvedDia?.id, SAMPLE_UUID_2);
 
-  // Verificar rubros formateados para Kiosco.ar y Pet Shop (Nutrican / Timoteo)
+  // Verificar rubros formateados para Kiosco.ar, Farmaplus y Pet Shop (Nutrican / Timoteo / Puppis)
   assert.equal(formatEstablishmentType("kiosco"), "Kiosco");
   assert.equal(formatEstablishmentType("petshop"), "Pet shop");
+  assert.equal(formatEstablishmentType("farmacia"), "Farmacia");
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.josimar.com.ar/almacen"),
+    "josimar.com.ar"
+  );
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.toledodigital.com.ar"),
+    "toledodigital.com.ar"
+  );
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.cordiez.com.ar"),
+    "cordiez.com.ar"
+  );
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.farmaplus.com.ar"),
+    "farmaplus.com.ar"
+  );
+  assert.equal(
+    normalizeMerchantWebsiteHost("https://www.puppis.com.ar"),
+    "puppis.com.ar"
+  );
 
   // Verificación de unicidad de nombres de comercios mostrados en facetas
   const displayNames = existing.map((m) => formatStoreName(m.name));
