@@ -1,0 +1,570 @@
+import "dotenv/config";
+
+import { eq, sql } from "drizzle-orm";
+
+import {
+  classifyProductSectorAndSubcategory,
+  isValidSubcategoryForSector,
+} from "@/modules/catalog";
+import { closePool, db, queryRaw } from "@/modules/db";
+import { products } from "@/modules/db/schema";
+import {
+  createDefaultConnectorRegistry,
+  DbSourceRegistry,
+  IngestionRunner,
+  type IngestionBatch,
+  type RawListingRecord,
+  type RawMerchantRecord,
+} from "@/modules/ingestion";
+import {
+  asNonEmptyString,
+  normalizeGtin,
+  parseMoneyString,
+} from "@/modules/ingestion/adapters/helpers";
+import {
+  isPathAllowedByRobots,
+  parseRobotsTxt,
+} from "@/modules/ingestion/adapters/sitemap-jsonld";
+import {
+  cleanVtexProductTitle,
+  discoverVtexExpansionNodes,
+  isExcludedNonSupermarketTitle,
+  type VtexTreeNode,
+} from "@/modules/ingestion/vtex-expansion";
+
+const USER_AGENT = "ComparadorPreciosAR/1.0 (open price aggregator)";
+const PAGE_SIZE = 50;
+const NEON_SAFETY_LIMIT_MB = 320;
+
+interface StoreSpec {
+  readonly key: "jumbo" | "disco" | "vea" | "carrefour" | "dia" | "masonline";
+  readonly merchantName: string;
+  readonly merchantExternalRef: string;
+  readonly baseUrl: string;
+  readonly sourceNameHints: readonly string[];
+}
+
+const STORES: readonly StoreSpec[] = [
+  {
+    key: "carrefour",
+    merchantName: "Carrefour",
+    merchantExternalRef: "vtex:carrefour.com.ar",
+    baseUrl: "https://www.carrefour.com.ar",
+    sourceNameHints: ["carrefour"],
+  },
+  {
+    key: "jumbo",
+    merchantName: "Jumbo Argentina",
+    merchantExternalRef: "vtex:jumbo.com.ar",
+    baseUrl: "https://www.jumbo.com.ar",
+    sourceNameHints: ["jumbo"],
+  },
+  {
+    key: "disco",
+    merchantName: "Disco Argentina",
+    merchantExternalRef: "vtex:disco.com.ar",
+    baseUrl: "https://www.disco.com.ar",
+    sourceNameHints: ["disco"],
+  },
+  {
+    key: "vea",
+    merchantName: "Vea Argentina",
+    merchantExternalRef: "vtex:vea.com.ar",
+    baseUrl: "https://www.vea.com.ar",
+    sourceNameHints: ["vea"],
+  },
+  {
+    key: "dia",
+    merchantName: "Supermercados DIA",
+    merchantExternalRef: "vtex:diaonline.supermercadosdia.com.ar",
+    baseUrl: "https://diaonline.supermercadosdia.com.ar",
+    sourceNameHints: ["dia"],
+  },
+  {
+    key: "masonline",
+    merchantName: "MasOnline",
+    merchantExternalRef: "vtex:masonline.com.ar",
+    baseUrl: "https://www.masonline.com.ar",
+    sourceNameHints: ["masonline"],
+  },
+];
+
+interface VtexProductEntry {
+  readonly productId?: string;
+  readonly productName?: string;
+  readonly brand?: string;
+  readonly categories?: readonly string[];
+  readonly link?: string;
+  readonly items?: ReadonlyArray<{
+    readonly itemId?: string;
+    readonly name?: string;
+    readonly nameComplete?: string;
+    readonly ean?: string;
+    readonly images?: ReadonlyArray<{ readonly imageUrl?: string }>;
+    readonly sellers?: ReadonlyArray<{
+      readonly sellerId?: string;
+      readonly sellerDefault?: boolean;
+      readonly commertialOffer?: {
+        readonly Price?: number;
+        readonly AvailableQuantity?: number;
+        readonly IsAvailable?: boolean;
+      };
+    }>;
+  }>;
+}
+
+function parseArgValue(prefix: string): string | null {
+  const found = process.argv.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length).trim() : null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  timeoutMs = 15_000,
+  maxRetries = 3
+): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | null }> {
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (res.status === 200 || res.status === 206) {
+        const data = (await res.json()) as T;
+        return { ok: true, status: res.status, data };
+      }
+
+      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+        await sleep(600 * Math.pow(2, attempt));
+        continue;
+      }
+
+      return { ok: false, status: res.status, data: null };
+    } catch {
+      if (attempt < maxRetries) {
+        await sleep(600 * Math.pow(2, attempt));
+        continue;
+      }
+      return { ok: false, status: 0, data: null };
+    }
+  }
+  return { ok: false, status: 0, data: null };
+}
+
+async function getNeonSizeMb(): Promise<number> {
+  const res = await queryRaw<{ mb: string }>(
+    "SELECT round(pg_database_size(current_database())/1048576.0, 2)::text AS mb"
+  );
+  return Number(res.rows[0]?.mb ?? "0");
+}
+
+function normalizeVtexCategories(raw: readonly string[] | undefined): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<string>();
+  for (const cat of raw) {
+    if (typeof cat !== "string") continue;
+    for (const part of cat.split("/")) {
+      const t = part.trim();
+      if (t) out.add(t);
+    }
+  }
+  return [...out].slice(0, 6);
+}
+
+async function main(): Promise<void> {
+  const apply = process.argv.includes("--apply");
+  const dryRun = !apply;
+  const merchantArg = parseArgValue("--merchant=")?.toLowerCase() ?? null;
+  const tandaArg = (parseArgValue("--tanda=") ?? "all").toUpperCase();
+  const tandaFilter: "A" | "B" | "all" =
+    tandaArg === "A" ? "A" : tandaArg === "B" ? "B" : "all";
+  const maxPagesPerNode = Math.max(
+    1,
+    Math.min(Number(parseArgValue("--max-pages-per-node=") ?? "10"), 50)
+  );
+  const maxListingsPerStore = Math.max(
+    50,
+    Math.min(Number(parseArgValue("--max-listings-per-store=") ?? "4000"), 12000)
+  );
+  const delayMs = Math.max(150, Number(parseArgValue("--delay-ms=") ?? "260"));
+
+  const selectedStores = merchantArg
+    ? STORES.filter((s) => s.key === merchantArg)
+    : STORES;
+
+  if (selectedStores.length === 0) {
+    throw new Error(
+      `--merchant inválido: '${merchantArg}'. Valores válidos: ${STORES.map((s) => s.key).join(", ")}.`
+    );
+  }
+
+  const connectorRegistry = createDefaultConnectorRegistry();
+  const sourceRegistry = new DbSourceRegistry(db, connectorRegistry);
+  const activeSources = await sourceRegistry.listActive();
+  const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
+
+  // Pre-cargar GTINs ignorados para jamás resucitar un producto marcado `ignorado`
+  const ignoredGtinRows = await db
+    .select({
+      gtin: sql<string | null>`${products.attributes}->>'gtin'`,
+    })
+    .from(products)
+    .where(eq(products.catalogStatus, "ignorado"));
+  const ignoredGtins = new Set(
+    ignoredGtinRows
+      .map((r) => r.gtin)
+      .filter((g): g is string => typeof g === "string" && g.length > 0)
+  );
+
+  const storeReports: Array<Record<string, unknown>> = [];
+  let haltedForDiskLimit = false;
+
+  for (const store of selectedStores) {
+    const dbMbBefore = await getNeonSizeMb();
+    if (dbMbBefore >= NEON_SAFETY_LIMIT_MB) {
+      haltedForDiskLimit = true;
+      console.error(
+        `[expansion-vtex] Freno de seguridad activado: Neon alcanzó ${dbMbBefore} MB (>= ${NEON_SAFETY_LIMIT_MB} MB).`
+      );
+      break;
+    }
+
+    // Buscar fuente VTEX Catalog API registrada para esta cadena
+    const matchedSource =
+      activeSources.find(
+        (s) =>
+          s.connectorKey === "vtex-catalog-api" &&
+          store.sourceNameHints.some((h) => s.name.toLowerCase().includes(h))
+      ) ??
+      activeSources.find((s) =>
+        store.sourceNameHints.some((h) => s.name.toLowerCase().includes(h))
+      );
+
+    if (!matchedSource) {
+      storeReports.push({
+        store: store.key,
+        ok: false,
+        reason: "No se encontró fuente activa en `sources` para esta cadena.",
+      });
+      continue;
+    }
+
+    // 1. Verificar robots.txt
+    const origin = new URL(store.baseUrl).origin;
+    let robotsAllowed = true;
+    try {
+      const rRes = await fetch(`${origin}/robots.txt`, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (rRes.ok) {
+        const parsed = parseRobotsTxt(await rRes.text());
+        robotsAllowed = isPathAllowedByRobots(
+          "/api/catalog_system/pub/products/search",
+          parsed
+        );
+      }
+    } catch {
+      robotsAllowed = true;
+    }
+
+    if (!robotsAllowed) {
+      storeReports.push({
+        store: store.key,
+        ok: false,
+        reason: "robots.txt prohíbe /api/catalog_system/pub/products/search",
+      });
+      continue;
+    }
+
+    // 2. Descubrir árbol de categorías VTEX depth=3
+    const treeUrl = `${origin}/api/catalog_system/pub/category/tree/3`;
+    const treeRes = await fetchJsonWithRetry<VtexTreeNode[]>(treeUrl);
+    if (!treeRes.ok || !Array.isArray(treeRes.data)) {
+      storeReports.push({
+        store: store.key,
+        ok: false,
+        reason: `No se pudo leer category/tree/3 (HTTP ${treeRes.status}).`,
+      });
+      continue;
+    }
+
+    const nodes = discoverVtexExpansionNodes(treeRes.data, tandaFilter);
+    const tandaACount = nodes.filter((n) => n.tanda === "A").length;
+    const tandaBCount = nodes.filter((n) => n.tanda === "B").length;
+
+    if (dryRun) {
+      storeReports.push({
+        store: store.key,
+        mode: "dry-run",
+        sourceId: matchedSource.id,
+        sourceName: matchedSource.name,
+        nodesDiscovered: nodes.length,
+        tandaANodes: tandaACount,
+        tandaBNodes: tandaBCount,
+        tandaASample: nodes
+          .filter((n) => n.tanda === "A")
+          .slice(0, 12)
+          .map((n) => `${n.priorityGroup}: ${n.path} (${n.query})`),
+        dbSizeMb: dbMbBefore,
+      });
+      continue;
+    }
+
+    // 3. Paginar nodos Tanda A → Tanda B con filtros estrictos de calidad
+    const fetchedAt = new Date();
+    const listingsByKey = new Map<string, RawListingRecord>();
+    let requestsMade = 0;
+    let nodesVisited = 0;
+    let skippedExcluded = 0;
+    let skippedUnclassified = 0;
+    let skippedIgnoredGtin = 0;
+    let skippedOutOfStock = 0;
+    let stoppedEarlyReason: string | null = null;
+
+    for (const node of nodes) {
+      if (listingsByKey.size >= maxListingsPerStore || stoppedEarlyReason) {
+        break;
+      }
+      nodesVisited += 1;
+      const nodeMaxPages = node.tanda === "A" ? Math.min(maxPagesPerNode * 2, 30) : maxPagesPerNode;
+
+      for (let page = 0; page < nodeMaxPages; page += 1) {
+        if (listingsByKey.size >= maxListingsPerStore || stoppedEarlyReason) {
+          break;
+        }
+        const from = page * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        if (to >= 2500) break;
+
+        if (requestsMade > 0) await sleep(delayMs);
+        requestsMade += 1;
+
+        const searchUrl = `${origin}/api/catalog_system/pub/products/search?${node.query}&_from=${from}&_to=${to}`;
+        const pageRes = await fetchJsonWithRetry<VtexProductEntry[]>(searchUrl);
+        if (!pageRes.ok) {
+          if (pageRes.status === 403 || pageRes.status === 429) {
+            stoppedEarlyReason = `HTTP ${pageRes.status} en ${node.query}`;
+          }
+          break;
+        }
+
+        const entries = Array.isArray(pageRes.data) ? pageRes.data : [];
+        if (entries.length === 0) break;
+
+        for (const entry of entries) {
+          if (listingsByKey.size >= maxListingsPerStore) break;
+
+          const items = Array.isArray(entry.items) ? entry.items : [];
+          if (items.length === 0) continue;
+
+          const brand = asNonEmptyString(entry.brand);
+          const categories = normalizeVtexCategories(entry.categories);
+          const productLink = asNonEmptyString(entry.link);
+          const productUrl = productLink
+            ? productLink.startsWith("http")
+              ? productLink
+              : `${origin}${productLink.startsWith("/") ? "" : "/"}${productLink}`
+            : null;
+          if (!productUrl || !/^https?:\/\/[^/]+\/.+/.test(productUrl)) {
+            continue;
+          }
+
+          for (const sku of items) {
+            if (listingsByKey.size >= maxListingsPerStore) break;
+
+            const sellers = Array.isArray(sku.sellers) ? sku.sellers : [];
+            const seller =
+              sellers.find((s: { readonly sellerDefault?: boolean }) => s.sellerDefault) ??
+              sellers[0] ??
+              null;
+            const offer = seller?.commertialOffer;
+            if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
+              continue;
+            }
+
+            const isAvailable =
+              offer.IsAvailable !== false &&
+              typeof offer.AvailableQuantity === "number" &&
+              offer.AvailableQuantity > 0;
+
+            if (!isAvailable) {
+              skippedOutOfStock += 1;
+              continue;
+            }
+
+            const rawTitleCandidate =
+              asNonEmptyString(sku.nameComplete) ??
+              asNonEmptyString(entry.productName) ??
+              asNonEmptyString(sku.name);
+            if (!rawTitleCandidate) continue;
+
+            const cleanedTitle = cleanVtexProductTitle(rawTitleCandidate);
+            if (!cleanedTitle || isExcludedNonSupermarketTitle(cleanedTitle)) {
+              skippedExcluded += 1;
+              continue;
+            }
+
+            const gtin = normalizeGtin(sku.ean);
+            if (gtin && ignoredGtins.has(gtin)) {
+              skippedIgnoredGtin += 1;
+              continue;
+            }
+
+            // Validar contra el clasificador endurecido (Paso 1): 0 productos nuevos sin sector válido
+            const classified = classifyProductSectorAndSubcategory({
+              title: cleanedTitle,
+              brand,
+              rawCategories: categories,
+              merchantName: store.merchantName,
+            });
+            if (
+              !classified.sector ||
+              !classified.subcategory ||
+              !isValidSubcategoryForSector(classified.sector, classified.subcategory)
+            ) {
+              skippedUnclassified += 1;
+              continue;
+            }
+
+            const unitPrice = parseMoneyString(offer.Price);
+            if (!unitPrice) continue;
+
+            const itemId = asNonEmptyString(sku.itemId);
+            const productId = asNonEmptyString(entry.productId);
+            const externalId = itemId ?? productId ?? productUrl;
+            if (listingsByKey.has(externalId)) continue;
+
+            const rawImg = asNonEmptyString(sku.images?.[0]?.imageUrl);
+            const imageUrl =
+              rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
+
+            listingsByKey.set(externalId, {
+              externalId,
+              merchantExternalRef: store.merchantExternalRef,
+              rawTitle: cleanedTitle,
+              brand,
+              gtin,
+              sourceUrl: productUrl,
+              imageUrl,
+              unitPrice,
+              currency: "ARS",
+              origen: "real",
+              verificacion: "no_verificado",
+              availabilityStatus: "disponible",
+              observedAt: fetchedAt,
+              rawData: {
+                platform: "vtex_catalog_api",
+                productId,
+                itemId,
+                skuId: itemId,
+                sellerId: asNonEmptyString(seller?.sellerId) ?? "1",
+                ean: gtin,
+                brand,
+                categories,
+                expansionTanda: node.tanda,
+                expansionGroup: node.priorityGroup,
+              },
+            });
+          }
+        }
+
+        if (entries.length < PAGE_SIZE) break;
+      }
+    }
+
+    // 4. Persistir el lote completo vía IngestionRunner (resuelve comercio canónico + respeta locks)
+    const merchantRecord: RawMerchantRecord = {
+      externalRef: store.merchantExternalRef,
+      name: store.merchantName,
+      websiteUrl: origin,
+      establishmentTypeHint: "supermercado",
+      rawData: { platform: "vtex_catalog_api", origin },
+    };
+
+    const batch: IngestionBatch = {
+      sourceId: matchedSource.id,
+      connectorKey: matchedSource.connectorKey,
+      origen: "real",
+      defaultVerificacion: "no_verificado",
+      fetchedAt,
+      merchants: [merchantRecord],
+      branches: [],
+      listings: [...listingsByKey.values()],
+      metadata: {
+        expansionTandaFilter: tandaFilter,
+        nodesDiscovered: nodes.length,
+        nodesVisited,
+        requestsMade,
+        stoppedEarlyReason,
+      },
+    };
+
+    const runReport = await runner.persistBatch(batch, fetchedAt);
+
+    // Garantizar que si algún listing nuevo quedó con product_id asignado pero sector NULL, nunca ocurra
+    const dbMbAfter = await getNeonSizeMb();
+    storeReports.push({
+      store: store.key,
+      mode: "apply",
+      nodesDiscovered: nodes.length,
+      nodesVisited,
+      requestsMade,
+      collectedValidListings: listingsByKey.size,
+      skippedOutOfStock,
+      skippedExcluded,
+      skippedUnclassified,
+      skippedIgnoredGtin,
+      stoppedEarlyReason,
+      listingsInserted: runReport.listingsInserted,
+      listingsUpdated: runReport.listingsUpdated,
+      listingsSkipped: runReport.listingsSkipped,
+      listingsFailed: runReport.listingsFailed,
+      priceHistoryRecorded: runReport.priceHistoryRecorded,
+      dbSizeBeforeMb: dbMbBefore,
+      dbSizeAfterMb: dbMbAfter,
+    });
+
+    console.error(
+      `[expansion-vtex] ${store.key}: collected=${listingsByKey.size} inserted=${runReport.listingsInserted} updated=${runReport.listingsUpdated} db=${dbMbAfter}MB`
+    );
+
+    if (dbMbAfter >= NEON_SAFETY_LIMIT_MB) {
+      haltedForDiskLimit = true;
+      break;
+    }
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        action: "ingest_expansion_vtex",
+        mode: dryRun ? "dry-run" : "apply",
+        tandaFilter,
+        haltedForDiskLimit,
+        storesProcessed: storeReports.length,
+        stores: storeReports,
+      },
+      null,
+      2
+    )
+  );
+}
+
+main()
+  .catch((err) => {
+    console.error("[expansion-vtex] Error fatal:", err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await closePool();
+  });

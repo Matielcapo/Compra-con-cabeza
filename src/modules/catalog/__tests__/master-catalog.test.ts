@@ -16,6 +16,11 @@ import {
   planListingPersistenceAction,
   resolveIngestionRunMode,
 } from "../../ingestion/runner";
+import {
+  cleanVtexProductTitle,
+  discoverVtexExpansionNodes,
+  isExcludedNonSupermarketVtexNode,
+} from "../../ingestion/vtex-expansion";
 import { formatEstablishmentType, formatStoreName } from "../../../components/formatters";
 
 const SAMPLE_UUID_1 = "11111111-1111-4111-8111-111111111111";
@@ -354,4 +359,51 @@ test("ingestion runner: resuelve comercio canónico entre fuentes VTEX (Sitemap 
   // Verificación de unicidad de nombres de comercios mostrados en facetas
   const displayNames = existing.map((m) => formatStoreName(m.name));
   assert.equal(new Set(displayNames).size, displayNames.length);
+});
+
+test("vtex-expansion: limpia títulos dobles, excluye categorías no-supermercado y prioriza Tanda A antes de Tanda B", () => {
+  assert.equal(
+    cleanVtexProductTitle("Gaseosa Coca Cola 2.25 L Gaseosa Coca Cola 2.25 L."),
+    "Gaseosa Coca Cola 2.25 L"
+  );
+  assert.equal(
+    cleanVtexProductTitle("Atún\u00a0en  Aceite   170 g."),
+    "Atún en Aceite 170 g"
+  );
+
+  assert.equal(isExcludedNonSupermarketVtexNode("Electrodomésticos > Heladeras"), true);
+  assert.equal(isExcludedNonSupermarketVtexNode("Tecnología > Celulares"), true);
+  assert.equal(isExcludedNonSupermarketVtexNode("Lácteos > Huevos"), false);
+
+  const nodes = discoverVtexExpansionNodes([
+    {
+      id: 1,
+      name: "Electrodomésticos",
+      children: [{ id: 11, name: "Heladeras" }],
+    },
+    {
+      id: 2,
+      name: "Almacén",
+      children: [
+        { id: 21, name: "Aceites" },
+        { id: 22, name: "Café" },
+      ],
+    },
+    {
+      id: 3,
+      name: "Lácteos",
+      children: [{ id: 31, name: "Huevos" }],
+    },
+  ]);
+
+  assert.equal(nodes.some((n) => n.id === 11), false);
+  assert.equal(nodes[0]?.id, 31); // Huevos (Tanda A rank 1)
+  assert.equal(nodes[0]?.query, "fq=C:/3/31/");
+  assert.equal(nodes[0]?.tanda, "A");
+  assert.equal(nodes[1]?.id, 22); // Café (Tanda A rank 2)
+  assert.equal(nodes[1]?.query, "fq=C:/2/22/");
+  assert.equal(nodes[1]?.tanda, "A");
+  assert.equal(nodes[2]?.id, 21); // Aceites (Tanda B)
+  assert.equal(nodes[2]?.query, "fq=C:/2/21/");
+  assert.equal(nodes[2]?.tanda, "B");
 });
