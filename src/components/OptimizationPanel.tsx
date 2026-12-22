@@ -391,7 +391,7 @@ function StoreWinnerCard({
                 </span>
               </div>
 
-              {m.nearbyAlternatives && m.nearbyAlternatives.length > 0 && (
+              {m.nearbyAlternatives && m.nearbyAlternatives.length > 0 ? (
                 <details className="opt-nearby-details">
                   <summary className="opt-nearby-summary">
                     Ver alternativa cercana ({m.nearbyAlternatives.length})
@@ -447,7 +447,11 @@ function StoreWinnerCard({
                     })}
                   </div>
                 </details>
-              )}
+              ) : m.nearbyAlternatives ? (
+                <div className="muted-note" style={{ fontSize: "0.78rem" }}>
+                  Sin alternativa equivalente en este comercio
+                </div>
+              ) : null}
             </div>
           ))}
         </div>

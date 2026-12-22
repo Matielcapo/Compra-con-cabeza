@@ -50,7 +50,9 @@ import {
   type StoreListingForSubstitution,
 } from "./substitutions";
 import {
-  findNearbyAlternativesForMissingLine,
+  prefilterNearbyAlternativesStage1,
+  resolveHybridNearbyAlternatives,
+  type HybridBatchLineInput,
   type NearbyCandidatePoolItem,
 } from "./nearby-alternatives";
 import {
@@ -65,7 +67,8 @@ import {
   type OptimizerRequestedLine,
 } from "./types";
 
-export type OptimizerDbExecutor = Pick<Database, "select">;
+export type OptimizerDbExecutor = Pick<Database, "select"> &
+  Partial<Pick<Database, "execute">>;
 
 interface LoadedListingRow {
   readonly listingId: string;
@@ -1256,6 +1259,7 @@ export async function optimizeShoppingList(
       }
     >();
 
+    const medianPriceByProductId = new Map<string, number>();
     if (missingProductIds.length > 0) {
       const pRows = await executor
         .select({
@@ -1277,6 +1281,28 @@ export async function optimizeShoppingList(
           quantity: p.quantity,
         });
       }
+
+      if (executor.execute) {
+        const medRes = await executor.execute(sql`
+          SELECT
+            l.product_id::text AS pid,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY l.unit_price::numeric)::double precision AS med_price
+          FROM listings l
+          INNER JOIN merchants m ON m.id = l.merchant_id AND m.is_active = true
+          WHERE l.product_id = ANY(ARRAY[${sql.join(missingProductIds.map((id) => sql`${id}::uuid`), sql`, `)}])
+            AND l.origen = ${appliedOrigin}
+            AND l.is_active = true
+            AND l.availability_status = 'disponible'
+            AND l.mapping_status <> 'ignorado'
+            AND l.unit_price > 0
+          GROUP BY l.product_id
+        `);
+        for (const row of (medRes.rows ?? []) as Array<{ pid?: unknown; med_price?: unknown }>) {
+          if (typeof row.pid === "string" && typeof row.med_price === "number" && row.med_price > 0) {
+            medianPriceByProductId.set(row.pid, row.med_price);
+          }
+        }
+      }
     }
 
     const missingLineRefProducts = new Map<
@@ -1288,9 +1314,11 @@ export async function optimizeShoppingList(
         readonly presentationUnit: string | null;
         readonly quantity: string | null;
         readonly productId: string | null;
+        readonly referenceMedianPrice: number | null;
       }
     >();
     const neededSectors = new Set<string>();
+    const neededSubcategories = new Set<string>();
     for (const line of input.items) {
       const pid = line.productId ?? referenceProductByLineId.get(line.lineId)?.id ?? null;
       const meta = pid ? prodSectorById.get(pid) : undefined;
@@ -1310,8 +1338,10 @@ export async function optimizeShoppingList(
         presentationUnit: meta?.presentationUnit ?? null,
         quantity: meta?.quantity ?? null,
         productId: pid,
+        referenceMedianPrice: pid ? (medianPriceByProductId.get(pid) ?? null) : null,
       });
       if (resolvedSector) neededSectors.add(resolvedSector);
+      if (resolvedSub) neededSubcategories.add(resolvedSub);
     }
 
     const enrichMerchantIds = [...storesToEnrich];
@@ -1320,7 +1350,8 @@ export async function optimizeShoppingList(
       eq(listings.isActive, true),
       eq(listings.availabilityStatus, "disponible"),
       sql`${listings.mappingStatus} <> 'ignorado'`,
-      sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
+      sql`${products.id} IS NOT NULL`,
+      sql`${products.catalogStatus} <> 'ignorado'`,
       inArray(listings.merchantId, enrichMerchantIds),
       sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`,
       sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
@@ -1328,13 +1359,10 @@ export async function optimizeShoppingList(
         sql`, `
       )}]::text[])`,
     ];
-    if (neededSectors.size > 0) {
-      nearbyConds.push(
-        or(
-          inArray(products.sectorSlug, [...neededSectors]),
-          sql`${listings.productId} IS NULL`
-        )!
-      );
+    if (neededSubcategories.size > 0) {
+      nearbyConds.push(inArray(products.subcategorySlug, [...neededSubcategories]));
+    } else if (neededSectors.size > 0) {
+      nearbyConds.push(inArray(products.sectorSlug, [...neededSectors]));
     }
 
     const rawNearbyRows = await executor
@@ -1365,6 +1393,9 @@ export async function optimizeShoppingList(
     const poolByMerchant = new Map<string, NearbyCandidatePoolItem[]>();
     for (const r of rawNearbyRows) {
       const mUrl = extractStoreOriginUrl(r.merchantWebsiteUrl);
+      const rawFlags = Array.isArray(r.rawData?.qualityFlags)
+        ? (r.rawData!.qualityFlags as unknown[]).filter((f): f is string => typeof f === "string")
+        : [];
       const item: NearbyCandidatePoolItem = {
         listingId: r.listingId,
         merchantId: r.merchantId,
@@ -1389,43 +1420,57 @@ export async function optimizeShoppingList(
               : null,
           quantity: 1,
         }),
+        qualityFlags: rawFlags,
       };
       const arr = poolByMerchant.get(r.merchantId) ?? [];
       arr.push(item);
       poolByMerchant.set(r.merchantId, arr);
     }
 
-    const enrichStoreOption = (opt: EvaluatedStoreOption): EvaluatedStoreOption => {
+    const enrichStoreOption = async (
+      opt: EvaluatedStoreOption
+    ): Promise<EvaluatedStoreOption> => {
       if (!storesToEnrich.has(opt.merchantId) || opt.missingLines.length === 0) {
         return opt;
       }
       const pool = poolByMerchant.get(opt.merchantId) ?? [];
-      if (pool.length === 0) return opt;
-      const enrichedMissing = opt.missingLines.map((m) => {
+      const batchInputs: HybridBatchLineInput[] = opt.missingLines.map((m) => {
         const ref = missingLineRefProducts.get(m.lineId);
-        const suggestions = findNearbyAlternativesForMissingLine({
-          target: {
-            query: m.requestedQuery,
-            brand: ref?.brand ?? null,
-            sectorSlug: ref?.sectorSlug ?? null,
-            subcategorySlug: ref?.subcategorySlug ?? null,
-            presentationUnit: ref?.presentationUnit ?? null,
-            quantity: ref?.quantity ?? null,
-            productId: ref?.productId ?? null,
-          },
+        const target = {
+          query: m.requestedQuery,
+          brand: ref?.brand ?? null,
+          sectorSlug: ref?.sectorSlug ?? null,
+          subcategorySlug: ref?.subcategorySlug ?? null,
+          presentationUnit: ref?.presentationUnit ?? null,
+          quantity: ref?.quantity ?? null,
+          productId: ref?.productId ?? null,
+          referenceMedianPrice: ref?.referenceMedianPrice ?? null,
+        };
+        const shortlisted = prefilterNearbyAlternativesStage1({
+          target,
           storeCandidates: pool,
-          maxResults: 3,
+          topLimit: 10,
         });
-        return suggestions.length > 0
-          ? { ...m, nearbyAlternatives: suggestions }
-          : m;
+        return { lineId: m.lineId, target, shortlisted };
       });
+
+      const judged = await resolveHybridNearbyAlternatives(batchInputs, {
+        dbExecutor: executor.execute
+          ? { execute: executor.execute.bind(executor) }
+          : undefined,
+        maxResults: 3,
+      });
+
+      const enrichedMissing = opt.missingLines.map((m) => ({
+        ...m,
+        nearbyAlternatives: judged.suggestionsByLineId.get(m.lineId) ?? [],
+      }));
       return { ...opt, missingLines: enrichedMissing };
     };
 
     const enrichedById = new Map<string, EvaluatedStoreOption>();
     for (let idx = 0; idx < sortedStores.length; idx += 1) {
-      const updated = enrichStoreOption(sortedStores[idx]);
+      const updated = await enrichStoreOption(sortedStores[idx]);
       sortedStores[idx] = updated;
       enrichedById.set(updated.merchantId, updated);
     }
