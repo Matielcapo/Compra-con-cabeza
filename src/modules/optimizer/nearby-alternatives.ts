@@ -719,6 +719,29 @@ function sortByLowestComparableUnitPrice(
 }
 
 /**
+ * Deduplica la lista final ya ordenada por menor precio por
+ * `(título normalizado, marca normalizada, dimensión normalizada)` conservando siempre la más barata.
+ */
+function deduplicateFinalShortlisted(
+  sortedItems: readonly Stage1ShortlistedCandidate[]
+): Stage1ShortlistedCandidate[] {
+  const seen = new Set<string>();
+  const out: Stage1ShortlistedCandidate[] = [];
+  for (const item of sortedItems) {
+    const titleKey = normalizeDedupTitle(item.candidate.rawTitle);
+    const brandKey = normalizeBrandSimple(item.candidate.brand);
+    const dimKey = item.candDim
+      ? `${item.candDim.dim}:${Math.round(item.candDim.baseValue)}`
+      : "";
+    const dedupKey = `${titleKey}|${brandKey}|${dimKey}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    out.push(item);
+  }
+  return out;
+}
+
+/**
  * Helper síncrono (Etapa 1 + Fallback determinístico de sabor) para compatibilidad y tests directos.
  */
 export function findNearbyAlternativesForMissingLine(params: {
@@ -734,7 +757,7 @@ export function findNearbyAlternativesForMissingLine(params: {
   });
   if (stage1.length === 0) return [];
   const filtered = filterStage1FallbackWithFlavor(params.target.query, stage1);
-  return sortByLowestComparableUnitPrice(filtered)
+  return deduplicateFinalShortlisted(sortByLowestComparableUnitPrice(filtered))
     .slice(0, maxResults)
     .map((s) => toSuggestion(s));
 }
@@ -778,7 +801,8 @@ Reglas estrictas:
 2. Exigí MISMO TIPO DE PRODUCTO (ej. flan = flan, NO postre ni gelatina; jamón cocido feteado = jamón cocido feteado, NO paté ni jamón crudo ni paleta; sal fina = sal fina, NO sal gruesa).
 3. Exigí MISMO FORMATO / ESTADO (ej. jugo en polvo = jugo en polvo, NUNCA líquido/botella; feteado = feteado, NUNCA pieza entera ni pasta).
 4. Exigí MISMO SABOR O VARIANTE cuando el producto original lo especifica (ej. multifruta = multifruta, NUNCA naranja ni arándanos; vainilla = vainilla, NUNCA dulce de leche ni chocolate; respetar sin tacc, zero/light, descremada, sin sal).
-5. Si ningún candidato es un sustituto fiel de góndola, devolvé equivalent_ids: [].
+5. Penalizá o descartá variantes "ahumado" / "horneado ahumado" frente a equivalentes "natural" / estándar cuando el comercio sí ofrece opciones sin ahumar, y entre alternativas válidas dentro del rango ±35% priorizá menor precio por unidad ($/kg, $/L, $/u).
+6. Si ningún candidato es un sustituto fiel de góndola, devolvé equivalent_ids: [].
 
 Respondé ÚNICAMENTE JSON válido con este formato exacto:
 {
@@ -1106,7 +1130,9 @@ export async function resolveHybridNearbyAlternatives(
       }
     }
 
-    const sorted = sortByLowestComparableUnitPrice(approvedItems)
+    const sorted = deduplicateFinalShortlisted(
+      sortByLowestComparableUnitPrice(approvedItems)
+    )
       .slice(0, maxResults)
       .map((s) => toSuggestion(s));
     suggestionsByLineId.set(line.lineId, sorted);

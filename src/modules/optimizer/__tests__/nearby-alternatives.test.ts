@@ -411,4 +411,47 @@ describe("Nearby Alternatives Híbrido (Etapa 1 + Groq Judge + Fallback + Badges
       "l-arcor"
     );
   });
+
+  it("7) deduplica alternativas finales por (título normalizado, marca, tamaño) conservando la de menor precio", () => {
+    const res = findNearbyAlternativesForMissingLine({
+      target: {
+        query: "Sal Fina Celusal 500 g",
+        brand: "Celusal",
+        sectorSlug: "aceites-y-condimentos",
+        subcategorySlug: "especias-y-condimentos",
+        presentationUnit: "g",
+        quantity: "500",
+        productId: "p-celusal-500",
+        referenceMedianPrice: 1800,
+      },
+      storeCandidates: [
+        makeCand({
+          listingId: "l-da-caro",
+          productId: "p-da-caro",
+          rawTitle: "Sal Fina Dos Anclas 500 Gr",
+          brand: "Dos Anclas",
+          sectorSlug: "aceites-y-condimentos",
+          subcategorySlug: "especias-y-condimentos",
+          presentationUnit: "g",
+          quantity: "500",
+          unitPrice: "1900.00",
+        }),
+        makeCand({
+          listingId: "l-da-barato",
+          productId: "p-da-barato",
+          rawTitle: "Sal Fina Dos Anclas 500 Gr",
+          brand: "Dos Anclas",
+          sectorSlug: "aceites-y-condimentos",
+          subcategorySlug: "especias-y-condimentos",
+          presentationUnit: "g",
+          quantity: "500",
+          unitPrice: "1700.00",
+        }),
+      ],
+    });
+
+    assert.equal(res.length, 1);
+    assert.equal(res[0].listingId, "l-da-barato");
+    assert.equal(res[0].unitPrice, 1700);
+  });
 });

@@ -1,6 +1,6 @@
 import "dotenv/config";
 
-import { closePool, db } from "@/modules/db";
+import { closePool, db, queryRaw } from "@/modules/db";
 import {
   DEFAULT_STALE_THRESHOLD_HOURS,
   flagQualityOutliers,
@@ -33,11 +33,13 @@ function parseArgs(argv: readonly string[]): {
   readonly dryRun: boolean;
   readonly skipIngestion: boolean;
   readonly staleHours: number;
+  readonly maxDbMb: number;
   readonly runMode?: "price_only" | "new_as_pending";
 } {
   let dryRun = false;
   let skipIngestion = false;
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
+  let maxDbMb = 360;
   let runMode: "price_only" | "new_as_pending" | undefined;
 
   for (const arg of argv) {
@@ -54,15 +56,29 @@ function parseArgs(argv: readonly string[]): {
       if (Number.isFinite(parsed) && parsed > 0) {
         staleHours = parsed;
       }
+    } else if (arg.startsWith("--max-db-mb=")) {
+      const parsed = Number(arg.slice("--max-db-mb=".length));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        maxDbMb = parsed;
+      }
     }
   }
 
-  return { dryRun, skipIngestion, staleHours, runMode };
+  return { dryRun, skipIngestion, staleHours, maxDbMb, runMode };
 }
 
 async function main(): Promise<void> {
   const startedAt = new Date();
   const args = parseArgs(process.argv.slice(2));
+  const dbSizeRes = await queryRaw<{ mb: string }>(
+    "SELECT round(pg_database_size(current_database()) / 1048576.0, 2)::text AS mb"
+  );
+  const currentDbMb = Number(dbSizeRes.rows[0]?.mb ?? "0");
+  if (!args.dryRun && currentDbMb >= args.maxDbMb) {
+    throw new Error(
+      `[sync:daily] Freno de storage Neon activado: ${currentDbMb} MB >= ${args.maxDbMb} MB.`
+    );
+  }
   const connectorRegistry = createDefaultConnectorRegistry();
   const sourceRegistry = new DbSourceRegistry(db, connectorRegistry);
 
