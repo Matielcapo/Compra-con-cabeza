@@ -2528,7 +2528,7 @@ summary:focus-visible,
   align-items: center;
   gap: 0.45rem;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .opt-inline-drawer {
@@ -2665,5 +2665,19 @@ summary:focus-visible,
   .opt-summary-right {
     text-align: left;
     width: 100%;
+  }
+
+  .opt-missing-card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .opt-missing-actions {
+    width: 100%;
+  }
+
+  .opt-missing-actions .btn {
+    flex: 1 1 100%;
+    justify-content: center;
   }
 }
