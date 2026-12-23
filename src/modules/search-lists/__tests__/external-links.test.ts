@@ -12,9 +12,13 @@ import {
   buildCopyShoppingListText,
   buildGoogleMapsBranchUrl,
   buildVerifiedCartAddUrl,
+  buildVtexMultiSkuCart,
   extractProductUrl,
   extractStoreOriginUrl,
+  getVtexCartHostConfig,
+  resolveVtexCartItemParams,
   sanitizeExternalUrl,
+  VTEX_CART_ALLOWLIST,
 } from "../external-links";
 import {
   computeComparableUnitPrice,
@@ -142,7 +146,7 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
         externalId: "00021721",
         quantity: 2,
       }),
-      "https://diaonline.supermercadosdia.com.ar/checkout/cart/add?sku=21721&qty=2&seller=1&sc=1"
+      "https://diaonline.supermercadosdia.com.ar/checkout/cart/add?sku=21721&qty=2&seller=1&redirect=true&sc=1"
     );
     assert.equal(
       buildVerifiedCartAddUrl({
@@ -150,7 +154,7 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
         externalId: "00000438",
         quantity: 1,
       }),
-      "https://www.masonline.com.ar/checkout/cart/add?sku=438&qty=1&seller=1&sc=1"
+      "https://www.masonline.com.ar/checkout/cart/add?sku=438&qty=1&seller=1&redirect=true&sc=1"
     );
     assert.equal(
       buildVerifiedCartAddUrl({
@@ -158,7 +162,7 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
         externalId: "00152237",
         quantity: 3,
       }),
-      "https://www.thefoodmarket.com.ar/checkout/cart/add?sku=152237&qty=3&seller=1&sc=1"
+      "https://www.thefoodmarket.com.ar/checkout/cart/add?sku=152237&qty=3&seller=1&redirect=true&sc=1"
     );
     assert.equal(
       buildVerifiedCartAddUrl({
@@ -176,15 +180,22 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
       }),
       "https://kiosco.ar/?add-to-cart=4969&quantity=2"
     );
-    // Jumbo, Dietética Mari y SEPA NO deben generar add-to-cart (usan Comprar ↗ a la página)
-    assert.equal(
-      buildVerifiedCartAddUrl({
-        merchantUrl: "https://www.jumbo.com.ar",
-        externalId: "320491",
-        quantity: 1,
-      }),
-      null
-    );
+    // Jumbo, Disco, Vea, Dietética Mari y SEPA NO deben generar add-to-cart (usan Comprar ↗ a la página)
+    for (const blocked of [
+      "https://www.jumbo.com.ar",
+      "https://www.disco.com.ar",
+      "https://www.vea.com.ar",
+      "https://www.makro.com.ar",
+    ]) {
+      assert.equal(
+        buildVerifiedCartAddUrl({
+          merchantUrl: blocked,
+          externalId: "320491",
+          quantity: 1,
+        }),
+        null
+      );
+    }
     assert.equal(
       buildVerifiedCartAddUrl({
         merchantUrl: "https://dieteticamari.com",
@@ -193,14 +204,84 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
       }),
       null
     );
+  });
+
+  it("buildVtexMultiSkuCart soporta 11 directos + 2 requiresLogin, fallback de SKU, rechaza SKUs no numéricos y bloquea Jumbo/Disco/Vea", () => {
+    // Allowlist exacta: 11 directos + 2 con login = 13
+    const entries = Object.entries(VTEX_CART_ALLOWLIST);
+    assert.equal(entries.length, 13);
+    assert.equal(entries.filter(([, c]) => c.mode === "vtex_direct").length, 11);
+    assert.equal(entries.filter(([, c]) => c.mode === "vtex_requires_login").length, 2);
+
+    // Multi-SKU con 2+ ítems, qty > 1 y fallback rawData.itemId -> rawData.skuId -> externalId
+    const multi = buildVtexMultiSkuCart("https://www.masonline.com.ar", [
+      { rawData: { itemId: "0013420", seller: "1", sc: "1" }, externalId: "999999", quantity: 3 },
+      { rawData: { skuId: "445566", sellerId: "2" }, externalId: "bad-id", quantity: 2 },
+      { externalId: "007890", quantity: 1 },
+      // Inválidos que deben omitirse sin romper el carrito
+      { externalId: "wc:18401", quantity: 1 },
+      { externalId: "TN1589", quantity: 1 },
+      { externalId: "96618#0", quantity: 1 },
+      { externalId: "sku:12345", quantity: 1 },
+      { externalId: "https://www.masonline.com.ar/prod/p", quantity: 1 },
+    ]);
+    assert.equal(multi.supported, true);
+    assert.equal(multi.mode, "vtex_direct");
+    assert.equal(multi.requiresLogin, false);
+    assert.equal(multi.includedCount, 3);
+    assert.equal(multi.omittedCount, 5);
     assert.equal(
-      buildVerifiedCartAddUrl({
-        merchantUrl: "https://www.makro.com.ar",
-        externalId: "12345",
-        quantity: 1,
-      }),
-      null
+      multi.cartUrl,
+      "https://www.masonline.com.ar/checkout/cart/add?sku=13420&qty=3&seller=1&sku=445566&qty=2&seller=2&sku=7890&qty=1&seller=1&redirect=true&sc=1"
     );
+
+    // Carrefour y DIA marcan requiresLogin = true y matchean con o sin www.
+    const carrefour = buildVtexMultiSkuCart("https://carrefour.com.ar", [
+      { externalId: "71312", quantity: 2 },
+    ]);
+    assert.equal(carrefour.supported, true);
+    assert.equal(carrefour.mode, "vtex_requires_login");
+    assert.equal(carrefour.requiresLogin, true);
+    assert.equal(
+      carrefour.cartUrl,
+      "https://carrefour.com.ar/checkout/cart/add?sku=71312&qty=2&seller=1&redirect=true&sc=1"
+    );
+    assert.equal(
+      getVtexCartHostConfig("https://diaonline.supermercadosdia.com.ar")?.requiresLogin,
+      true
+    );
+
+    // Jumbo, Disco, Vea y tiendas no-VTEX bloqueadas para /checkout/cart/add
+    for (const blocked of [
+      "https://www.jumbo.com.ar",
+      "https://www.disco.com.ar",
+      "https://www.vea.com.ar",
+      "https://kiosco.ar",
+      "https://companiadegolosinas.com",
+      "https://dieteticamari.com",
+      "https://www.timoteopetshop.com.ar",
+    ]) {
+      const res = buildVtexMultiSkuCart(blocked, [{ externalId: "12345", quantity: 1 }]);
+      assert.equal(res.supported, false);
+      assert.equal(res.cartUrl, null);
+    }
+
+    // Rechazo estricto de SKUs no numéricos en resolveVtexCartItemParams
+    for (const bad of ["wc:18401", "TN1589", "96618#0", "sku:55", "https://x.com/p", "0", ""]) {
+      assert.equal(resolveVtexCartItemParams({ externalId: bad }), null);
+    }
+
+    // Partición automática en tandas si supera maxUrlLength
+    const batched = buildVtexMultiSkuCart(
+      "https://www.cordiez.com.ar",
+      Array.from({ length: 10 }, (_, i) => ({ externalId: String(10000 + i), quantity: 1 })),
+      180
+    );
+    assert.ok(batched.cartUrls.length >= 2);
+    assert.equal(batched.includedCount, 10);
+    for (const u of batched.cartUrls) {
+      assert.ok(u.endsWith("&redirect=true&sc=1"));
+    }
   });
 
   it("unidades: multiplica packs tipo '150ml 12u', respeta '1/2 KG', '10U' e ignora códigos modelo '91LT-32DA'", () => {

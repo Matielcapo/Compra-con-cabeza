@@ -1,3 +1,4 @@
+import { getVtexCartHostConfig } from "@/modules/search-lists/external-links";
 import type { DeclarativeStoreDefinition } from "./store-probe";
 
 /**
@@ -19,7 +20,8 @@ export const DECLARATIVE_ONLINE_STORES: readonly DeclarativeStoreDefinition[] = 
     prioritizeDailyGrocery: true,
     delayMs: 700,
     maxUrlsPerRun: 300,
-    verifiedAddToCart: "vtex",
+    verifiedAddToCart:
+      getVtexCartHostConfig("https://diaonline.supermercadosdia.com.ar")?.mode ?? null,
   },
   {
     key: "jumbo-ar",
@@ -49,7 +51,8 @@ export const DECLARATIVE_ONLINE_STORES: readonly DeclarativeStoreDefinition[] = 
     prioritizeDailyGrocery: true,
     delayMs: 700,
     maxUrlsPerRun: 300,
-    verifiedAddToCart: "vtex",
+    verifiedAddToCart:
+      getVtexCartHostConfig("https://www.masonline.com.ar")?.mode ?? null,
   },
   {
     key: "the-food-market",
@@ -64,7 +67,8 @@ export const DECLARATIVE_ONLINE_STORES: readonly DeclarativeStoreDefinition[] = 
     prioritizeDailyGrocery: true,
     delayMs: 700,
     maxUrlsPerRun: 300,
-    verifiedAddToCart: "vtex",
+    verifiedAddToCart:
+      getVtexCartHostConfig("https://www.thefoodmarket.com.ar")?.mode ?? null,
   },
   {
     key: "disco-ar",

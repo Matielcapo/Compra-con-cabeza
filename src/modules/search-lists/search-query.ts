@@ -882,6 +882,7 @@ export async function searchListings(
             merchantUrl,
             sourceUrl: row.sourceUrl,
             externalId: row.externalId,
+            rawData: row.rawData,
             wcId:
               typeof row.rawData?.wcId === "number" ||
               typeof row.rawData?.wcId === "string"

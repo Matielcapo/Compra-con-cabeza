@@ -24,6 +24,7 @@ import {
   buildVerifiedCartAddUrl,
   extractProductUrl,
   extractStoreOriginUrl,
+  resolveVtexCartItemParams,
 } from "@/modules/search-lists/external-links";
 import { DEFAULT_EXCLUDED_QUALITY_FLAGS } from "@/modules/search-lists/group-products";
 import { computeComparableUnitPrice } from "@/modules/search-lists/unit-price";
@@ -54,6 +55,11 @@ export interface NearbyCandidatePoolItem {
   readonly availabilityStatus: string;
   readonly productUrl: string | null;
   readonly cartAddUrl: string | null;
+  readonly vtexCartItem?: {
+    readonly sku: string;
+    readonly seller: string;
+    readonly sc: string;
+  } | null;
   readonly qualityFlags?: readonly string[];
 }
 
@@ -1064,6 +1070,7 @@ function toSuggestion(item: Stage1ShortlistedCandidate): NearbyAlternativeSugges
     differenceLabel: item.differenceLabel,
     productUrl: item.candidate.productUrl,
     cartAddUrl: item.candidate.cartAddUrl,
+    vtexCartItem: item.candidate.vtexCartItem ?? null,
   };
 }
 
@@ -1331,6 +1338,7 @@ export async function findDbAlternativesForMerchant(
             merchantUrl: mUrl,
             sourceUrl: r.sourceUrl,
             externalId: r.externalId,
+            rawData: r.rawData,
             wcId:
               typeof r.rawData?.wcId === "string" || typeof r.rawData?.wcId === "number"
                 ? r.rawData.wcId
@@ -1455,12 +1463,23 @@ export async function findDbAlternativesForMerchant(
         merchantUrl: mUrl,
         sourceUrl: r.sourceUrl,
         externalId: r.externalId,
+        rawData: r.rawData,
         wcId:
           typeof r.rawData?.wcId === "string" || typeof r.rawData?.wcId === "number"
             ? r.rawData.wcId
             : null,
         quantity: 1,
       }),
+      vtexCartItem: (() => {
+        const resolved = resolveVtexCartItemParams({
+          externalId: r.externalId,
+          rawData: r.rawData,
+          quantity: 1,
+        });
+        return resolved
+          ? { sku: resolved.sku, seller: resolved.seller, sc: resolved.sc }
+          : null;
+      })(),
       qualityFlags: rawFlags,
     };
   };

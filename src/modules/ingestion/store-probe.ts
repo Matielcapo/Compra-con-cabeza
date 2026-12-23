@@ -76,7 +76,7 @@ export interface DeclarativeStoreDefinition {
   readonly maxUrlsPerRun?: number;
   readonly delayMs?: number;
   readonly prioritizeDailyGrocery?: boolean;
-  readonly verifiedAddToCart?: "vtex" | "woocommerce" | null;
+  readonly verifiedAddToCart?: "vtex" | "vtex_direct" | "vtex_requires_login" | "woocommerce" | null;
 }
 
 const PROBE_UA = "ComparadorPreciosAR/1.0 (open price aggregator; polite probe)";

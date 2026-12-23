@@ -16,6 +16,7 @@ import type {
 } from "@/modules/optimizer/types";
 import {
   buildCopyShoppingListText,
+  buildVtexMultiSkuCart,
   sanitizeExternalUrl,
 } from "@/modules/search-lists/external-links";
 
@@ -419,6 +420,50 @@ export function OptimizationPanel({
     ? sanitizeExternalUrl(selectedStore.merchantUrl)
     : null;
 
+  const selectedStoreCart = useMemo(() => {
+    if (!selectedStore || !adjusted) return null;
+    if (adjusted.activeReplacements.length > 0) {
+      return buildVtexMultiSkuCart(selectedStore.merchantUrl, [
+        ...selectedStore.coveredLines.map((cl) => ({
+          sku: cl.vtexCartItem?.sku ?? null,
+          seller: cl.vtexCartItem?.seller ?? null,
+          sc: cl.vtexCartItem?.sc ?? null,
+          quantity: cl.quantity,
+        })),
+        ...adjusted.activeReplacements.map((rep) => ({
+          sku: rep.alternative.vtexCartItem?.sku ?? null,
+          seller: rep.alternative.vtexCartItem?.seller ?? null,
+          sc: rep.alternative.vtexCartItem?.sc ?? null,
+          quantity: rep.quantity,
+        })),
+      ]);
+    }
+    const serverUrls = (selectedStore.cartUrls ?? [])
+      .map((u) => sanitizeExternalUrl(u))
+      .filter((u): u is string => u !== null);
+    const serverPrimary =
+      sanitizeExternalUrl(selectedStore.cartUrl) ?? serverUrls[0] ?? null;
+    if (!serverPrimary) return null;
+    return {
+      supported: true,
+      mode: selectedStore.cartMode ?? null,
+      requiresLogin: Boolean(selectedStore.requiresLogin),
+      cartUrl: serverPrimary,
+      cartUrls: serverUrls.length > 0 ? serverUrls : [serverPrimary],
+      includedCount: selectedStore.cartIncludedCount ?? selectedStore.coveredLinesCount,
+      omittedCount: selectedStore.missingCartItems ?? 0,
+    };
+  }, [selectedStore, adjusted]);
+
+  const safePrimaryCartUrl = selectedStoreCart
+    ? sanitizeExternalUrl(selectedStoreCart.cartUrl)
+    : null;
+  const safeCartBatchUrls = selectedStoreCart
+    ? selectedStoreCart.cartUrls
+        .map((u) => sanitizeExternalUrl(u))
+        .filter((u): u is string => u !== null)
+    : [];
+
   const selectedLatestObservedLine = selectedStore
     ? selectedStore.coveredLines.reduce<
         (typeof selectedStore.coveredLines)[number] | null
@@ -772,15 +817,31 @@ export function OptimizationPanel({
                       })}
                     </div>
                     <div className="opt-actions-row" style={{ marginTop: "0.45rem", justifyContent: "flex-end" }}>
-                      {selectedSafeMerchantUrl && (
+                      {safePrimaryCartUrl && selectedStoreCart ? (
                         <a
-                          href={selectedSafeMerchantUrl}
+                          href={safePrimaryCartUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn btn-sm btn-primary opt-buy-link"
                         >
-                          Ir a {formatStoreName(selectedStore.merchantName)} ↗
+                          {safeCartBatchUrls.length > 1
+                            ? `Cargar carrito en ${formatStoreName(selectedStore.merchantName)} (tanda 1/${safeCartBatchUrls.length})`
+                            : selectedStoreCart.includedCount < adjusted.totalLinesCount
+                              ? `Cargar carrito en ${formatStoreName(selectedStore.merchantName)} (${selectedStoreCart.includedCount} de ${adjusted.totalLinesCount})`
+                              : `Cargar carrito en ${formatStoreName(selectedStore.merchantName)}`}{" "}
+                          ↗
                         </a>
+                      ) : (
+                        selectedSafeMerchantUrl && (
+                          <a
+                            href={selectedSafeMerchantUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-sm btn-primary opt-buy-link"
+                          >
+                            Ir a {formatStoreName(selectedStore.merchantName)} ↗
+                          </a>
+                        )
                       )}
                       <button
                         type="button"
@@ -790,6 +851,38 @@ export function OptimizationPanel({
                         {copied ? "Lista copiada" : "Copiar lista"}
                       </button>
                     </div>
+                    {safePrimaryCartUrl && selectedStoreCart && (
+                      <div style={{ textAlign: "right", marginTop: "0.3rem" }}>
+                        {safeCartBatchUrls.length > 1 && (
+                          <div className="opt-actions-row" style={{ justifyContent: "flex-end", gap: "0.35rem", marginBottom: "0.2rem" }}>
+                            {safeCartBatchUrls.slice(1).map((batchUrl, bIdx) => (
+                              <a
+                                key={batchUrl}
+                                href={batchUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-link"
+                                style={{ fontSize: "0.78rem" }}
+                              >
+                                Tanda {bIdx + 2}/{safeCartBatchUrls.length} ↗
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                        {selectedStoreCart.requiresLogin && (
+                          <p className="muted-note" style={{ margin: 0, fontSize: "0.75rem" }}>
+                            Puede pedirte tu mail o iniciar sesión
+                          </p>
+                        )}
+                        {selectedStoreCart.omittedCount > 0 && (
+                          <p className="muted-note" style={{ margin: "0.15rem 0 0", fontSize: "0.74rem" }}>
+                            {selectedStoreCart.omittedCount === 1
+                              ? "1 producto sin carga directa (podés abrirlo abajo)."
+                              : `${selectedStoreCart.omittedCount} productos sin carga directa (podés abrirlos abajo).`}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -6,6 +6,7 @@ import type {
   ShippingCostType,
   VerificationStatus,
 } from "@/modules/db/schema/enums";
+import type { VtexCartMode } from "@/modules/search-lists/external-links";
 import type {
   BudgetConfig,
   ComparableUnitPrice,
@@ -118,6 +119,11 @@ export interface CoveredLineEvaluation {
   readonly imageUrl?: string | null;
   readonly productUrl?: string | null;
   readonly cartAddUrl?: string | null;
+  readonly vtexCartItem?: {
+    readonly sku: string;
+    readonly seller: string;
+    readonly sc: string;
+  } | null;
   readonly observedAt: string;
   readonly origen: DataOrigin;
   readonly verificacion: VerificationStatus;
@@ -136,6 +142,11 @@ export interface NearbyAlternativeSuggestion {
   readonly differenceLabel: string;
   readonly productUrl: string | null;
   readonly cartAddUrl: string | null;
+  readonly vtexCartItem?: {
+    readonly sku: string;
+    readonly seller: string;
+    readonly sc: string;
+  } | null;
 }
 
 export interface OtherMerchantAvailability {
@@ -146,6 +157,11 @@ export interface OtherMerchantAvailability {
   readonly currency: string;
   readonly productUrl: string | null;
   readonly cartAddUrl: string | null;
+  readonly vtexCartItem?: {
+    readonly sku: string;
+    readonly seller: string;
+    readonly sc: string;
+  } | null;
 }
 
 export interface MissingLineAlternativesResponse {
@@ -190,6 +206,12 @@ export interface EvaluatedStoreOption {
   readonly merchantId: string;
   readonly merchantName: string;
   readonly merchantUrl?: string | null;
+  readonly cartUrl?: string | null;
+  readonly cartUrls?: readonly string[];
+  readonly cartMode?: VtexCartMode | null;
+  readonly requiresLogin?: boolean;
+  readonly cartIncludedCount?: number;
+  readonly missingCartItems?: number;
   readonly hasOnlineCatalog?: boolean;
   readonly effectiveEstablishmentType: string | null;
   readonly classificationStatus: ClassificationStatus;

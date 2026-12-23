@@ -28,8 +28,10 @@ import { validateGeoRadius } from "@/modules/geo-shipping";
 import { PENDING_CLASSIFICATION_FILTER_VALUE } from "@/modules/search-lists/types";
 import {
   buildVerifiedCartAddUrl,
+  buildVtexMultiSkuCart,
   extractProductUrl,
   extractStoreOriginUrl,
+  resolveVtexCartItemParams,
 } from "@/modules/search-lists/external-links";
 import { buildExpandedSpanishTsQuery } from "@/modules/search-lists/fts-query";
 import { DEFAULT_EXCLUDED_QUALITY_FLAGS } from "@/modules/search-lists/group-products";
@@ -1045,9 +1047,23 @@ export async function optimizeShoppingList(
                 merchantUrl: extractStoreOriginUrl(row.merchantWebsiteUrl),
                 sourceUrl: row.sourceUrl,
                 externalId: row.externalId,
+                rawData: row.rawData,
                 wcId: row.wcId,
                 quantity: safeQty,
               })
+            : null,
+        vtexCartItem:
+          row.availabilityStatus === "disponible"
+            ? (() => {
+                const resolved = resolveVtexCartItemParams({
+                  externalId: row.externalId,
+                  rawData: row.rawData,
+                  quantity: safeQty,
+                });
+                return resolved
+                  ? { sku: resolved.sku, seller: resolved.seller, sc: resolved.sc }
+                  : null;
+              })()
             : null,
         observedAt: row.observedAt,
         origen: row.origen,
@@ -1154,11 +1170,26 @@ export async function optimizeShoppingList(
     const hasOnlineCatalog = storeListings.some(
       (sl) => extractProductUrl(sl.sourceUrl) !== null
     );
+    const vtexCart = buildVtexMultiSkuCart(
+      merchantUrl,
+      coveredLines.map((cl) => ({
+        sku: cl.vtexCartItem?.sku ?? null,
+        seller: cl.vtexCartItem?.seller ?? null,
+        sc: cl.vtexCartItem?.sc ?? null,
+        quantity: cl.quantity,
+      }))
+    );
 
     evaluatedStores.push({
       merchantId,
       merchantName: sample.merchantName,
       merchantUrl,
+      cartUrl: vtexCart.cartUrl,
+      cartUrls: vtexCart.cartUrls,
+      cartMode: vtexCart.mode,
+      requiresLogin: vtexCart.requiresLogin,
+      cartIncludedCount: vtexCart.includedCount,
+      missingCartItems: vtexCart.omittedCount,
       hasOnlineCatalog,
       effectiveEstablishmentType:
         sample.manualEstablishmentType ?? sample.establishmentType ?? null,
