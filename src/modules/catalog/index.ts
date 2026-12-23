@@ -65,8 +65,15 @@ export {
 
 export {
   computeStrictCanonicalProductKey,
+  extractCanonicalKeyParts,
+  extractCanonicalSizeBase,
   extractCondimentOrFlavorTokens,
+  extractContainerClass,
+  isGenericBrand,
   normalizeBrandAlias,
   normalizeBrandKey,
+  resolveBrandFromTitleIfMissing,
+  type CanonicalKeyParts,
+  type CanonicalSizeResult,
   type StrictCanonicalKeyInput,
 } from "./canonical-key";

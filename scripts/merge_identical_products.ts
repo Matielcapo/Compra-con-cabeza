@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  computeStrictCanonicalProductKey,
+  extractCanonicalKeyParts,
+  isGenericBrand,
   normalizeBrandAlias,
 } from "@/modules/catalog";
 import { closePool, getPool } from "@/modules/db";
@@ -21,25 +22,22 @@ interface ProductRow {
   locked_by_master: boolean;
   created_at: Date;
   active_listings: number;
+  stores_count: number;
   median_price: number | null;
 }
 
 /**
- * Fusión agresiva e idempotente de productos idénticos por clave normalizada
- * (`marca_normalizada + nombre_base + peso/volumen + pack + modificadores + formato`),
- * normalización de alias de marca (`D.anclas` -> `Dos Anclas`, etc.),
- * respaldo local en `data/master/merged_products_backup_*.json` y registro en `product_merge_log`
- * para que ningún producto guardado en `localStorage` (`Mi lista`) quede huérfano.
- *
- * Uso:
- *   npx tsx scripts/merge_identical_products.ts --dry-run
- *   npx tsx scripts/merge_identical_products.ts --apply
+ * Fusión profunda e idempotente (Paso 2):
+ * - Normaliza marcas abreviadas (`L.SERENIS.` -> `La Serenísima`, `D.anclas` -> `Dos Anclas`, etc.)
+ *   y limpia marcas genéricas (`SIN MARCA`, `Generica`).
+ * - Separa **Alta confianza** (fusiona con validación automática anti-falsos-positivos + `product_merge_log` + backup local)
+ *   de **Dudosos** (guardados en `data/master/pending_merge_review.json` ordenados por impacto de supermercados).
+ * - Salida compacta en consola (solo contadores + muestra de máx. 15 ejemplos).
  */
 async function main() {
   const apply = process.argv.includes("--apply");
   const pool = getPool();
 
-  // 1. Cargar todos los productos activos (no ignorados) con cantidad de listings y precio mediano
   const res = await pool.query<ProductRow>(`
     SELECT
       p.id::text,
@@ -55,6 +53,9 @@ async function main() {
       COUNT(l.id) FILTER (
         WHERE l.is_active = true AND l.availability_status = 'disponible' AND l.mapping_status <> 'ignorado'
       )::int AS active_listings,
+      COUNT(DISTINCT l.merchant_id) FILTER (
+        WHERE l.is_active = true AND l.availability_status = 'disponible' AND l.mapping_status <> 'ignorado'
+      )::int AS stores_count,
       percentile_cont(0.5) WITHIN GROUP (ORDER BY l.unit_price::numeric) FILTER (
         WHERE l.is_active = true AND l.availability_status = 'disponible' AND l.mapping_status <> 'ignorado' AND l.unit_price > 0
       )::double precision AS median_price
@@ -66,94 +67,240 @@ async function main() {
 
   const rows = res.rows;
 
-  // 2. Detectar alias de marca a normalizar en `products`
-  const brandUpdates: Array<{ id: string; oldBrand: string; newBrand: string }> = [];
+  // 1. Construir mapa de marcas conocidas reales del catálogo (>= 2 productos) para resolver marcas vacías/genéricas
+  const brandFreq = new Map<string, { display: string; count: number }>();
   for (const r of rows) {
-    if (!r.brand) continue;
-    const normalized = normalizeBrandAlias(r.brand);
-    if (normalized && normalized !== r.brand) {
-      brandUpdates.push({ id: r.id, oldBrand: r.brand, newBrand: normalized });
+    const clean = normalizeBrandAlias(r.brand);
+    if (!clean) continue;
+    const norm = clean
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+    if (norm.length < 4) continue;
+    const cur = brandFreq.get(norm);
+    if (cur) {
+      cur.count += 1;
+    } else {
+      brandFreq.set(norm, { display: clean, count: 1 });
     }
   }
+  const knownBrandMap = new Map<string, string>();
+  for (const [k, v] of brandFreq.entries()) {
+    if (v.count >= 2) knownBrandMap.set(k, v.display);
+  }
 
-  // 3. Agrupar por clave canónica estricta
-  const groups = new Map<string, ProductRow[]>();
-  for (const r of rows) {
-    const key = computeStrictCanonicalProductKey({
+  // 2. Detectar alias y marcas genéricas a normalizar + extraer partes canónicas
+  const brandUpdates: Array<{ id: string; oldBrand: string | null; newBrand: string | null }> = [];
+  const enriched = rows.map((r) => {
+    const parts = extractCanonicalKeyParts({
       title: r.name,
       brand: r.brand,
       presentationUnit: r.presentation_unit,
       quantity: r.quantity,
+      knownBrandMap,
     });
-    if (!key) continue;
 
-    const arr = groups.get(key) ?? [];
-    arr.push(r);
-    groups.set(key, arr);
+    const targetBrand = parts?.brandDisplay ?? normalizeBrandAlias(r.brand);
+    if (r.brand && isGenericBrand(r.brand)) {
+      brandUpdates.push({ id: r.id, oldBrand: r.brand, newBrand: targetBrand });
+    } else if (r.brand && targetBrand && targetBrand !== r.brand) {
+      brandUpdates.push({ id: r.id, oldBrand: r.brand, newBrand: targetBrand });
+    }
+
+    return { row: r, parts };
+  });
+
+  // 3. Agrupar Alta Confianza por clave canónica estricta
+  const strictGroups = new Map<string, typeof enriched>();
+  for (const item of enriched) {
+    if (!item.parts) continue;
+    if (item.parts.brandKey === "_" && item.parts.baseTokens.length < 2) continue;
+    const arr = strictGroups.get(item.parts.key) ?? [];
+    arr.push(item);
+    strictGroups.set(item.parts.key, arr);
   }
 
   const mergePlan: Array<{
     canonicalKey: string;
     canonicalId: string;
     canonicalName: string;
+    canonicalBrand: string;
+    canonicalSize: string;
     mergedId: string;
     mergedName: string;
+    mergedBrand: string;
+    mergedSize: string;
     priceRatio: number | null;
   }> = [];
-  let skippedByPriceRatio = 0;
+  const mergedIdSet = new Set<string>();
+  const doubtfulPairs: Array<{
+    reason: string;
+    impactStores: number;
+    productA: { id: string; name: string; brand: string | null; stores: number; price: number | null };
+    productB: { id: string; name: string; brand: string | null; stores: number; price: number | null };
+  }> = [];
 
-  for (const [key, members] of groups.entries()) {
+  for (const [key, members] of strictGroups.entries()) {
     if (members.length < 2) continue;
 
-    // Elegir ficha canónica: curado > locked_by_master > más listings activos > más antiguo
     members.sort((a, b) => {
-      const aCur = a.catalog_status === "curado" ? 1 : 0;
-      const bCur = b.catalog_status === "curado" ? 1 : 0;
+      const aCur = a.row.catalog_status === "curado" ? 1 : 0;
+      const bCur = b.row.catalog_status === "curado" ? 1 : 0;
       if (aCur !== bCur) return bCur - aCur;
-      if (a.locked_by_master !== b.locked_by_master) return a.locked_by_master ? -1 : 1;
-      if (a.active_listings !== b.active_listings) return b.active_listings - a.active_listings;
-      return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      if (a.row.locked_by_master !== b.row.locked_by_master) {
+        return a.row.locked_by_master ? -1 : 1;
+      }
+      if (a.row.active_listings !== b.row.active_listings) {
+        return b.row.active_listings - a.row.active_listings;
+      }
+      return new Date(a.row.created_at).getTime() - new Date(b.row.created_at).getTime();
     });
 
     const canonical = members[0];
-    const canonPrice = canonical.median_price;
+    const canonPrice = canonical.row.median_price;
 
     for (const dup of members.slice(1)) {
       let ratio: number | null = null;
-      if (canonPrice && canonPrice > 0 && dup.median_price && dup.median_price > 0) {
+      if (canonPrice && canonPrice > 0 && dup.row.median_price && dup.row.median_price > 0) {
         ratio =
           Math.round(
-            (Math.max(canonPrice, dup.median_price) /
-              Math.min(canonPrice, dup.median_price)) *
+            (Math.max(canonPrice, dup.row.median_price) /
+              Math.min(canonPrice, dup.row.median_price)) *
               100
           ) / 100;
-        // Resguardo de seguridad: no fusionar si difieren > 2.5× (ej. unidad vs pack oculto o envase especial)
         if (ratio > 2.5) {
-          skippedByPriceRatio += 1;
+          doubtfulPairs.push({
+            reason: `price_ratio_${ratio}x`,
+            impactStores: canonical.row.stores_count + dup.row.stores_count,
+            productA: {
+              id: canonical.row.id,
+              name: canonical.row.name,
+              brand: canonical.parts!.brandDisplay,
+              stores: canonical.row.stores_count,
+              price: canonical.row.median_price,
+            },
+            productB: {
+              id: dup.row.id,
+              name: dup.row.name,
+              brand: dup.parts!.brandDisplay,
+              stores: dup.row.stores_count,
+              price: dup.row.median_price,
+            },
+          });
           continue;
         }
       }
+
       mergePlan.push({
         canonicalKey: key,
-        canonicalId: canonical.id,
-        canonicalName: canonical.name,
-        mergedId: dup.id,
-        mergedName: dup.name,
+        canonicalId: canonical.row.id,
+        canonicalName: canonical.row.name,
+        canonicalBrand: canonical.parts!.brandKey,
+        canonicalSize: canonical.parts!.sizeSignature,
+        mergedId: dup.row.id,
+        mergedName: dup.row.name,
+        mergedBrand: dup.parts!.brandKey,
+        mergedSize: dup.parts!.sizeSignature,
         priceRatio: ratio,
       });
+      mergedIdSet.add(dup.row.id);
     }
   }
 
+  // 4. Validación automática anti-falsos-positivos antes de aplicar
+  const validationErrors: string[] = [];
+  for (const m of mergePlan) {
+    if (m.canonicalSize !== m.mergedSize) {
+      validationErrors.push(`SIZE_MISMATCH: ${m.canonicalName} (${m.canonicalSize}) vs ${m.mergedName} (${m.mergedSize})`);
+    }
+    if (
+      m.canonicalBrand !== "_" &&
+      m.mergedBrand !== "_" &&
+      m.canonicalBrand !== m.mergedBrand
+    ) {
+      validationErrors.push(`BRAND_MISMATCH: ${m.canonicalBrand} vs ${m.mergedBrand}`);
+    }
+  }
+  if (validationErrors.length > 0) {
+    throw new Error(`Validación anti-falsos-positivos falló:\n${validationErrors.slice(0, 5).join("\n")}`);
+  }
+
+  // 5. Detectar pares dudosos (mismo nombre base + tamaño, pero envase opuesto o una marca faltante)
+  const doubtfulGroups = new Map<string, typeof enriched>();
+  for (const item of enriched) {
+    if (!item.parts || mergedIdSet.has(item.row.id)) continue;
+    const arr = doubtfulGroups.get(item.parts.doubtfulKey) ?? [];
+    arr.push(item);
+    doubtfulGroups.set(item.parts.doubtfulKey, arr);
+  }
+  for (const members of doubtfulGroups.values()) {
+    if (members.length < 2 || members.length > 6) continue;
+    for (let i = 0; i < members.length; i += 1) {
+      for (let j = i + 1; j < members.length; j += 1) {
+        const a = members[i];
+        const b = members[j];
+        if (!a.parts || !b.parts) continue;
+        // Ignorar dos marcas reales distintas
+        if (a.parts.brandKey !== "_" && b.parts.brandKey !== "_" && a.parts.brandKey !== b.parts.brandKey) {
+          continue;
+        }
+        const reason =
+          a.parts.containerClass !== b.parts.containerClass
+            ? `container_${a.parts.containerClass}_vs_${b.parts.containerClass}`
+            : a.parts.brandKey !== b.parts.brandKey
+              ? "missing_brand_on_one"
+              : "ambiguous_variant";
+        doubtfulPairs.push({
+          reason,
+          impactStores: a.row.stores_count + b.row.stores_count,
+          productA: {
+            id: a.row.id,
+            name: a.row.name,
+            brand: a.parts.brandDisplay,
+            stores: a.row.stores_count,
+            price: a.row.median_price,
+          },
+          productB: {
+            id: b.row.id,
+            name: b.row.name,
+            brand: b.parts.brandDisplay,
+            stores: b.row.stores_count,
+            price: b.row.median_price,
+          },
+        });
+      }
+    }
+  }
+  doubtfulPairs.sort((a, b) => b.impactStores - a.impactStores);
+
+  // Guardar archivo de dudosos fuera de git
+  const masterDir = path.resolve(process.cwd(), "data/master");
+  fs.mkdirSync(masterDir, { recursive: true });
+  const pendingReviewPath = path.join(masterDir, "pending_merge_review.json");
+  fs.writeFileSync(
+    pendingReviewPath,
+    JSON.stringify({ generatedAt: new Date().toISOString(), count: doubtfulPairs.length, pairs: doubtfulPairs }, null, 2),
+    "utf8"
+  );
+
+  // Salida compacta en consola (máx. 15 ejemplos)
   console.log(
     JSON.stringify(
       {
         mode: apply ? "apply" : "dry-run",
+        validationPassed: true,
         totalActiveProducts: rows.length,
         brandAliasesToFix: brandUpdates.length,
-        brandAliasesSample: brandUpdates.slice(0, 10),
-        duplicateProductsToMerge: mergePlan.length,
-        skippedByPriceRatio,
-        mergeSample: mergePlan.slice(0, 15),
+        highConfidenceMerges: mergePlan.length,
+        doubtfulSavedCount: doubtfulPairs.length,
+        sampleMerges: mergePlan.slice(0, 15).map((m) => ({
+          canon: m.canonicalName,
+          merged: m.mergedName,
+          size: m.canonicalSize,
+          ratio: m.priceRatio,
+        })),
       },
       null,
       2
@@ -162,14 +309,12 @@ async function main() {
 
   if (!apply) return;
 
-  // 4. Respaldo local fuera de git en data/master/
-  const backupDir = path.resolve(process.cwd(), "data/master");
-  fs.mkdirSync(backupDir, { recursive: true });
+  // Respaldo local de fusiones fuera de git
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupPath = path.join(backupDir, `merged_products_backup_${stamp}.json`);
+  const backupPath = path.join(masterDir, `merged_products_pass2_backup_${stamp}.json`);
   fs.writeFileSync(
     backupPath,
-    JSON.stringify({ createdAt: new Date().toISOString(), brandUpdates, mergePlan }, null, 2),
+    JSON.stringify({ createdAt: new Date().toISOString(), brandUpdatesCount: brandUpdates.length, mergePlan }, null, 2),
     "utf8"
   );
 
@@ -177,22 +322,18 @@ async function main() {
   try {
     await client.query("BEGIN");
 
-    // 4a. Normalizar alias de marca en `products`
     const CHUNK = 300;
     for (let i = 0; i < brandUpdates.length; i += CHUNK) {
       const slice = brandUpdates.slice(i, i + CHUNK);
-      const ids = slice.map((u) => u.id);
-      const brands = slice.map((u) => u.newBrand);
       await client.query(
         `UPDATE products AS p
          SET brand = v.new_brand, updated_at = NOW()
          FROM unnest($1::uuid[], $2::text[]) AS v(id, new_brand)
          WHERE p.id = v.id`,
-        [ids, brands]
+        [slice.map((u) => u.id), slice.map((u) => u.newBrand)]
       );
     }
 
-    // 4b. Ejecutar fusiones en bloques: mover listings, limpiar product_relations, loguear en product_merge_log, borrar fichas duplicadas
     for (let i = 0; i < mergePlan.length; i += CHUNK) {
       const slice = mergePlan.slice(i, i + CHUNK);
       const mergedIds = slice.map((m) => m.mergedId);
@@ -206,7 +347,6 @@ async function main() {
         })
       );
 
-      // Mover listings al producto canónico
       await client.query(
         `UPDATE listings AS l
          SET product_id = v.canon_id, updated_at = NOW()
@@ -215,15 +355,13 @@ async function main() {
         [mergedIds, canonIds]
       );
 
-      // Registrar mapeo old_product_id -> canonical_product_id en product_merge_log
       await client.query(
         `INSERT INTO product_merge_log (merged_product_id, canonical_product_id, reason, method, snapshot_jsonb)
-         SELECT v.merged_id, v.canon_id, 'aggressive_canonical_dedup', 'strict_canonical_key', v.snap::jsonb
+         SELECT v.merged_id, v.canon_id, 'deep_canonical_dedup_pass2', 'strict_canonical_key_v2', v.snap::jsonb
          FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS v(merged_id, canon_id, snap)`,
         [mergedIds, canonIds, snapshots]
       );
 
-      // Actualizar cualquier merge_log previo que apuntaba al merged_id para evitar cadenas largas
       await client.query(
         `UPDATE product_merge_log AS pml
          SET canonical_product_id = v.canon_id
@@ -232,14 +370,9 @@ async function main() {
         [mergedIds, canonIds]
       );
 
-      // Eliminar fichas sobrantes (product_relations hace ON DELETE CASCADE; product_merge_log conserva merged_product_id sin FK)
-      await client.query(
-        `DELETE FROM products WHERE id = ANY($1::uuid[])`,
-        [mergedIds]
-      );
+      await client.query(`DELETE FROM products WHERE id = ANY($1::uuid[])`, [mergedIds]);
     }
 
-    // 4c. Recalcular group_key en los productos canónicos afectados
     const affectedCanonIds = [...new Set(mergePlan.map((m) => m.canonicalId))];
     if (affectedCanonIds.length > 0) {
       const affectedRows = await client.query<{
@@ -300,9 +433,10 @@ async function main() {
   console.log(
     JSON.stringify(
       {
-        backupPath,
+        applied: true,
         brandAliasesUpdated: brandUpdates.length,
         mergedCount: mergePlan.length,
+        doubtfulSavedCount: doubtfulPairs.length,
         afterStats: afterStats.rows[0],
       },
       null,
