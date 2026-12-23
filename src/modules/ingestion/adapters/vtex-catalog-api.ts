@@ -22,6 +22,7 @@ import {
 } from "./helpers";
 import { isPathAllowedByRobots, parseRobotsTxt } from "./sitemap-jsonld";
 import { validateOutboundUrl } from "./ssrf";
+import { normalizeVtexExternalId } from "../vtex-expansion";
 
 export interface VtexCatalogApiConfig extends SourceConfig {
   /** Origen HTTPS del comercio VTEX (ej. `https://www.carrefour.com.ar`). */
@@ -201,11 +202,11 @@ export class VtexCatalogApiAdapter
     const delayMs = Math.max(0, cfg.delayMs ?? DEFAULT_DELAY_MS);
     const maxPagesPerQuery = Math.max(
       1,
-      Math.min(cfg.maxPagesPerQuery ?? DEFAULT_MAX_PAGES_PER_QUERY, 20)
+      Math.min(cfg.maxPagesPerQuery ?? DEFAULT_MAX_PAGES_PER_QUERY, 50)
     );
     const maxListingsPerRun = Math.max(
       1,
-      Math.min(cfg.maxListingsPerRun ?? DEFAULT_MAX_LISTINGS_PER_RUN, 5000)
+      Math.min(cfg.maxListingsPerRun ?? DEFAULT_MAX_LISTINGS_PER_RUN, 50_000)
     );
     const skipOutOfStock = cfg.skipOutOfStock !== false;
     const queries =
@@ -250,6 +251,9 @@ export class VtexCatalogApiAdapter
     const fetchedAt = new Date();
     const listingsByKey = new Map<string, RawListingRecord>();
     let requestsMade = 0;
+    let pagesRetried = 0;
+    let pagesFailed = 0;
+    let consecutiveRateLimits = 0;
     let skippedOutOfStockCount = 0;
     let stoppedEarlyReason: string | null = null;
 
@@ -261,6 +265,7 @@ export class VtexCatalogApiAdapter
 
         const from = page * DEFAULT_PAGE_SIZE;
         const to = from + DEFAULT_PAGE_SIZE - 1;
+        if (to >= 2500) break;
         const sep = rawQuery.includes("=") ? rawQuery : `ft=${encodeURIComponent(rawQuery)}`;
         const url = `${origin}/api/catalog_system/pub/products/search?${sep}&_from=${from}&_to=${to}`;
 
@@ -274,24 +279,58 @@ export class VtexCatalogApiAdapter
         }
         requestsMade += 1;
 
+        let res: Response | null = null;
+        let lastStatus = 0;
+        const maxRetries = 3;
+        for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+          try {
+            const candidate = await this.fetchFn(url, {
+              method: "GET",
+              headers: {
+                "User-Agent": USER_AGENT,
+                Accept: "application/json",
+              },
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+            lastStatus = candidate.status;
+            if (candidate.status === 200 || candidate.status === 206) {
+              res = candidate;
+              break;
+            }
+            if ((candidate.status === 429 || candidate.status >= 500) && attempt < maxRetries) {
+              pagesRetried += 1;
+              const retryAfter = Number(candidate.headers.get("retry-after") ?? "0");
+              const waitMs =
+                Number.isFinite(retryAfter) && retryAfter > 0
+                  ? Math.min(retryAfter * 1000, 10_000)
+                  : 800 * Math.pow(2, attempt);
+              await sleep(waitMs);
+              continue;
+            }
+            break;
+          } catch {
+            lastStatus = 0;
+            if (attempt < maxRetries) {
+              pagesRetried += 1;
+              await sleep(800 * Math.pow(2, attempt));
+              continue;
+            }
+          }
+        }
+
+        if (!res) {
+          pagesFailed += 1;
+          if (lastStatus === 403 || lastStatus === 429) {
+            consecutiveRateLimits += 1;
+            if (consecutiveRateLimits >= 3) {
+              stoppedEarlyReason = `http_${lastStatus}`;
+            }
+          }
+          break;
+        }
+        consecutiveRateLimits = 0;
+
         try {
-          const res = await this.fetchFn(url, {
-            method: "GET",
-            headers: {
-              "User-Agent": USER_AGENT,
-              Accept: "application/json",
-            },
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-
-          if (res.status === 403 || res.status === 429 || res.status >= 500) {
-            stoppedEarlyReason = `http_${res.status}`;
-            break;
-          }
-          if (res.status !== 200 && res.status !== 206) {
-            break;
-          }
-
           const payload = (await res.json()) as unknown;
           if (!Array.isArray(payload) || payload.length === 0) {
             break;
@@ -303,95 +342,120 @@ export class VtexCatalogApiAdapter
               continue;
             }
 
-            const sku = entry.items[0];
-            if (!sku) continue;
-
-            const sellers = Array.isArray(sku.sellers) ? sku.sellers : [];
-            const seller =
-              sellers.find((s: VtexSeller) => s.sellerDefault) ?? sellers[0] ?? null;
-            const offer = seller?.commertialOffer;
-            if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
-              continue;
-            }
-
-            const isAvailable =
-              offer.IsAvailable === true ||
-              (typeof offer.AvailableQuantity === "number" &&
-                offer.AvailableQuantity > 0);
-
-            if (!isAvailable && skipOutOfStock) {
-              skippedOutOfStockCount += 1;
-              continue;
-            }
-
-            const unitPrice = parseMoneyString(offer.Price);
-            if (!unitPrice || Number(unitPrice) <= 0) continue;
-
-            const rawTitle = decodeHtmlEntities(
-              asNonEmptyString(sku.nameComplete) ??
-                asNonEmptyString(entry.productName) ??
-                asNonEmptyString(sku.name) ??
-                ""
-            ).trim();
-            if (!rawTitle) continue;
-
-            const itemId = asNonEmptyString(sku.itemId);
-            const gtin = normalizeGtin(sku.ean);
             const brand = asNonEmptyString(entry.brand)
               ? decodeHtmlEntities(entry.brand!.trim())
               : null;
             const categories = normalizeVtexCategories(entry.categories);
             const productUrl = asNonEmptyString(entry.link);
             if (!productUrl || !/^https?:\/\//i.test(productUrl)) continue;
-            const rawImg = Array.isArray(sku.images)
-              ? asNonEmptyString(sku.images[0]?.imageUrl)
-              : null;
-            const imageUrl = rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
 
-            const externalId = itemId ?? entry.productId ?? productUrl;
-            const dedupKey = `${merchant.externalRef}::${externalId}`;
-            if (listingsByKey.has(dedupKey)) continue;
+            for (const sku of entry.items) {
+              if (listingsByKey.size >= maxListingsPerRun) break;
+              if (!sku) continue;
 
-            listingsByKey.set(dedupKey, {
-              externalId,
-              merchantExternalRef: merchant.externalRef,
-              gtin,
-              brand,
-              rawTitle,
-              rawDescription: null,
-              sourceUrl: productUrl,
-              imageUrl,
-              unitPrice,
-              currency: "ARS",
-              origen: cfg.origen,
-              verificacion: cfg.defaultVerificacion,
-              availabilityStatus: isAvailable ? "disponible" : "no_disponible",
-              observedAt: fetchedAt,
-              shippingOptions: [
-                {
-                  modality: "envio",
-                  costType: "no_informado",
-                  cost: null,
-                  currency: "ARS",
+              const sellers = Array.isArray(sku.sellers) ? sku.sellers : [];
+              const defaultSeller =
+                sellers.find((s: VtexSeller) => s.sellerDefault) ?? sellers[0] ?? null;
+              const fallbackAvailSeller = sellers.find((s: VtexSeller) => {
+                const o = s.commertialOffer;
+                return (
+                  o &&
+                  typeof o.Price === "number" &&
+                  o.Price > 0 &&
+                  (o.IsAvailable === true ||
+                    (typeof o.AvailableQuantity === "number" && o.AvailableQuantity > 0))
+                );
+              });
+              const defaultOffer = defaultSeller?.commertialOffer;
+              const defaultUsable =
+                defaultOffer &&
+                typeof defaultOffer.Price === "number" &&
+                defaultOffer.Price > 0 &&
+                (defaultOffer.IsAvailable === true ||
+                  (typeof defaultOffer.AvailableQuantity === "number" &&
+                    defaultOffer.AvailableQuantity > 0));
+              const seller = defaultUsable
+                ? defaultSeller
+                : (fallbackAvailSeller ?? defaultSeller);
+              const offer = seller?.commertialOffer;
+              if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
+                continue;
+              }
+
+              const isAvailable =
+                offer.IsAvailable === true ||
+                (typeof offer.AvailableQuantity === "number" &&
+                  offer.AvailableQuantity > 0);
+
+              if (!isAvailable && skipOutOfStock) {
+                skippedOutOfStockCount += 1;
+                continue;
+              }
+
+              const unitPrice = parseMoneyString(offer.Price);
+              if (!unitPrice || Number(unitPrice) <= 0) continue;
+
+              const rawTitle = decodeHtmlEntities(
+                asNonEmptyString(sku.nameComplete) ??
+                  asNonEmptyString(entry.productName) ??
+                  asNonEmptyString(sku.name) ??
+                  ""
+              ).trim();
+              if (!rawTitle) continue;
+
+              const itemId = asNonEmptyString(sku.itemId);
+              const gtin = normalizeGtin(sku.ean);
+              const rawImg = Array.isArray(sku.images)
+                ? asNonEmptyString(sku.images[0]?.imageUrl)
+                : null;
+              const imageUrl = rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
+
+              const rawExtId = itemId ?? entry.productId ?? productUrl;
+              const externalId = normalizeVtexExternalId(rawExtId) || rawExtId;
+              const dedupKey = `${merchant.externalRef}::${externalId}`;
+              if (listingsByKey.has(dedupKey)) continue;
+
+              listingsByKey.set(dedupKey, {
+                externalId,
+                merchantExternalRef: merchant.externalRef,
+                gtin,
+                brand,
+                rawTitle,
+                rawDescription: null,
+                sourceUrl: productUrl,
+                imageUrl,
+                unitPrice,
+                currency: "ARS",
+                origen: cfg.origen,
+                verificacion: cfg.defaultVerificacion,
+                availabilityStatus: isAvailable ? "disponible" : "no_disponible",
+                observedAt: fetchedAt,
+                shippingOptions: [
+                  {
+                    modality: "envio",
+                    costType: "no_informado",
+                    cost: null,
+                    currency: "ARS",
+                  },
+                ],
+                rawData: {
+                  platform: "vtex_catalog_api",
+                  ...(itemId ? { itemId } : {}),
+                  ...(seller?.sellerId ? { seller: seller.sellerId } : {}),
+                  sc: "1",
+                  ...(gtin ? { gtin } : {}),
+                  ...(brand ? { brand } : {}),
+                  ...(categories.length > 0 ? { categories } : {}),
                 },
-              ],
-              rawData: {
-                platform: "vtex_catalog_api",
-                ...(itemId ? { itemId } : {}),
-                ...(seller?.sellerId ? { seller: seller.sellerId } : {}),
-                sc: "1",
-                ...(gtin ? { gtin } : {}),
-                ...(brand ? { brand } : {}),
-                ...(categories.length > 0 ? { categories } : {}),
-              },
-            });
+              });
+            }
           }
 
           if (payload.length < DEFAULT_PAGE_SIZE) {
             break;
           }
         } catch {
-          stoppedEarlyReason = "network_error";
+          pagesFailed += 1;
           break;
         }
       }
@@ -409,6 +473,8 @@ export class VtexCatalogApiAdapter
       metadata: {
         origin,
         requestsMade,
+        pagesRetried,
+        pagesFailed,
         listingsCollected: listingsByKey.size,
         skippedOutOfStockCount,
         stoppedEarlyReason,

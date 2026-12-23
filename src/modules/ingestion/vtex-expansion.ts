@@ -244,9 +244,9 @@ export function discoverVtexExpansionNodes(
     node: VtexTreeNode,
     parentPath: string,
     parentIds: readonly number[]
-  ): void => {
+  ): boolean => {
     const cleanName = decodeHtmlEntities(node.name ?? "").trim();
-    if (!cleanName) return;
+    if (!cleanName) return false;
     const currentPath = parentPath ? `${parentPath} > ${cleanName}` : cleanName;
     const currentIds = [...parentIds, node.id];
 
@@ -255,25 +255,27 @@ export function discoverVtexExpansionNodes(
         ? isExcludedForStoreNode(storeKey, currentPath)
         : isExcludedNonSupermarketVtexNode(currentPath)
     ) {
-      return;
+      return false;
     }
 
     const children = Array.isArray(node.children) ? node.children : [];
     const hasChildren = children.length > 0;
 
     if (hasChildren) {
+      let anyDescendantAdded = false;
       for (const child of children) {
-        visit(child, currentPath, currentIds);
+        if (visit(child, currentPath, currentIds)) {
+          anyDescendantAdded = true;
+        }
       }
-      // Si ningún hijo fue aceptado pero el nodo intermedio sí matchea una regla válida, usarlo
-      const anyChildAdded = children.some((c) => byId.has(c.id));
-      if (anyChildAdded) return;
+      // Si algún descendiente en cualquier profundidad (3-4+) fue agregado, NO encolar el nodo padre
+      if (anyDescendantAdded) return true;
     }
 
     const rule = matchPriorityRule(currentPath);
-    if (!rule && !includeUnmatchedLeaves) return;
+    if (!rule && !includeUnmatchedLeaves) return false;
     const tanda = rule?.tanda ?? "B";
-    if (tandaFilter !== "all" && tanda !== tandaFilter) return;
+    if (tandaFilter !== "all" && tanda !== tandaFilter) return false;
 
     if (!byId.has(node.id)) {
       byId.set(node.id, {
@@ -288,7 +290,9 @@ export function discoverVtexExpansionNodes(
         isLeaf: !hasChildren,
         ...(hasChildren ? { children } : {}),
       });
+      return true;
     }
+    return true;
   };
 
   for (const root of tree) {

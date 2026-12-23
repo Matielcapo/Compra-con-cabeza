@@ -19,6 +19,8 @@ interface SourceSyncLog {
   readonly sourceName: string;
   readonly connectorKey: string;
   readonly ok: boolean;
+  readonly skipped?: boolean;
+  readonly skipReason?: string;
   readonly durationMs: number;
   readonly listingsInserted?: number;
   readonly listingsUpdated?: number;
@@ -26,8 +28,29 @@ interface SourceSyncLog {
   readonly listingsFailed?: number;
   readonly priceHistoryRecorded?: number;
   readonly errorsCount?: number;
+  readonly requestsMade?: number;
+  readonly skippedOutOfStockCount?: number;
+  readonly stoppedEarlyReason?: string | null;
   readonly httpStatus?: number;
   readonly error?: string;
+}
+
+export function partitionSourcesByConnector<
+  T extends { readonly connectorKey: string },
+>(
+  sources: readonly T[],
+  hasConnector: (connectorKey: string) => boolean
+): { readonly runnable: T[]; readonly skipped: T[] } {
+  const runnable: T[] = [];
+  const skipped: T[] = [];
+  for (const s of sources.filter((item) => item.connectorKey !== "sepa-zip")) {
+    if (hasConnector(s.connectorKey)) {
+      runnable.push(s);
+    } else {
+      skipped.push(s);
+    }
+  }
+  return { runnable, skipped };
 }
 
 function parseArgs(argv: readonly string[]): {
@@ -92,7 +115,7 @@ async function main(): Promise<void> {
   const currentDbMb = Number(dbSizeRes.rows[0]?.mb ?? "0");
   if (!args.dryRun && currentDbMb >= args.maxDbMb) {
     throw new Error(
-      `[sync:daily] Freno de storage Neon activado: ${currentDbMb} MB >= ${args.maxDbMb} MB.`
+      `[sync:daily] Freno de storage Supabase/PostgreSQL activado: ${currentDbMb} MB >= ${args.maxDbMb} MB.`
     );
   }
   const connectorRegistry = createDefaultConnectorRegistry();
@@ -102,12 +125,20 @@ async function main(): Promise<void> {
     await syncConnectorsToDb(db, connectorRegistry);
   }
 
-  // Pivote 100% compra online: excluir `sepa-zip` del sincronizador diario automático
-  const activeSources = (await sourceRegistry.listActive()).filter(
-    (s) => s.connectorKey !== "sepa-zip"
-  );
+  // Pivote 100% compra online: excluir `sepa-zip` y omitir conectores no registrados (ej. `master-csv-restore`)
+  const allActiveSources = await sourceRegistry.listActive();
+  const { runnable: activeSources, skipped: unregisteredSources } =
+    partitionSourcesByConnector(allActiveSources, (k) => connectorRegistry.has(k));
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
-  const sourceLogs: SourceSyncLog[] = [];
+  const sourceLogs: SourceSyncLog[] = unregisteredSources.map((s) => ({
+    sourceId: s.id,
+    sourceName: s.name,
+    connectorKey: s.connectorKey,
+    ok: true,
+    skipped: true,
+    skipReason: "unregistered_connector",
+    durationMs: 0,
+  }));
 
   if (!args.skipIngestion && args.dryRun && args.probeHttp) {
     for (const source of activeSources) {
@@ -159,6 +190,7 @@ async function main(): Promise<void> {
         const report = await runner.runSource(source.id, {
           runMode: args.runMode,
         });
+        const meta = report.batchMetadata ?? {};
         sourceLogs.push({
           sourceId: source.id,
           sourceName: source.name,
@@ -171,6 +203,20 @@ async function main(): Promise<void> {
           listingsFailed: report.listingsFailed,
           priceHistoryRecorded: report.priceHistoryRecorded,
           errorsCount: report.errors.length,
+          ...(typeof meta.requestsMade === "number"
+            ? { requestsMade: meta.requestsMade }
+            : {}),
+          ...(typeof meta.skippedOutOfStockCount === "number"
+            ? { skippedOutOfStockCount: meta.skippedOutOfStockCount }
+            : {}),
+          ...(meta.stoppedEarlyReason !== undefined
+            ? {
+                stoppedEarlyReason:
+                  typeof meta.stoppedEarlyReason === "string"
+                    ? meta.stoppedEarlyReason
+                    : null,
+              }
+            : {}),
         });
       } catch (err: unknown) {
         sourceLogs.push({
@@ -239,11 +285,13 @@ async function main(): Promise<void> {
   }
 }
 
-main()
-  .catch((error: unknown) => {
-    console.error("[sync:daily] Error fatal:", error);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await closePool();
-  });
+if (require.main === module) {
+  main()
+    .catch((error: unknown) => {
+      console.error("[sync:daily] Error fatal:", error);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await closePool();
+    });
+}

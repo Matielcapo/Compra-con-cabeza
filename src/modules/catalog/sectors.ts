@@ -426,7 +426,7 @@ const DAIRY_DESSERT_GENERIC_REGEX = /\b(?:postre|flan)\b/;
 const DAIRY_DESSERT_BRAND_REGEX =
   /\b(?:la serenisima|ser|ilolay|tregar|milkaut|esnaola|sancor|danone|casanto|conaprole|lacteo|refrigerad)\b/;
 const NOT_DAIRY_DESSERT_REGEX =
-  /\b(?:en polvo|para preparar|royal|exquisita|ravanna|godet|aguila|gusteau|bon o bon|mantecol|nucrem|georgalos|marroc|bizcochuelo|gelatina|premezcla|torta|molde|alfajor|galletit|helado|palito helado|bombon helado|caramelo|chicle|turron|taza|vaso|bowl|cuchara|cuchillo|tenedor|plato|fuente)\b/;
+  /\b(?:en polvo|para preparar|morixe|en caja|caja|en sobre|sobre|pqx\d+g|(?:10|12|15|16|20|25|30|35|40|45|50|60|65|70|75|80)\s*(?:g|gr|grs)|royal|exquisita|ravanna|godet|aguila|gusteau|bon o bon|mantecol|nucrem|georgalos|marroc|bizcochuelo|gelatina|premezcla|torta|molde|alfajor|galletit|helado|palito helado|bombon helado|caramelo|chicle|turron|taza|vaso|bowl|cuchara|cuchillo|tenedor|plato|fuente)\b/;
 
 const PLANT_BASED_MILK_REGEX =
   /\b(?:bebida vegetal|leche vegetal|notmilk|not milk|leche de almendras?|leche de avena|leche de coco|leche de soja|leche de arroz|leche de nuez|leche de castanas?|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de arroz|bebida de nuez|bebida a base de almendras?|bebida a base de avena|bebida a base de soja|bebida a base de coco)\b/;
@@ -449,7 +449,7 @@ const FROZEN_REGEX =
   /\b(?:congelado|congelada|congelados|helado|helados|palito helado|bombon helado|papa noisette|papas prefritas|papas baston|patitas de pollo|nuggets|medallones?|hamburguesas?|paty|pizzas? congeladas?|lasagnas? congeladas?|lasanas? congeladas?|tartas? congeladas?|empanadas? congeladas?|vegetales congelados|arandanos congelados|frutillas congeladas|frambuesas congeladas|milanesas? de soja|milanesas? veggie|bocaditos de pollo|hielo)\b/;
 
 const FLOUR_BAKING_REGEX =
-  /\b(?:harina|harinas|premezcla|almidon|maicena|fecula|azucar|mascabo|edulcorante|stevia|pan rallado|rebozador|rebozadores|empanizador|empanizadores|panko|levadura|polvo para hornear|bicarbonato|esencia de vainilla|coco rallado|cobertura de chocolate|chocolate para taza|chocolate aguila|dulce de reposteria|gelatina|flan en polvo|flan en sobre|flan.*(?:caja|sobre|\b(?:20|25|30|35|40|45|50|60|65|70|75|80)\s*(?:g|gr|grs)\b)|postre en polvo|bizcochuelo en polvo|mousse en polvo|reposteria)\b/;
+  /\b(?:harina|harinas|premezcla|almidon|maicena|fecula|azucar|mascabo|edulcorante|stevia|pan rallado|rebozador|rebozadores|empanizador|empanizadores|panko|levadura|polvo para hornear|bicarbonato|esencia de vainilla|coco rallado|cobertura de chocolate|chocolate para taza|chocolate aguila|dulce de reposteria|gelatina|flan en polvo|flan en sobre|flan.*(?:caja|sobre|pqx\d+g|\b(?:10|12|15|16|20|25|30|35|40|45|50|60|65|70|75|80)\s*(?:g|gr|grs)\b)|postre en polvo|bizcochuelo en polvo|mousse en polvo|reposteria)\b/;
 const NOT_FLOUR_BAKING_REGEX =
   /\b(?:tubitos?|galletit|galletas?|talitas?|snack|fideos?|spaghetti|aceite en aerosol|rocio vegetal|harina de hueso|azucarera|molde|moldes)\b/;
 
@@ -459,7 +459,7 @@ const OILS_CONDIMENTS_REGEX =
 const CHEESE_DELI_REGEX =
   /\b(?:queso|quesos|muzzarella|mozzarella|port salut|por salut|tybo|dambo|reggianito|sardo|parmesano|roquefort|provolone|cheddar|queso untable|finlandia|casancrem|mendicrim|philadelphia|jamon cocido|jamon crudo|salame|mortadela|paleta cocida|lomo ahumado|panceta|bondiola|longaniza|chorizo seco|cantimpalo|salchicha|salchichas|pate|picadillo|fiambre|fetas de queso|queso rallado|queso crema)\b/;
 const NOT_CHEESE_DELI_REGEX =
-  /\b(?:sabor queso|sabor jamon|sabor panceta|bondiola de cerdo|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
+  /\b(?:sabor queso|sabor jamon|sabor panceta|paleta vacuna|paleta de cerdo|bondiola fresca|bondiola de cerdo|tubitos?|3d|cheetos|doritos|lays|pringles|galletit|snack|snacks|papas fritas|chizito|palito|arrocita|crisp|nachos|talitas?|keto|harina)\b/;
 
 const DAIRY_EGGS_REGEX =
   /\b(?:leche entera|leche descremada|leche semi descremada|leche parcialmente|leche chocolatada|leche en polvo|leche condensada|leche evaporada|leche larga vida|leche fresca|leche sin lactosa|leche uat|leche liviana|leche protein|leche la serenisima|bebida lactea|bebida de almendras?|bebida de avena|bebida de coco|bebida de soja|bebida de nuez|bebida vegetal|yogur|yogurt|yogurisimo|crema de leche|crema para batir|crema chantilly|manteca|margarina|ricota|ricotta|postre lacteo|serenito|danette|danonino|actimel|huevos?|maple|clara de huevo)\b/;
@@ -673,8 +673,8 @@ function pickSubcategory(
       return "higiene-corporal-y-jabones";
 
     case "mascotas":
+      if (/\b(?:casa|cucha|cama|colchoneta|puerta|vaiven|corralito|jaula|rascador|collar|correa|pretal|arnes|arenero|bandeja sanitaria|comedero|bebedero|plato|transportadora|bolso transportador|juguete|mordillo|soga|pelota|cepillo|peine|piedras|arena sanitaria|bolsas? sanitarias?|panal|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud)\b/.test(t)) return "accesorios-mascotas";
       if (/\b(?:snack|dentastix|premio|hueso|galletit)\b/.test(t)) return "snacks-y-premios";
-      if (/\b(?:casa|cucha|cama|colchoneta|puerta|vaiven|corralito|jaula|rascador|collar|correa|pretal|arnes|arenero|bandeja sanitaria|comedero|bebedero|plato|transportadora|bolso transportador|juguete|pelota|cepillo|peine|piedras|arena sanitaria|bolsas? sanitarias?|panal|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud)\b/.test(t)) return "accesorios-mascotas";
       if (/\b(?:gato|gatos|gatito|whiskas|cat chow|felino)\b/.test(t)) return "alimento-gato";
       return "alimento-perro";
 
@@ -786,20 +786,12 @@ export function classifyProductSectorAndSubcategory(
     return finish("salud-e-higiene");
   }
 
-  // 3. Alcohol medicinal / en gel
+  // 3. Alcohol medicinal / en gel (bebidas con alcohol ya fueron resueltas en paso 0b)
   if (MEDICINAL_ALCOHOL_REGEX.test(titleNorm)) {
     return {
       sector: "salud-e-higiene",
       subcategory: "higiene-corporal-y-jabones",
     };
-  }
-
-  // 4. Bebidas con Alcohol
-  if (
-    !/\b(?:vinagre|aceto)\b/.test(titleNorm) &&
-    ALCOHOL_REGEX.test(combinedTitleBrand)
-  ) {
-    return finish("bebidas-con-alcohol");
   }
 
   // 5. Papeles y Descartables (incluye papel higiénico)

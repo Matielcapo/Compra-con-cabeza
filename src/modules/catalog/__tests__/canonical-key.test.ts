@@ -6,7 +6,11 @@ import {
   normalizeBrandAlias,
 } from "@/modules/catalog/canonical-key";
 import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
-import { normalizeVtexExternalId } from "@/modules/ingestion/vtex-expansion";
+import { partitionSourcesByConnector } from "@/modules/ingestion/daily-sync";
+import {
+  discoverVtexExpansionNodes,
+  normalizeVtexExternalId,
+} from "@/modules/ingestion/vtex-expansion";
 import {
   computeProductEquivalenceGroupKey,
   findNearbyAlternativesForMissingLine,
@@ -91,6 +95,72 @@ describe("canonical-key (Paso 2), brand aliases y exclusión de sales saborizada
         subcategorySlug: morixe.subcategory,
       }),
       "flan-polvo|vainilla"
+    );
+
+    const royalLight = classifyProductSectorAndSubcategory({
+      title: "FLAN LIGHT ROYAL VAIN PQX16G",
+      brand: "Royal",
+    });
+    assert.deepEqual(royalLight, {
+      sector: "harinas-y-reposteria",
+      subcategory: "reposteria-y-coberturas",
+    });
+
+    const paletaVacuna = classifyProductSectorAndSubcategory({
+      title: "Paleta Vacuna x kg",
+    });
+    assert.equal(paletaVacuna.sector, "carniceria-y-polleria");
+
+    const jugueteHueso = classifyProductSectorAndSubcategory({
+      title: "Juguete Hueso de Goma Perro",
+    });
+    assert.deepEqual(jugueteHueso, {
+      sector: "mascotas",
+      subcategory: "accesorios-mascotas",
+    });
+  });
+
+  it("discoverVtexExpansionNodes no encola nodos padre cuando un descendiente de profundidad >= 3 fue agregado", () => {
+    const tree = [
+      {
+        id: 1,
+        name: "Almacén",
+        children: [
+          {
+            id: 25,
+            name: "Para Preparar",
+            children: [
+              { id: 183, name: "Flanes", children: [] },
+              { id: 184, name: "Gelatinas", children: [] },
+            ],
+          },
+        ],
+      },
+    ];
+    const discovered = discoverVtexExpansionNodes(tree, "all");
+    const ids = discovered.map((n) => n.id);
+    assert.ok(ids.includes(183));
+    assert.ok(ids.includes(184));
+    assert.ok(!ids.includes(25), "No debe encolar nodo intermedio 25");
+    assert.ok(!ids.includes(1), "No debe encolar nodo raíz 1 (Almacén)");
+  });
+
+  it("partitionSourcesByConnector omite conectores no registrados (master-csv-restore) y sepa-zip", () => {
+    const { runnable, skipped } = partitionSourcesByConnector(
+      [
+        { id: "1", connectorKey: "master-csv-restore" },
+        { id: "2", connectorKey: "vtex-catalog-api" },
+        { id: "3", connectorKey: "sepa-zip" },
+      ],
+      (k) => k === "vtex-catalog-api"
+    );
+    assert.deepEqual(
+      runnable.map((s) => s.id),
+      ["2"]
+    );
+    assert.deepEqual(
+      skipped.map((s) => s.id),
+      ["1"]
     );
   });
 

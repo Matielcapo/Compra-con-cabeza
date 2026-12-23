@@ -40,7 +40,7 @@ import type {
   SourceRegistryContract,
 } from "./contracts";
 import type { IngestionDbExecutor } from "./registry";
-import { hasPackUnitDivergence } from "./vtex-expansion";
+import { hasPackUnitDivergence, normalizeVtexExternalId } from "./vtex-expansion";
 
 const LISTING_INSERT_CHUNK_SIZE = 100;
 const AUX_INSERT_CHUNK_SIZE = 200;
@@ -75,6 +75,7 @@ export interface IngestionRunReport {
   readonly shippingOptionsInserted: number;
   readonly priceHistoryRecorded: number;
   readonly errors: readonly IngestionRecordError[];
+  readonly batchMetadata?: Record<string, unknown>;
 }
 
 interface ValidatedListingPayload {
@@ -712,8 +713,8 @@ export class IngestionRunner {
           .update(merchants)
           .set({
             name: existing.name || name,
-            legalName: rawMerchant.legalName ?? null,
-            taxId: rawMerchant.taxId ?? null,
+            ...(rawMerchant.legalName ? { legalName: rawMerchant.legalName } : {}),
+            ...(rawMerchant.taxId ? { taxId: rawMerchant.taxId } : {}),
             websiteUrl: rawMerchant.websiteUrl ?? existing.websiteUrl ?? null,
             // Nunca sobrescribimos manualEstablishmentType / manualOverrideAt / manualOverrideNotes ni rawData
             establishmentType: classification.establishmentType,
@@ -971,10 +972,18 @@ export class IngestionRunner {
         continue;
       }
 
-      const batchDedupKey = data.externalId
-        ? `${merchantId}::ext::${data.externalId}`
-        : data.sourceUrl
-          ? `${merchantId}::url::${data.sourceUrl}`
+      const normalizedExternalId = data.externalId
+        ? normalizeVtexExternalId(data.externalId) || data.externalId
+        : null;
+      const normalizedData: ValidatedListingPayload =
+        normalizedExternalId !== data.externalId
+          ? { ...data, externalId: normalizedExternalId }
+          : data;
+
+      const batchDedupKey = normalizedData.externalId
+        ? `${merchantId}::ext::${normalizeExternalIdKey(normalizedData.externalId)}`
+        : normalizedData.sourceUrl
+          ? `${merchantId}::url::${normalizedData.sourceUrl}`
           : null;
       if (batchDedupKey) {
         if (seenBatchListingKeys.has(batchDedupKey)) {
@@ -987,7 +996,7 @@ export class IngestionRunner {
       validatedEntries.push({
         index: i,
         rawListing,
-        data,
+        data: normalizedData,
         merchantId,
       });
     }
@@ -995,16 +1004,35 @@ export class IngestionRunner {
     // 4. Vinculación determinística por GTIN/EAN-13 entre comercios (crea producto normalizado si no existe)
     const productIdByGtin = new Map<string, string>();
     const productNameByGtin = new Map<string, string>();
-    const gtinSampleMap = new Map<string, ValidatedListingPayload>();
+    const merchantNameById = new Map<string, string>();
+    for (const km of knownMerchants) {
+      merchantNameById.set(km.id, km.name);
+    }
+    for (const m of batch.merchants) {
+      const mId = m.externalRef ? merchantIdByRef.get(m.externalRef) : undefined;
+      if (mId && m.name) merchantNameById.set(mId, m.name);
+    }
+
+    const gtinSampleMap = new Map<string, { readonly data: ValidatedListingPayload; readonly merchantName: string | null }>();
     for (const entry of validatedEntries) {
       if (entry.data.gtin && !gtinSampleMap.has(entry.data.gtin)) {
-        gtinSampleMap.set(entry.data.gtin, entry.data);
+        gtinSampleMap.set(entry.data.gtin, {
+          data: entry.data,
+          merchantName: merchantNameById.get(entry.merchantId) ?? null,
+        });
       }
     }
 
     const uniqueGtins = [...gtinSampleMap.keys()];
     if (uniqueGtins.length > 0) {
-      for (const gtinChunk of chunkArray(uniqueGtins, GTIN_QUERY_CHUNK_SIZE)) {
+      // Incluir variantes GTIN-14 con cero inicial ("0" + EAN-13) y EAN-13 sin cero inicial
+      const expandedGtinQuerySet = new Set<string>();
+      for (const g of uniqueGtins) {
+        expandedGtinQuerySet.add(g);
+        if (g.length === 13) expandedGtinQuerySet.add(`0${g}`);
+        if (g.length === 14 && g.startsWith("0")) expandedGtinQuerySet.add(g.slice(1));
+      }
+      for (const gtinChunk of chunkArray([...expandedGtinQuerySet], GTIN_QUERY_CHUNK_SIZE)) {
         const existingGtinRows = await this.executor
           .select({
             id: products.id,
@@ -1012,12 +1040,30 @@ export class IngestionRunner {
             gtin: sql<string>`${products.attributes}->>'gtin'`,
           })
           .from(products)
-          .where(inArray(sql`${products.attributes}->>'gtin'`, gtinChunk));
+          .where(
+            and(
+              sql`${products.catalogStatus} <> 'ignorado'`,
+              inArray(sql`${products.attributes}->>'gtin'`, gtinChunk)
+            )
+          );
 
         for (const row of existingGtinRows) {
           if (row.gtin) {
             productIdByGtin.set(row.gtin, row.id);
             if (row.name) productNameByGtin.set(row.gtin, row.name);
+            if (row.gtin.length === 14 && row.gtin.startsWith("0")) {
+              const ean13 = row.gtin.slice(1);
+              if (!productIdByGtin.has(ean13)) {
+                productIdByGtin.set(ean13, row.id);
+                if (row.name) productNameByGtin.set(ean13, row.name);
+              }
+            } else if (row.gtin.length === 13) {
+              const g14 = `0${row.gtin}`;
+              if (!productIdByGtin.has(g14)) {
+                productIdByGtin.set(g14, row.id);
+                if (row.name) productNameByGtin.set(g14, row.name);
+              }
+            }
           }
         }
       }
@@ -1026,7 +1072,7 @@ export class IngestionRunner {
       // En modos `price_only` / `new_as_pending` el Catálogo Maestro controla la creación de `products`
       if (missingGtins.length > 0 && runMode === "default") {
         const newProductPayloads = missingGtins.map((gtin) => {
-          const sample = gtinSampleMap.get(gtin)!;
+          const { data: sample, merchantName } = gtinSampleMap.get(gtin)!;
           const candidate = buildNormalizedProductCandidate({
             rawTitle: sample.rawTitle,
             brand: sample.brand,
@@ -1040,6 +1086,7 @@ export class IngestionRunner {
             title: candidate.cleanedTitle || sample.rawTitle,
             brand: candidate.brand,
             rawCategories,
+            merchantName,
           });
           return {
             gtin,
@@ -1230,12 +1277,15 @@ export class IngestionRunner {
                 )
             );
             // Evitar mezclar multipack/sixpack/caja cerrada o distintos SKUs del mismo comercio bajo el mismo product_id
-            productId =
-              candidatePid &&
-              !blockedSameMerchant &&
-              (!candidateName || !hasPackUnitDivergence(data.rawTitle, candidateName))
-                ? candidatePid
-                : null;
+            // sin pisar a `null` un `product_id` existente.
+            const gtinCollisionBlocked =
+              blockedSameMerchant ||
+              (candidateName && hasPackUnitDivergence(data.rawTitle, candidateName));
+            if (candidatePid && !gtinCollisionBlocked) {
+              productId = candidatePid;
+            } else {
+              productId = existing?.productId ?? null;
+            }
             if (productId && !sameMerchantPrior) {
               existingByMerchantProduct.set(`${merchantId}::${productId}`, {
                 externalId: data.externalId,
@@ -1718,6 +1768,7 @@ export class IngestionRunner {
       shippingOptionsInserted,
       priceHistoryRecorded,
       errors,
+      batchMetadata: batch.metadata,
     };
   }
 }

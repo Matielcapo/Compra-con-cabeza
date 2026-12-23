@@ -1,4 +1,6 @@
 import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
 
 import { eq, sql } from "drizzle-orm";
 
@@ -281,6 +283,9 @@ async function main(): Promise<void> {
     150,
     Number(parseArgValue("--neon-limit-mb=") ?? String(DEFAULT_NEON_SAFETY_LIMIT_MB))
   );
+  const categoryRegexArg = parseArgValue("--category-regex=");
+  const categoryRegex = categoryRegexArg ? new RegExp(categoryRegexArg, "i") : null;
+  const reportFileArg = parseArgValue("--report-file=");
   const delayMs = Math.max(
     120,
     Number(parseArgValue("--delay-ms=") ?? (uncapped ? "160" : "260"))
@@ -329,7 +334,7 @@ async function main(): Promise<void> {
     if (dbMbBefore >= neonSafetyLimitMb) {
       haltedForDiskLimit = true;
       console.error(
-        `[expansion-vtex] Freno de seguridad activado: Neon alcanzó ${dbMbBefore} MB (>= ${neonSafetyLimitMb} MB).`
+        `[expansion-vtex] Freno de seguridad activado: Supabase/PostgreSQL alcanzó ${dbMbBefore} MB (>= ${neonSafetyLimitMb} MB).`
       );
       break;
     }
@@ -359,9 +364,9 @@ async function main(): Promise<void> {
           websiteUrl: store.baseUrl,
           origen: "real",
           defaultVerificacion: "no_verificado",
-          maxPagesPerQuery: 3,
-          maxListingsPerRun: 600,
-          delayMs: 300,
+          maxPagesPerQuery: 25,
+          maxListingsPerRun: 15000,
+          delayMs: 250,
           respectRobotsTxt: true,
           skipOutOfStock: true,
         },
@@ -429,10 +434,13 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const nodes = discoverVtexExpansionNodes(treeRes.data, tandaFilter, {
+    const discoveredNodes = discoverVtexExpansionNodes(treeRes.data, tandaFilter, {
       includeUnmatchedLeaves: uncapped,
       storeKey: store.key,
     });
+    const nodes = categoryRegex
+      ? discoveredNodes.filter((n) => categoryRegex.test(n.path))
+      : discoveredNodes;
     const tandaACount = nodes.filter((n) => n.tanda === "A").length;
     const tandaBCount = nodes.filter((n) => n.tanda === "B").length;
 
@@ -463,6 +471,7 @@ async function main(): Promise<void> {
     let pagesRetried = 0;
     let pagesFailed = 0;
     let nodesHit2500Cap = 0;
+    const incompleteNodes: string[] = [];
     let consecutiveRateLimits = 0;
     let nodesVisited = 0;
     let skippedExcluded = 0;
@@ -507,32 +516,38 @@ async function main(): Promise<void> {
         pagesRetried += pageRes.retries;
         if (!pageRes.ok) {
           pagesFailed += 1;
+          incompleteNodes.push(`${node.path} (page=${page}, status=${pageRes.status})`);
           if (pageRes.status === 403 || pageRes.status === 429) {
             consecutiveRateLimits += 1;
             if (consecutiveRateLimits >= 3) {
               stoppedEarlyReason = `HTTP ${pageRes.status} consecutivo (3x) en ${node.query}`;
-            } else {
-              await sleep(2_000);
+              break;
             }
+            await sleep(2_000);
           }
-          break;
+          continue;
         }
         consecutiveRateLimits = 0;
 
         const entries = Array.isArray(pageRes.data) ? pageRes.data : [];
         if (entries.length === 0) break;
-        if (to === 2499 && entries.length >= PAGE_SIZE) {
+        const hitConfiguredCap =
+          (to === 2499 || page === nodeMaxPages - 1) && entries.length >= PAGE_SIZE;
+        if (hitConfiguredCap) {
           hitVtex2500Cap = true;
           nodesHit2500Cap += 1;
-          // Si es nodo hoja y pega contra el tope de 2500, encolar segunda pasada invertida por precio
+          // Subdividir nodo hoja que alcanzó el tope por orden descendente y rangos de precio
           if (
             (!node.children || node.children.length === 0) &&
-            !node.query.includes("O=OrderByPriceDESC")
+            !node.query.includes("O=OrderByPriceDESC") &&
+            !node.query.includes("fq=P:[")
           ) {
-            nodeQueue.push({
-              ...node,
-              query: `${node.query}&O=OrderByPriceDESC`,
-            });
+            nodeQueue.push(
+              { ...node, query: `${node.query}&O=OrderByPriceDESC` },
+              { ...node, query: `${node.query}&fq=P:[0 TO 5000]` },
+              { ...node, query: `${node.query}&fq=P:[5000 TO 15000]` },
+              { ...node, query: `${node.query}&fq=P:[15000 TO 999999]` }
+            );
           }
         }
 
@@ -558,10 +573,29 @@ async function main(): Promise<void> {
             if (listingsByKey.size >= maxListingsPerStore) break;
 
             const sellers = Array.isArray(sku.sellers) ? sku.sellers : [];
-            const seller =
+            const defaultSeller =
               sellers.find((s: { readonly sellerDefault?: boolean }) => s.sellerDefault) ??
               sellers[0] ??
               null;
+            const fallbackAvailSeller = sellers.find((s: { readonly commertialOffer?: { readonly Price?: number; readonly AvailableQuantity?: number; readonly IsAvailable?: boolean } }) => {
+              const o = s.commertialOffer;
+              return (
+                o &&
+                typeof o.Price === "number" &&
+                o.Price > 0 &&
+                (o.IsAvailable === true ||
+                  (typeof o.AvailableQuantity === "number" && o.AvailableQuantity > 0))
+              );
+            });
+            const defOffer = defaultSeller?.commertialOffer;
+            const defUsable =
+              defOffer &&
+              typeof defOffer.Price === "number" &&
+              defOffer.Price > 0 &&
+              (defOffer.IsAvailable === true ||
+                (typeof defOffer.AvailableQuantity === "number" &&
+                  defOffer.AvailableQuantity > 0));
+            const seller = defUsable ? defaultSeller : (fallbackAvailSeller ?? defaultSeller);
             const offer = seller?.commertialOffer;
             if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
               continue;
@@ -572,9 +606,9 @@ async function main(): Promise<void> {
             }
 
             const isAvailable =
-              offer.IsAvailable !== false &&
-              typeof offer.AvailableQuantity === "number" &&
-              offer.AvailableQuantity > 0;
+              offer.IsAvailable === true ||
+              (typeof offer.AvailableQuantity === "number" &&
+                offer.AvailableQuantity > 0);
 
             if (!isAvailable) {
               skippedOutOfStock += 1;
@@ -729,6 +763,7 @@ async function main(): Promise<void> {
       pagesRetried,
       pagesFailed,
       nodesHit2500Cap,
+      incompleteNodesCount: incompleteNodes.length,
       collectedValidListings: listingsByKey.size,
       skippedOutOfStock,
       skippedExcluded,
@@ -754,20 +789,20 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log(
-    JSON.stringify(
-      {
-        action: "ingest_expansion_vtex",
-        mode: dryRun ? "dry-run" : "apply",
-        tandaFilter,
-        haltedForDiskLimit,
-        storesProcessed: storeReports.length,
-        stores: storeReports,
-      },
-      null,
-      2
-    )
-  );
+  const finalOutput = {
+    action: "ingest_expansion_vtex",
+    mode: dryRun ? "dry-run" : "apply",
+    tandaFilter,
+    haltedForDiskLimit,
+    storesProcessed: storeReports.length,
+    stores: storeReports,
+  };
+  if (reportFileArg) {
+    const outPath = path.resolve(process.cwd(), reportFileArg);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(finalOutput, null, 2), "utf8");
+  }
+  console.log(JSON.stringify(finalOutput, null, 2));
 }
 
 main()

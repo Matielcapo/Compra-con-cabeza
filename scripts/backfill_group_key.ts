@@ -19,9 +19,9 @@ async function main() {
     })
     .from(products);
 
-  const updates: Array<{ readonly id: string; readonly groupKey: string }> = [];
+  const updates: Array<{ readonly id: string; readonly groupKey: string | null }> = [];
   let unchanged = 0;
-  let nullKeys = 0;
+  let clearedToNull = 0;
 
   for (const row of rows) {
     const computed = computeProductEquivalenceGroupKey({
@@ -32,14 +32,11 @@ async function main() {
       presentationUnit: row.presentationUnit,
       quantity: row.quantity,
     });
-    if (!computed) {
-      nullKeys += 1;
-      continue;
-    }
-    if (computed === row.groupKey) {
+    if ((computed ?? null) === (row.groupKey ?? null)) {
       unchanged += 1;
       continue;
     }
+    if (computed === null) clearedToNull += 1;
     updates.push({ id: row.id, groupKey: computed });
   }
 
@@ -50,7 +47,7 @@ async function main() {
         totalProducts: rows.length,
         toUpdate: updates.length,
         unchanged,
-        nullKeys,
+        clearedToNull,
         sample: updates.slice(0, 10),
       },
       null,

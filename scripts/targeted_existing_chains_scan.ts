@@ -19,8 +19,10 @@ import {
   hasPackUnitDivergence,
   isExcludedNonSupermarketTitle,
   isMultipackOrBulkTitle,
+  normalizeVtexExternalId,
   type VtexTreeNode,
 } from "@/modules/ingestion/vtex-expansion";
+import { computeProductEquivalenceGroupKey } from "@/modules/optimizer/nearby-alternatives";
 import { DEFAULT_EXCLUDED_ANOMALY_FLAGS } from "@/modules/pricing-history/quality-outliers";
 
 const USER_AGENT = "ComparadorPreciosAR/1.0 (open price aggregator)";
@@ -782,16 +784,29 @@ async function main() {
       externalId: item.externalId,
       rawTitle: item.cleanTitle,
     });
-    listingsToInsert.push({ item, productId });
+    listingsToInsert.push({
+      item: { ...item, externalId: normalizeVtexExternalId(item.externalId) || item.externalId },
+      productId,
+    });
   }
 
   // Evaluate Presto Pronta 730g pair merge eligibility
   const prestaRow = prestoPairRes.rows.find((r) => r.id === "f8e6827e-f412-494e-b0ad-eac0b94db4dc");
-  const prestoRow = prestoPairRes.rows.find((r) => r.id === "72acbea9-99a3-430d-8b1d-f7cd3da41024");
+  const prestoCanonicalRow = prestoPairRes.rows.find((r) => r.id === "72acbea9-99a3-430d-8b1d-f7cd3da41024");
   let canMergePresto = false;
   let prestoRatio: number | null = null;
-  if (prestaRow && prestoRow && prestaRow.catalog_status !== "ignorado" && prestoRow.catalog_status !== "ignorado") {
-    const prices = [prestaRow.min_p, prestaRow.max_p, prestoRow.min_p, prestoRow.max_p]
+  if (
+    prestaRow &&
+    prestoCanonicalRow &&
+    prestaRow.catalog_status !== "ignorado" &&
+    prestoCanonicalRow.catalog_status !== "ignorado"
+  ) {
+    const prices = [
+      prestaRow.min_p,
+      prestaRow.max_p,
+      prestoCanonicalRow.min_p,
+      prestoCanonicalRow.max_p,
+    ]
       .map((v) => (v ? Number(v) : 0))
       .filter((n) => n > 0);
     if (prices.length >= 2) {
@@ -816,20 +831,20 @@ async function main() {
         await client.query(
           `
           INSERT INTO products (
-            id, name, brand, sector_slug, subcategory_slug,
+            id, name, brand, sector_slug, subcategory_slug, group_key,
             classification_source, classified_at,
             presentation_unit, quantity, image_url,
             catalog_status, locked_by_master, attributes
           )
           SELECT
-            v.id, v.name, v.brand, v.sector_slug, v.subcategory_slug,
+            v.id, v.name, v.brand, v.sector_slug, v.subcategory_slug, v.group_key,
             'rule', NOW(),
             v.presentation_unit, v.quantity, v.image_url,
             'borrador', false, v.attributes
           FROM UNNEST(
-            $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
-            $6::text[], $7::numeric[], $8::text[], $9::jsonb[]
-          ) AS v(id, name, brand, sector_slug, subcategory_slug, presentation_unit, quantity, image_url, attributes)
+            $1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+            $7::text[], $8::numeric[], $9::text[], $10::jsonb[]
+          ) AS v(id, name, brand, sector_slug, subcategory_slug, group_key, presentation_unit, quantity, image_url, attributes)
           `,
           [
             chunk.map((p) => p.id),
@@ -837,6 +852,16 @@ async function main() {
             chunk.map((p) => p.brand),
             chunk.map((p) => p.sector),
             chunk.map((p) => p.subcategory),
+            chunk.map((p) =>
+              computeProductEquivalenceGroupKey({
+                title: p.name,
+                brand: p.brand,
+                sectorSlug: p.sector,
+                subcategorySlug: p.subcategory,
+                presentationUnit: p.presentationUnit,
+                quantity: p.quantity !== null && p.quantity !== undefined ? String(p.quantity) : null,
+              })
+            ),
             chunk.map((p) => p.presentationUnit),
             chunk.map((p) => p.quantity),
             chunk.map((p) => p.imageUrl),
@@ -904,18 +929,19 @@ async function main() {
       }
 
       // 4. Merge PRESTA PRONTA 730g -> Presto Pronta 730g if eligible
-      if (canMergePresto && prestaRow && prestoRow) {
+      if (canMergePresto && prestaRow && prestoCanonicalRow) {
         await client.query(
           `UPDATE listings SET product_id = $1::uuid, updated_at = NOW() WHERE product_id = $2::uuid`,
-          [prestoRow.id, prestaRow.id]
+          [prestoCanonicalRow.id, prestaRow.id]
         );
         await client.query(
-          `UPDATE products SET catalog_status = 'ignorado', merged_into_id = $1::uuid, updated_at = NOW() WHERE id = $2::uuid`,
-          [prestoRow.id, prestaRow.id]
+          `UPDATE products SET catalog_status = 'ignorado', updated_at = NOW() WHERE id = $1::uuid`,
+          [prestaRow.id]
         );
         await client.query(
-          `INSERT INTO product_merge_log (source_product_id, target_product_id, reason, merged_at) VALUES ($1::uuid, $2::uuid, 'typo_presta_pronta_730g', NOW())`,
-          [prestaRow.id, prestoRow.id]
+          `INSERT INTO product_merge_log (merged_product_id, canonical_product_id, reason, method, snapshot_jsonb)
+           VALUES ($1::uuid, $2::uuid, 'typo_presta_pronta_730g', 'targeted_scan', '{}'::jsonb)`,
+          [prestaRow.id, prestoCanonicalRow.id]
         );
       }
 
