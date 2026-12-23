@@ -378,22 +378,31 @@ export class VtexCatalogApiAdapter
                 ? defaultSeller
                 : (fallbackAvailSeller ?? defaultSeller);
               const offer = seller?.commertialOffer;
-              if (!offer || typeof offer.Price !== "number" || offer.Price <= 0) {
+              if (!offer) {
                 continue;
               }
 
-              const isAvailable =
+              const rawPrice =
+                typeof offer.Price === "number" && Number.isFinite(offer.Price)
+                  ? offer.Price
+                  : 0;
+              const offerHasStock =
                 offer.IsAvailable === true ||
                 (typeof offer.AvailableQuantity === "number" &&
                   offer.AvailableQuantity > 0);
+              const isAvailable = offerHasStock && rawPrice > 0;
 
               if (!isAvailable && skipOutOfStock) {
                 skippedOutOfStockCount += 1;
                 continue;
               }
 
-              const unitPrice = parseMoneyString(offer.Price);
-              if (!unitPrice || Number(unitPrice) <= 0) continue;
+              const reportedZeroPrice = !isAvailable && rawPrice <= 0;
+              const unitPrice = reportedZeroPrice
+                ? "0.00"
+                : parseMoneyString(rawPrice);
+              if (!unitPrice) continue;
+              if (!reportedZeroPrice && Number(unitPrice) <= 0) continue;
 
               const rawTitle = decodeHtmlEntities(
                 asNonEmptyString(sku.nameComplete) ??
@@ -446,6 +455,7 @@ export class VtexCatalogApiAdapter
                   ...(gtin ? { gtin } : {}),
                   ...(brand ? { brand } : {}),
                   ...(categories.length > 0 ? { categories } : {}),
+                  ...(reportedZeroPrice ? { reportedZeroPrice: true } : {}),
                 },
               });
             }

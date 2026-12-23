@@ -12,6 +12,7 @@ import {
   parseValidArgentinaCoords,
   SchemaOrgJsonLdAdapter,
   SepaZipAdapter,
+  VtexCatalogApiAdapter,
   WooCommerceStoreApiAdapter,
   type IngestionBatch,
   type IngestionDbExecutor,
@@ -124,9 +125,14 @@ function createInMemoryRunnerExecutor() {
     update: (table: unknown) => ({
       set: (patch: Record<string, unknown>) => ({
         where: () => {
-          // Para el test de idempotencia aplicamos el patch sobre el último/matching registro si aplica
           const store = getStore(table);
-          if (store.length > 0 && table === listings && patch.unitPrice) {
+          if (
+            store.length > 0 &&
+            table === listings &&
+            (patch.unitPrice !== undefined ||
+              patch.availabilityStatus !== undefined ||
+              patch.observedAt !== undefined)
+          ) {
             store[0] = { ...store[0], ...patch };
           }
           return Promise.resolve([]);
@@ -563,5 +569,212 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     assert.equal(run2.priceHistoryRecorded, 0);
     assert.equal(state.listings.length, 2, "No deben duplicarse publicaciones en listings.");
     assert.equal(state.products.length, 1, "No deben duplicarse productos en products.");
+  });
+
+  it("price_only inyecta skipOutOfStock:false en vtex-catalog-api y emite SKU agotado con Price:0", async () => {
+    let seenSkipOutOfStock: unknown = "unset";
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) {
+        return new Response("User-agent: *\nAllow: /\n", { status: 200 });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            productId: "684244",
+            productName: "Flan dulce de leche Exquisita sobre 40 g.",
+            brand: "Exquisita",
+            categories: ["/Almacén/Para Preparar/Flanes/"],
+            link: "https://tienda-vtex.invalid/flan-ddl-40g/p",
+            items: [
+              {
+                itemId: "0071312",
+                nameComplete: "Flan dulce de leche Exquisita sobre 40 g.",
+                ean: "7790070413130",
+                sellers: [
+                  {
+                    sellerId: "1",
+                    sellerDefault: true,
+                    commertialOffer: {
+                      Price: 0,
+                      AvailableQuantity: 0,
+                      IsAvailable: false,
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const realAdapter = new VtexCatalogApiAdapter({ fetchFn: mockFetch });
+    const spyAdapter = {
+      metadata: realAdapter.metadata,
+      validateConfig: (c: unknown) => realAdapter.validateConfig(c),
+      fetchBatch: async (ctx: Parameters<VtexCatalogApiAdapter["fetchBatch"]>[0]) => {
+        seenSkipOutOfStock = ctx.source.config.skipOutOfStock;
+        return realAdapter.fetchBatch(ctx);
+      },
+    };
+
+    const connectorRegistry = new InMemoryConnectorRegistry();
+    connectorRegistry.register(spyAdapter);
+
+    const source: SourceDescriptor = {
+      id: "src-vtex-price-only",
+      connectorKey: "vtex-catalog-api",
+      name: "Tienda VTEX Test",
+      sourceType: "vtex_catalog_api",
+      status: "activo",
+      metadata: {},
+      config: {
+        baseUrl: "https://tienda-vtex.invalid",
+        merchantName: "Tienda VTEX",
+        merchantExternalRef: "vtex:tienda-vtex.invalid",
+        origen: "prueba",
+        defaultVerificacion: "no_verificado",
+        queries: ["fq=alternateIds_Ean:7790070413130"],
+        maxPagesPerQuery: 1,
+        maxListingsPerRun: 10,
+        delayMs: 0,
+        skipOutOfStock: true,
+      },
+    };
+    const mockSourceRegistry = {
+      getById: async (id: string) => (id === source.id ? source : null),
+    } as unknown as SourceRegistryContract;
+
+    const { executor, state } = createInMemoryRunnerExecutor();
+    const runner = new IngestionRunner(executor, connectorRegistry, mockSourceRegistry);
+
+    // 1. Con runMode='price_only', runner inyecta skipOutOfStock:false y descarta el agotado nuevo ($0)
+    const report = await runner.runSource(source.id, { runMode: "price_only" });
+    assert.equal(seenSkipOutOfStock, false);
+    assert.equal(report.listingsInserted, 0);
+    assert.equal(report.listingsSkipped, 1);
+    assert.equal(state.listings.length, 0);
+
+    // 2. El adaptador directo con skipOutOfStock:false emite unitPrice='0.00' + reportedZeroPrice:true
+    const directBatch = await realAdapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        ...source,
+        config: { ...source.config, skipOutOfStock: false } as never,
+      },
+    });
+    assert.equal(directBatch.listings.length, 1);
+    assert.equal(directBatch.listings[0].externalId, "71312");
+    assert.equal(directBatch.listings[0].availabilityStatus, "no_disponible");
+    assert.equal(directBatch.listings[0].unitPrice, "0.00");
+    assert.equal(directBatch.listings[0].rawData.reportedZeroPrice, true);
+  });
+
+  it("SKU no_disponible con Price:0 preserva último unit_price válido en listings y price_history sin duplicar si ya estaba agotado", async () => {
+    const { executor, state } = createInMemoryRunnerExecutor();
+    const runner = new IngestionRunner(
+      executor,
+      new InMemoryConnectorRegistry(),
+      {} as SourceRegistryContract
+    );
+
+    const t1 = new Date("2026-12-20T07:00:00Z");
+    const t2 = new Date("2026-12-21T07:00:00Z");
+    const t3 = new Date("2026-12-22T07:00:00Z");
+
+    // Carga inicial disponible a $1400.00
+    const initialBatch: IngestionBatch = {
+      sourceId: "src-vtex-oos",
+      connectorKey: "vtex-catalog-api",
+      origen: "prueba",
+      defaultVerificacion: "no_verificado",
+      fetchedAt: t1,
+      merchants: [
+        {
+          externalRef: "vtex:test-chain",
+          name: "Cadena Test",
+          establishmentTypeHint: "supermercado",
+          rawData: {},
+        },
+      ],
+      branches: [],
+      listings: [
+        {
+          externalId: "71312",
+          merchantExternalRef: "vtex:test-chain",
+          rawTitle: "Flan dulce de leche Exquisita sobre 40 g.",
+          gtin: "7790070413130",
+          unitPrice: "1400.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "no_verificado",
+          availabilityStatus: "disponible",
+          observedAt: t1,
+          rawData: { platform: "vtex_catalog_api", itemId: "71312" },
+        },
+      ],
+    };
+    const r1 = await runner.persistBatch(initialBatch, t1, { runMode: "default" });
+    assert.equal(r1.listingsInserted, 1);
+    assert.equal(state.priceHistory.length, 1);
+    assert.equal(state.listings[0].unitPrice, "1400.00");
+
+    // Se agota con Price: 0 (tanto en unlocked como simulando locked en segunda prueba)
+    const oosZeroBatch: IngestionBatch = {
+      ...initialBatch,
+      fetchedAt: t2,
+      listings: [
+        {
+          ...initialBatch.listings[0],
+          unitPrice: "0.00",
+          availabilityStatus: "no_disponible",
+          observedAt: t2,
+          rawData: {
+            platform: "vtex_catalog_api",
+            itemId: "71312",
+            reportedZeroPrice: true,
+          },
+        },
+        // Nuevo SKU agotado con $0 -> debe descartarse
+        {
+          externalId: "99999",
+          merchantExternalRef: "vtex:test-chain",
+          rawTitle: "SKU Nuevo Agotado",
+          unitPrice: "0.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "no_verificado",
+          availabilityStatus: "no_disponible",
+          observedAt: t2,
+          rawData: { platform: "vtex_catalog_api", reportedZeroPrice: true },
+        },
+      ],
+    };
+
+    const r2 = await runner.persistBatch(oosZeroBatch, t2, { runMode: "price_only" });
+    assert.equal(r2.listingsInserted, 0);
+    assert.equal(r2.listingsUpdated, 1);
+    assert.equal(r2.listingsSkipped, 1);
+    assert.equal(r2.priceHistoryRecorded, 1);
+    assert.equal(state.listings.length, 1);
+    assert.equal(state.listings[0].availabilityStatus, "no_disponible");
+    assert.equal(state.listings[0].unitPrice, "1400.00", "Nunca debe pisar unit_price con 0.00");
+    assert.equal((state.listings[0].rawData as Record<string, unknown>).reportedZeroPrice, true);
+    assert.equal(state.priceHistory.length, 2);
+    assert.equal(state.priceHistory[1].price, "1400.00", "price_history debe guardar el último precio válido");
+
+    // Re-ejecución estando YA no_disponible con Price: 0 -> NO duplica price_history ni pisa precio
+    const oosRepeatBatch: IngestionBatch = {
+      ...oosZeroBatch,
+      fetchedAt: t3,
+      listings: [{ ...oosZeroBatch.listings[0], observedAt: t3 }],
+    };
+    const r3 = await runner.persistBatch(oosRepeatBatch, t3, { runMode: "price_only" });
+    assert.equal(r3.priceHistoryRecorded, 0);
+    assert.equal(state.priceHistory.length, 2);
+    assert.equal(state.listings[0].unitPrice, "1400.00");
+    assert.equal(state.listings[0].availabilityStatus, "no_disponible");
   });
 });

@@ -289,6 +289,7 @@ interface PreparedListingWork {
   readonly productId: string | null;
   readonly existing: ExistingListingRow | null;
   readonly insertAsPending?: boolean;
+  readonly preserveExistingPriceOnOos?: boolean;
 }
 
 const SAME_MERCHANT_PACK_SET_REGEX =
@@ -547,12 +548,24 @@ export class IngestionRunner {
     }
 
     const startedAt = new Date();
+    const effectiveRunMode = resolveIngestionRunMode(options?.runMode);
 
     // Para `sitemap-jsonld`, inyectar en memoria las URLs ya conocidas en DB
     // (agotadas y rastreadas) para priorizar URLs nuevas/activas, limitar re-chequeos
     // de agotados y no desperdiciar cupo/disco en páginas nuevas ya agotadas.
     let runtimeSource = source;
-    if (source.connectorKey === "sitemap-jsonld") {
+    if (
+      effectiveRunMode === "price_only" &&
+      source.connectorKey === "vtex-catalog-api"
+    ) {
+      runtimeSource = {
+        ...source,
+        config: {
+          ...source.config,
+          skipOutOfStock: false,
+        },
+      };
+    } else if (source.connectorKey === "sitemap-jsonld") {
       const existingRows = await this.executor
         .select({
           sourceUrl: listings.sourceUrl,
@@ -1255,6 +1268,34 @@ export class IngestionRunner {
             : undefined) ??
           null;
 
+        const incomingPriceNum = Number(data.unitPrice);
+        const isZeroPriceOutOfStock =
+          data.availabilityStatus === "no_disponible" &&
+          (!Number.isFinite(incomingPriceNum) ||
+            incomingPriceNum <= 0 ||
+            data.rawData.reportedZeroPrice === true);
+
+        if (isZeroPriceOutOfStock) {
+          if (!existing) {
+            listingsSkipped += 1;
+            continue;
+          }
+          const existingPriceNum = Number(existing.unitPrice);
+          if (!Number.isFinite(existingPriceNum) || existingPriceNum <= 0) {
+            listingsSkipped += 1;
+            continue;
+          }
+        }
+
+        const effectiveData: ValidatedListingPayload =
+          isZeroPriceOutOfStock && existing
+            ? {
+                ...data,
+                unitPrice: existing.unitPrice,
+                currency: existing.currency,
+              }
+            : data;
+
         const isExistingLocked = Boolean(
           existing && (existing.mappingLocked || existing.productLockedByMaster)
         );
@@ -1333,15 +1374,27 @@ export class IngestionRunner {
         const decision = planListingPersistenceAction(
           existing,
           {
-            productId,
-            rawTitle: data.rawTitle,
-            merchantBranchId,
-            sourceUrl: data.sourceUrl,
-            unitPrice: data.unitPrice,
-            currency: data.currency,
-            verificacion: data.verificacion,
-            availabilityStatus: data.availabilityStatus,
-            observedAt: data.observedAt,
+            productId:
+              isZeroPriceOutOfStock && existing
+                ? existing.productId
+                : productId,
+            rawTitle:
+              isZeroPriceOutOfStock && existing
+                ? existing.rawTitle
+                : effectiveData.rawTitle,
+            merchantBranchId:
+              isZeroPriceOutOfStock && existing
+                ? existing.merchantBranchId
+                : merchantBranchId,
+            sourceUrl:
+              isZeroPriceOutOfStock && existing
+                ? existing.sourceUrl
+                : effectiveData.sourceUrl,
+            unitPrice: effectiveData.unitPrice,
+            currency: effectiveData.currency,
+            verificacion: effectiveData.verificacion,
+            availabilityStatus: effectiveData.availabilityStatus,
+            observedAt: effectiveData.observedAt,
           },
           runMode
         );
@@ -1349,17 +1402,18 @@ export class IngestionRunner {
         const work: PreparedListingWork = {
           index,
           rawListing,
-          data,
+          data: effectiveData,
           merchantId,
           merchantBranchId,
           productId:
             decision.action === "insert_pending"
               ? null
-              : isExistingLocked
+              : isExistingLocked || (isZeroPriceOutOfStock && existing)
                 ? existing!.productId
                 : productId,
           existing,
           insertAsPending: decision.action === "insert_pending",
+          preserveExistingPriceOnOos: Boolean(isZeroPriceOutOfStock && existing),
         };
 
         if (decision.action === "skip_new") {
@@ -1577,27 +1631,42 @@ export class IngestionRunner {
     for (const work of toUpdateFull) {
       const existing = work.existing!;
       try {
-        await this.executor
-          .update(listings)
-          .set({
-            merchantId: work.merchantId,
-            merchantBranchId: work.merchantBranchId,
-            productId: work.productId,
-            rawTitle: work.data.rawTitle,
-            rawDescription: work.data.rawDescription,
-            rawData: work.data.rawData,
-            sourceUrl: work.data.sourceUrl,
-            unitPrice: work.data.unitPrice,
-            currency: work.data.currency,
-            origen: work.data.origen,
-            verificacion: work.data.verificacion,
-            availabilityStatus: work.data.availabilityStatus,
-            observedAt: work.data.observedAt,
-            fetchedAt: batch.fetchedAt,
-            isActive: true,
-            updatedAt: now,
-          })
-          .where(eq(listings.id, existing.id));
+        if (work.preserveExistingPriceOnOos) {
+          await this.executor
+            .update(listings)
+            .set({
+              rawData: work.data.rawData,
+              verificacion: work.data.verificacion,
+              availabilityStatus: "no_disponible",
+              observedAt: work.data.observedAt,
+              fetchedAt: batch.fetchedAt,
+              isActive: true,
+              updatedAt: now,
+            })
+            .where(eq(listings.id, existing.id));
+        } else {
+          await this.executor
+            .update(listings)
+            .set({
+              merchantId: work.merchantId,
+              merchantBranchId: work.merchantBranchId,
+              productId: work.productId,
+              rawTitle: work.data.rawTitle,
+              rawDescription: work.data.rawDescription,
+              rawData: work.data.rawData,
+              sourceUrl: work.data.sourceUrl,
+              unitPrice: work.data.unitPrice,
+              currency: work.data.currency,
+              origen: work.data.origen,
+              verificacion: work.data.verificacion,
+              availabilityStatus: work.data.availabilityStatus,
+              observedAt: work.data.observedAt,
+              fetchedAt: batch.fetchedAt,
+              isActive: true,
+              updatedAt: now,
+            })
+            .where(eq(listings.id, existing.id));
+        }
 
         listingsUpdated += 1;
 
@@ -1611,24 +1680,30 @@ export class IngestionRunner {
             listingId: existing.id,
             productId: work.productId,
             sourceId: batch.sourceId,
-            price: work.data.unitPrice,
-            currency: work.data.currency,
+            price: work.preserveExistingPriceOnOos
+              ? existing.unitPrice
+              : work.data.unitPrice,
+            currency: work.preserveExistingPriceOnOos
+              ? existing.currency
+              : work.data.currency,
             origen: work.data.origen,
             verificacion: work.data.verificacion,
             recordedAt: work.data.observedAt,
           });
         }
 
-        if (work.rawListing.volumeTiers && work.rawListing.volumeTiers.length > 0) {
-          updatedWithTiersIds.push(existing.id);
+        if (!work.preserveExistingPriceOnOos) {
+          if (work.rawListing.volumeTiers && work.rawListing.volumeTiers.length > 0) {
+            updatedWithTiersIds.push(existing.id);
+          }
+          if (
+            work.rawListing.shippingOptions &&
+            work.rawListing.shippingOptions.length > 0
+          ) {
+            updatedWithShippingIds.push(existing.id);
+          }
+          collectAuxRows(work, existing.id);
         }
-        if (
-          work.rawListing.shippingOptions &&
-          work.rawListing.shippingOptions.length > 0
-        ) {
-          updatedWithShippingIds.push(existing.id);
-        }
-        collectAuxRows(work, existing.id);
       } catch (error: unknown) {
         listingsFailed += 1;
         errors.push({
@@ -1644,19 +1719,34 @@ export class IngestionRunner {
     for (const work of toUpdateLockedPrice) {
       const existing = work.existing!;
       try {
-        await this.executor
-          .update(listings)
-          .set({
-            unitPrice: work.data.unitPrice,
-            currency: work.data.currency,
-            verificacion: work.data.verificacion,
-            availabilityStatus: work.data.availabilityStatus,
-            observedAt: work.data.observedAt,
-            fetchedAt: batch.fetchedAt,
-            isActive: true,
-            updatedAt: now,
-          })
-          .where(eq(listings.id, existing.id));
+        if (work.preserveExistingPriceOnOos) {
+          await this.executor
+            .update(listings)
+            .set({
+              rawData: work.data.rawData,
+              verificacion: work.data.verificacion,
+              availabilityStatus: "no_disponible",
+              observedAt: work.data.observedAt,
+              fetchedAt: batch.fetchedAt,
+              isActive: true,
+              updatedAt: now,
+            })
+            .where(eq(listings.id, existing.id));
+        } else {
+          await this.executor
+            .update(listings)
+            .set({
+              unitPrice: work.data.unitPrice,
+              currency: work.data.currency,
+              verificacion: work.data.verificacion,
+              availabilityStatus: work.data.availabilityStatus,
+              observedAt: work.data.observedAt,
+              fetchedAt: batch.fetchedAt,
+              isActive: true,
+              updatedAt: now,
+            })
+            .where(eq(listings.id, existing.id));
+        }
 
         listingsUpdated += 1;
 
@@ -1664,8 +1754,12 @@ export class IngestionRunner {
           listingId: existing.id,
           productId: existing.productId,
           sourceId: batch.sourceId,
-          price: work.data.unitPrice,
-          currency: work.data.currency,
+          price: work.preserveExistingPriceOnOos
+            ? existing.unitPrice
+            : work.data.unitPrice,
+          currency: work.preserveExistingPriceOnOos
+            ? existing.currency
+            : work.data.currency,
           origen: work.data.origen,
           verificacion: work.data.verificacion,
           recordedAt: work.data.observedAt,
