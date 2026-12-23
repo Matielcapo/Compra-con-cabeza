@@ -43,6 +43,7 @@ import type { IngestionDbExecutor } from "./registry";
 import { hasPackUnitDivergence, normalizeVtexExternalId } from "./vtex-expansion";
 
 const LISTING_INSERT_CHUNK_SIZE = 100;
+const LISTING_UPDATE_CHUNK_SIZE = 250;
 const AUX_INSERT_CHUNK_SIZE = 200;
 const GTIN_QUERY_CHUNK_SIZE = 400;
 
@@ -620,6 +621,7 @@ export class IngestionRunner {
     options?: { readonly runMode?: IngestionRunMode }
   ): Promise<IngestionRunReport> {
     const runMode = resolveIngestionRunMode(options?.runMode);
+    const persistStartedAt = Date.now();
     if (!isValidOrigin(batch.origen)) {
       throw new Error(
         `El lote de ingesta no declara un 'origen' válido (${String(batch.origen)}).`
@@ -1287,14 +1289,27 @@ export class IngestionRunner {
           }
         }
 
+        const effectiveVerificacion: VerificationStatus =
+          existing &&
+          existing.verificacion === "verificado" &&
+          data.verificacion === "no_verificado"
+            ? "verificado"
+            : data.verificacion;
+
         const effectiveData: ValidatedListingPayload =
           isZeroPriceOutOfStock && existing
             ? {
                 ...data,
                 unitPrice: existing.unitPrice,
                 currency: existing.currency,
+                verificacion: effectiveVerificacion,
               }
-            : data;
+            : effectiveVerificacion !== data.verificacion
+              ? {
+                  ...data,
+                  verificacion: effectiveVerificacion,
+                }
+              : data;
 
         const isExistingLocked = Boolean(
           existing && (existing.mappingLocked || existing.productLockedByMaster)
@@ -1623,136 +1638,23 @@ export class IngestionRunner {
       }
     }
 
-    // 7B. Actualizar publicaciones modificadas
+    // 7B. Actualizar publicaciones modificadas en bloques (con fallback fila-a-fila ante error)
     const updatedWithTiersIds: string[] = [];
     const updatedWithShippingIds: string[] = [];
     const now = new Date();
+    const nowIso = now.toISOString();
+    const fetchedAtIso = batch.fetchedAt.toISOString();
+    const canBulkExecute = typeof this.executor.execute === "function";
 
-    for (const work of toUpdateFull) {
+    const finalizeFullUpdatedRow = (work: PreparedListingWork): void => {
       const existing = work.existing!;
-      try {
-        if (work.preserveExistingPriceOnOos) {
-          await this.executor
-            .update(listings)
-            .set({
-              rawData: work.data.rawData,
-              verificacion: work.data.verificacion,
-              availabilityStatus: "no_disponible",
-              observedAt: work.data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-              updatedAt: now,
-            })
-            .where(eq(listings.id, existing.id));
-        } else {
-          await this.executor
-            .update(listings)
-            .set({
-              merchantId: work.merchantId,
-              merchantBranchId: work.merchantBranchId,
-              productId: work.productId,
-              rawTitle: work.data.rawTitle,
-              rawDescription: work.data.rawDescription,
-              rawData: work.data.rawData,
-              sourceUrl: work.data.sourceUrl,
-              unitPrice: work.data.unitPrice,
-              currency: work.data.currency,
-              origen: work.data.origen,
-              verificacion: work.data.verificacion,
-              availabilityStatus: work.data.availabilityStatus,
-              observedAt: work.data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-              updatedAt: now,
-            })
-            .where(eq(listings.id, existing.id));
-        }
+      listingsUpdated += 1;
 
-        listingsUpdated += 1;
-
-        const historyChanged = shouldRecordPriceHistoryOnUpdate(
-          existing,
-          work.data
-        );
-
-        if (historyChanged) {
-          pendingHistoryRows.push({
-            listingId: existing.id,
-            productId: work.productId,
-            sourceId: batch.sourceId,
-            price: work.preserveExistingPriceOnOos
-              ? existing.unitPrice
-              : work.data.unitPrice,
-            currency: work.preserveExistingPriceOnOos
-              ? existing.currency
-              : work.data.currency,
-            origen: work.data.origen,
-            verificacion: work.data.verificacion,
-            recordedAt: work.data.observedAt,
-          });
-        }
-
-        if (!work.preserveExistingPriceOnOos) {
-          if (work.rawListing.volumeTiers && work.rawListing.volumeTiers.length > 0) {
-            updatedWithTiersIds.push(existing.id);
-          }
-          if (
-            work.rawListing.shippingOptions &&
-            work.rawListing.shippingOptions.length > 0
-          ) {
-            updatedWithShippingIds.push(existing.id);
-          }
-          collectAuxRows(work, existing.id);
-        }
-      } catch (error: unknown) {
-        listingsFailed += 1;
-        errors.push({
-          entity: "listing",
-          index: work.index,
-          externalRef: work.data.externalId,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    // 7B-Lock. Actualizar SOLO precio/stock/fechas en publicaciones bloqueadas por Catálogo Maestro
-    for (const work of toUpdateLockedPrice) {
-      const existing = work.existing!;
-      try {
-        if (work.preserveExistingPriceOnOos) {
-          await this.executor
-            .update(listings)
-            .set({
-              rawData: work.data.rawData,
-              verificacion: work.data.verificacion,
-              availabilityStatus: "no_disponible",
-              observedAt: work.data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-              updatedAt: now,
-            })
-            .where(eq(listings.id, existing.id));
-        } else {
-          await this.executor
-            .update(listings)
-            .set({
-              unitPrice: work.data.unitPrice,
-              currency: work.data.currency,
-              verificacion: work.data.verificacion,
-              availabilityStatus: work.data.availabilityStatus,
-              observedAt: work.data.observedAt,
-              fetchedAt: batch.fetchedAt,
-              isActive: true,
-              updatedAt: now,
-            })
-            .where(eq(listings.id, existing.id));
-        }
-
-        listingsUpdated += 1;
-
+      const historyChanged = shouldRecordPriceHistoryOnUpdate(existing, work.data);
+      if (historyChanged) {
         pendingHistoryRows.push({
           listingId: existing.id,
-          productId: existing.productId,
+          productId: work.productId,
           sourceId: batch.sourceId,
           price: work.preserveExistingPriceOnOos
             ? existing.unitPrice
@@ -1764,23 +1666,335 @@ export class IngestionRunner {
           verificacion: work.data.verificacion,
           recordedAt: work.data.observedAt,
         });
-      } catch (error: unknown) {
-        listingsFailed += 1;
-        errors.push({
-          entity: "listing",
-          index: work.index,
-          externalRef: work.data.externalId,
-          reason: error instanceof Error ? error.message : String(error),
-        });
+      }
+
+      if (!work.preserveExistingPriceOnOos) {
+        if (work.rawListing.volumeTiers && work.rawListing.volumeTiers.length > 0) {
+          updatedWithTiersIds.push(existing.id);
+        }
+        if (
+          work.rawListing.shippingOptions &&
+          work.rawListing.shippingOptions.length > 0
+        ) {
+          updatedWithShippingIds.push(existing.id);
+        }
+        collectAuxRows(work, existing.id);
+      }
+    };
+
+    const toUpdateFullNormal = toUpdateFull.filter(
+      (w) => !w.preserveExistingPriceOnOos
+    );
+    const toUpdateFullPreserveOos = toUpdateFull.filter(
+      (w) => w.preserveExistingPriceOnOos
+    );
+
+    for (const chunk of chunkArray(toUpdateFullNormal, LISTING_UPDATE_CHUNK_SIZE)) {
+      let bulkOk = false;
+      if (canBulkExecute) {
+        try {
+          const valuesSql = sql.join(
+            chunk.map((w) => {
+              const ex = w.existing!;
+              return sql`(${ex.id}::uuid, ${w.merchantId}::uuid, ${w.merchantBranchId}::uuid, ${w.productId}::uuid, ${w.data.rawTitle}::text, ${w.data.rawDescription}::text, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.sourceUrl}::text, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.origen}::data_origin, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+            }),
+            sql`, `
+          );
+          await this.executor.execute!(sql`
+            UPDATE listings AS l
+            SET
+              merchant_id = v.merchant_id,
+              merchant_branch_id = v.merchant_branch_id,
+              product_id = v.product_id,
+              raw_title = v.raw_title,
+              raw_description = v.raw_description,
+              raw_data = v.raw_data,
+              source_url = v.source_url,
+              unit_price = v.unit_price,
+              currency = v.currency,
+              origen = v.origen,
+              verificacion = v.verificacion,
+              availability_status = v.availability_status,
+              observed_at = v.observed_at,
+              fetched_at = v.fetched_at,
+              is_active = true,
+              updated_at = v.updated_at
+            FROM (VALUES ${valuesSql}) AS v(
+              id, merchant_id, merchant_branch_id, product_id,
+              raw_title, raw_description, raw_data, source_url,
+              unit_price, currency, origen, verificacion,
+              availability_status, observed_at, fetched_at, updated_at
+            )
+            WHERE l.id = v.id
+          `);
+          for (const work of chunk) {
+            finalizeFullUpdatedRow(work);
+          }
+          bulkOk = true;
+        } catch {
+          bulkOk = false;
+        }
+      }
+
+      if (!bulkOk) {
+        for (const work of chunk) {
+          const existing = work.existing!;
+          try {
+            await this.executor
+              .update(listings)
+              .set({
+                merchantId: work.merchantId,
+                merchantBranchId: work.merchantBranchId,
+                productId: work.productId,
+                rawTitle: work.data.rawTitle,
+                rawDescription: work.data.rawDescription,
+                rawData: work.data.rawData,
+                sourceUrl: work.data.sourceUrl,
+                unitPrice: work.data.unitPrice,
+                currency: work.data.currency,
+                origen: work.data.origen,
+                verificacion: work.data.verificacion,
+                availabilityStatus: work.data.availabilityStatus,
+                observedAt: work.data.observedAt,
+                fetchedAt: batch.fetchedAt,
+                isActive: true,
+                updatedAt: now,
+              })
+              .where(eq(listings.id, existing.id));
+            finalizeFullUpdatedRow(work);
+          } catch (error: unknown) {
+            listingsFailed += 1;
+            errors.push({
+              entity: "listing",
+              index: work.index,
+              externalRef: work.data.externalId,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
       }
     }
 
-    // Backfill no destructivo de `products.image_url` si estaba NULL
-    for (const [prodId, imgUrl] of productImageBackfill.entries()) {
-      await this.executor
-        .update(products)
-        .set({ imageUrl: imgUrl, updatedAt: now })
-        .where(and(eq(products.id, prodId), sql`${products.imageUrl} IS NULL`));
+    // 7B-OOS. Updates que preservan unit_price/currency (no_disponible con Price <= 0)
+    const toUpdateLockedNormal = toUpdateLockedPrice.filter(
+      (w) => !w.preserveExistingPriceOnOos
+    );
+    const toUpdateLockedPreserveOos = toUpdateLockedPrice.filter(
+      (w) => w.preserveExistingPriceOnOos
+    );
+    const allPreserveOosUpdates = [
+      ...toUpdateFullPreserveOos,
+      ...toUpdateLockedPreserveOos,
+    ];
+
+    const finalizePreserveOosRow = (work: PreparedListingWork): void => {
+      const existing = work.existing!;
+      listingsUpdated += 1;
+      if (shouldRecordPriceHistoryOnUpdate(existing, work.data)) {
+        pendingHistoryRows.push({
+          listingId: existing.id,
+          productId: existing.productId,
+          sourceId: batch.sourceId,
+          price: existing.unitPrice,
+          currency: existing.currency,
+          origen: work.data.origen,
+          verificacion: work.data.verificacion,
+          recordedAt: work.data.observedAt,
+        });
+      }
+    };
+
+    for (const chunk of chunkArray(
+      allPreserveOosUpdates,
+      LISTING_UPDATE_CHUNK_SIZE
+    )) {
+      let bulkOk = false;
+      if (canBulkExecute) {
+        try {
+          const valuesSql = sql.join(
+            chunk.map((w) => {
+              const ex = w.existing!;
+              return sql`(${ex.id}::uuid, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.verificacion}::verification_status, ${"no_disponible"}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+            }),
+            sql`, `
+          );
+          await this.executor.execute!(sql`
+            UPDATE listings AS l
+            SET
+              raw_data = v.raw_data,
+              verificacion = v.verificacion,
+              availability_status = v.availability_status,
+              observed_at = v.observed_at,
+              fetched_at = v.fetched_at,
+              is_active = true,
+              updated_at = v.updated_at
+            FROM (VALUES ${valuesSql}) AS v(
+              id, raw_data, verificacion, availability_status,
+              observed_at, fetched_at, updated_at
+            )
+            WHERE l.id = v.id
+          `);
+          for (const work of chunk) {
+            finalizePreserveOosRow(work);
+          }
+          bulkOk = true;
+        } catch {
+          bulkOk = false;
+        }
+      }
+
+      if (!bulkOk) {
+        for (const work of chunk) {
+          const existing = work.existing!;
+          try {
+            await this.executor
+              .update(listings)
+              .set({
+                rawData: work.data.rawData,
+                verificacion: work.data.verificacion,
+                availabilityStatus: "no_disponible",
+                observedAt: work.data.observedAt,
+                fetchedAt: batch.fetchedAt,
+                isActive: true,
+                updatedAt: now,
+              })
+              .where(eq(listings.id, existing.id));
+            finalizePreserveOosRow(work);
+          } catch (error: unknown) {
+            listingsFailed += 1;
+            errors.push({
+              entity: "listing",
+              index: work.index,
+              externalRef: work.data.externalId,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+    }
+
+    // 7B-Lock. Actualizar SOLO precio/stock/fechas en publicaciones bloqueadas por Catálogo Maestro (en bloques)
+    const finalizeLockedRow = (work: PreparedListingWork): void => {
+      const existing = work.existing!;
+      listingsUpdated += 1;
+      pendingHistoryRows.push({
+        listingId: existing.id,
+        productId: existing.productId,
+        sourceId: batch.sourceId,
+        price: work.data.unitPrice,
+        currency: work.data.currency,
+        origen: work.data.origen,
+        verificacion: work.data.verificacion,
+        recordedAt: work.data.observedAt,
+      });
+    };
+
+    for (const chunk of chunkArray(
+      toUpdateLockedNormal,
+      LISTING_UPDATE_CHUNK_SIZE
+    )) {
+      let bulkOk = false;
+      if (canBulkExecute) {
+        try {
+          const valuesSql = sql.join(
+            chunk.map((w) => {
+              const ex = w.existing!;
+              return sql`(${ex.id}::uuid, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+            }),
+            sql`, `
+          );
+          await this.executor.execute!(sql`
+            UPDATE listings AS l
+            SET
+              unit_price = v.unit_price,
+              currency = v.currency,
+              verificacion = v.verificacion,
+              availability_status = v.availability_status,
+              observed_at = v.observed_at,
+              fetched_at = v.fetched_at,
+              is_active = true,
+              updated_at = v.updated_at
+            FROM (VALUES ${valuesSql}) AS v(
+              id, unit_price, currency, verificacion,
+              availability_status, observed_at, fetched_at, updated_at
+            )
+            WHERE l.id = v.id
+          `);
+          for (const work of chunk) {
+            finalizeLockedRow(work);
+          }
+          bulkOk = true;
+        } catch {
+          bulkOk = false;
+        }
+      }
+
+      if (!bulkOk) {
+        for (const work of chunk) {
+          const existing = work.existing!;
+          try {
+            await this.executor
+              .update(listings)
+              .set({
+                unitPrice: work.data.unitPrice,
+                currency: work.data.currency,
+                verificacion: work.data.verificacion,
+                availabilityStatus: work.data.availabilityStatus,
+                observedAt: work.data.observedAt,
+                fetchedAt: batch.fetchedAt,
+                isActive: true,
+                updatedAt: now,
+              })
+              .where(eq(listings.id, existing.id));
+            finalizeLockedRow(work);
+          } catch (error: unknown) {
+            listingsFailed += 1;
+            errors.push({
+              entity: "listing",
+              index: work.index,
+              externalRef: work.data.externalId,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+    }
+
+    // Backfill no destructivo de `products.image_url` si estaba NULL (en bloques)
+    const imageBackfillEntries = [...productImageBackfill.entries()];
+    for (const chunk of chunkArray(
+      imageBackfillEntries,
+      LISTING_UPDATE_CHUNK_SIZE
+    )) {
+      let bulkOk = false;
+      if (canBulkExecute) {
+        try {
+          const valuesSql = sql.join(
+            chunk.map(
+              ([prodId, imgUrl]) =>
+                sql`(${prodId}::uuid, ${imgUrl}::text, ${nowIso}::timestamptz)`
+            ),
+            sql`, `
+          );
+          await this.executor.execute!(sql`
+            UPDATE products AS p
+            SET image_url = v.image_url, updated_at = v.updated_at
+            FROM (VALUES ${valuesSql}) AS v(id, image_url, updated_at)
+            WHERE p.id = v.id AND p.image_url IS NULL
+          `);
+          bulkOk = true;
+        } catch {
+          bulkOk = false;
+        }
+      }
+      if (!bulkOk) {
+        for (const [prodId, imgUrl] of chunk) {
+          await this.executor
+            .update(products)
+            .set({ imageUrl: imgUrl, updatedAt: now })
+            .where(and(eq(products.id, prodId), sql`${products.imageUrl} IS NULL`));
+        }
+      }
     }
 
     // 7C. Refrescar observedAt y fetchedAt en bloque cuando precio/stock/verificación no cambiaron
@@ -1845,6 +2059,23 @@ export class IngestionRunner {
       shippingOptionsInserted += shipChunk.length;
     }
 
+    const refreshCount = [...toRefreshObservedAtByIso.values()].reduce(
+      (acc, b) => acc + b.ids.length,
+      0
+    );
+    const persistMs = Date.now() - persistStartedAt;
+    const persistMetrics = {
+      full: toUpdateFull.length,
+      locked: toUpdateLockedPrice.length,
+      refresh: refreshCount,
+      touch: toTouchOnlyIds.length,
+      hist: priceHistoryRecorded,
+      persistMs,
+    };
+    console.info(
+      `[ingestion:persist] source=${batch.sourceId} full=${persistMetrics.full} locked=${persistMetrics.locked} refresh=${persistMetrics.refresh} touch=${persistMetrics.touch} hist=${persistMetrics.hist} persistMs=${persistMetrics.persistMs}`
+    );
+
     return {
       sourceId: batch.sourceId,
       connectorKey: batch.connectorKey,
@@ -1862,7 +2093,10 @@ export class IngestionRunner {
       shippingOptionsInserted,
       priceHistoryRecorded,
       errors,
-      batchMetadata: batch.metadata,
+      batchMetadata: {
+        ...(batch.metadata ?? {}),
+        persistMetrics,
+      },
     };
   }
 }

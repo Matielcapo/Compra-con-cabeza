@@ -53,17 +53,67 @@ export function partitionSourcesByConnector<
   return { runnable, skipped };
 }
 
-function parseArgs(argv: readonly string[]): {
+export interface DailySyncArgs {
   readonly dryRun: boolean;
   readonly probeHttp: boolean;
   readonly skipIngestion: boolean;
+  readonly skipFinalize: boolean;
+  readonly finalizeOnly: boolean;
+  readonly sourcesFilter: readonly string[];
   readonly staleHours: number;
   readonly maxDbMb: number;
   readonly runMode?: "price_only" | "new_as_pending";
-} {
+}
+
+function normalizeSourceToken(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function filterSourcesByTokens<
+  T extends {
+    readonly id?: string;
+    readonly name: string;
+    readonly config?: Record<string, unknown>;
+  },
+>(sources: readonly T[], tokens: readonly string[]): T[] {
+  const cleaned = tokens
+    .map(normalizeSourceToken)
+    .filter((t) => t.length > 0);
+  if (cleaned.length === 0) return [...sources];
+
+  return sources.filter((s) => {
+    const cfg = s.config ?? {};
+    const haystack = normalizeSourceToken(
+      [
+        s.id ?? "",
+        s.name,
+        typeof cfg.merchantName === "string" ? cfg.merchantName : "",
+        typeof cfg.merchantExternalRef === "string" ? cfg.merchantExternalRef : "",
+        typeof cfg.baseUrl === "string" ? cfg.baseUrl : "",
+      ].join(" ")
+    );
+    return cleaned.some((tok) => {
+      const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(tok)}(?:$|[^a-z0-9])`);
+      return re.test(haystack);
+    });
+  });
+}
+
+export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
   let dryRun = false;
   let probeHttp = false;
   let skipIngestion = false;
+  let skipFinalize = false;
+  let finalizeOnly = false;
+  const sourcesFilter: string[] = [];
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
   let maxDbMb = 360;
   let runMode: "price_only" | "new_as_pending" | undefined;
@@ -75,6 +125,16 @@ function parseArgs(argv: readonly string[]): {
       probeHttp = true;
     } else if (arg === "--skip-ingestion") {
       skipIngestion = true;
+    } else if (arg === "--skip-finalize") {
+      skipFinalize = true;
+    } else if (arg === "--finalize-only") {
+      finalizeOnly = true;
+    } else if (arg.startsWith("--sources=")) {
+      const rawList = arg.slice("--sources=".length);
+      for (const part of rawList.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed.length > 0) sourcesFilter.push(trimmed);
+      }
     } else if (arg === "--price-only") {
       runMode = "price_only";
     } else if (arg === "--new-as-pending") {
@@ -92,7 +152,17 @@ function parseArgs(argv: readonly string[]): {
     }
   }
 
-  return { dryRun, probeHttp, skipIngestion, staleHours, maxDbMb, runMode };
+  return {
+    dryRun,
+    probeHttp,
+    skipIngestion,
+    skipFinalize,
+    finalizeOnly,
+    sourcesFilter,
+    staleHours,
+    maxDbMb,
+    runMode,
+  };
 }
 
 function extractProbeUrlFromSource(config: Record<string, unknown> | null | undefined): string | null {
@@ -108,7 +178,7 @@ function extractProbeUrlFromSource(config: Record<string, unknown> | null | unde
 
 async function main(): Promise<void> {
   const startedAt = new Date();
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseDailySyncArgs(process.argv.slice(2));
   const dbSizeRes = await queryRaw<{ mb: string }>(
     "SELECT round(pg_database_size(current_database()) / 1048576.0, 2)::text AS mb"
   );
@@ -121,14 +191,20 @@ async function main(): Promise<void> {
   const connectorRegistry = createDefaultConnectorRegistry();
   const sourceRegistry = new DbSourceRegistry(db, connectorRegistry);
 
-  if (!args.dryRun) {
+  if (!args.dryRun && !args.finalizeOnly) {
     await syncConnectorsToDb(db, connectorRegistry);
   }
 
   // Pivote 100% compra online: excluir `sepa-zip` y omitir conectores no registrados (ej. `master-csv-restore`)
-  const allActiveSources = await sourceRegistry.listActive();
-  const { runnable: activeSources, skipped: unregisteredSources } =
+  const allActiveSources = args.finalizeOnly
+    ? []
+    : await sourceRegistry.listActive();
+  const { runnable: allRunnableSources, skipped: unregisteredSources } =
     partitionSourcesByConnector(allActiveSources, (k) => connectorRegistry.has(k));
+  const activeSources = filterSourcesByTokens(
+    allRunnableSources,
+    args.sourcesFilter
+  );
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
   const sourceLogs: SourceSyncLog[] = unregisteredSources.map((s) => ({
     sourceId: s.id,
@@ -140,7 +216,8 @@ async function main(): Promise<void> {
     durationMs: 0,
   }));
 
-  if (!args.skipIngestion && args.dryRun && args.probeHttp) {
+  const shouldIngest = !args.skipIngestion && !args.finalizeOnly;
+  if (shouldIngest && args.dryRun && args.probeHttp) {
     for (const source of activeSources) {
       const t0 = Date.now();
       const probeUrl = extractProbeUrlFromSource(
@@ -183,7 +260,7 @@ async function main(): Promise<void> {
         });
       }
     }
-  } else if (!args.skipIngestion && !args.dryRun) {
+  } else if (shouldIngest && !args.dryRun) {
     for (const source of activeSources) {
       const t0 = Date.now();
       try {
@@ -231,23 +308,30 @@ async function main(): Promise<void> {
     }
   }
 
-  // Paso 2: Marcación no destructiva de desvíos de calidad
-  const outliers = await flagQualityOutliers(db, {
-    origen: "real",
-    dryRun: args.dryRun,
-  });
+  // Paso 2 y 3: Marcación no destructiva de desvíos de calidad y obsolescencia (> 72 h)
+  const shouldFinalize = !args.skipFinalize || args.finalizeOnly;
+  const outliers = shouldFinalize
+    ? await flagQualityOutliers(db, {
+        origen: "real",
+        dryRun: args.dryRun,
+      })
+    : null;
 
-  // Paso 3: Política de obsolescencia (> 72 h -> verificacion = 'desactualizado')
-  const staleness = await markStaleListings(db, {
-    thresholdHours: args.staleHours,
-    origen: "real",
-    dryRun: args.dryRun,
-  });
+  const staleness = shouldFinalize
+    ? await markStaleListings(db, {
+        thresholdHours: args.staleHours,
+        origen: "real",
+        dryRun: args.dryRun,
+      })
+    : null;
 
   const failedSources = sourceLogs.filter((l) => !l.ok);
   const summary = {
     action: "sync:daily",
     dryRun: args.dryRun,
+    finalizeOnly: args.finalizeOnly,
+    skipFinalize: args.skipFinalize,
+    sourcesFilter: args.sourcesFilter,
     startedAt: startedAt.toISOString(),
     finishedAt: new Date().toISOString(),
     totalDurationMs: Date.now() - startedAt.getTime(),
@@ -255,21 +339,25 @@ async function main(): Promise<void> {
     sourcesSucceeded: sourceLogs.filter((l) => l.ok).length,
     sourcesFailed: failedSources.length,
     sources: sourceLogs,
-    qualityOutliers: {
-      placeholdersDetected: outliers.placeholders.length,
-      crossMerchantDetected: outliers.crossMerchantOutliers.length,
-      discrepantPairsDetected: outliers.discrepantPairs.length,
-      historicalJumpsDetected: outliers.historicalJumps.length,
-      singleMerchantUnitOutliersDetected:
-        outliers.singleMerchantUnitOutliers.length,
-      atypicalOriginUnitDetected: outliers.atypicalOriginUnits.length,
-      updatedByFlag: outliers.updatedByFlag,
-    },
-    staleness: {
-      thresholdHours: staleness.thresholdHours,
-      matchedCount: staleness.matchedCount,
-      updatedCount: staleness.updatedCount,
-    },
+    qualityOutliers: outliers
+      ? {
+          placeholdersDetected: outliers.placeholders.length,
+          crossMerchantDetected: outliers.crossMerchantOutliers.length,
+          discrepantPairsDetected: outliers.discrepantPairs.length,
+          historicalJumpsDetected: outliers.historicalJumps.length,
+          singleMerchantUnitOutliersDetected:
+            outliers.singleMerchantUnitOutliers.length,
+          atypicalOriginUnitDetected: outliers.atypicalOriginUnits.length,
+          updatedByFlag: outliers.updatedByFlag,
+        }
+      : null,
+    staleness: staleness
+      ? {
+          thresholdHours: staleness.thresholdHours,
+          matchedCount: staleness.matchedCount,
+          updatedCount: staleness.updatedCount,
+        }
+      : null,
   };
 
   console.log(JSON.stringify(summary, null, 2));
@@ -277,7 +365,7 @@ async function main(): Promise<void> {
   // Solo fallar el workflow si existían fuentes activas y TODAS fallaron
   if (
     !args.dryRun &&
-    !args.skipIngestion &&
+    shouldIngest &&
     activeSources.length > 0 &&
     failedSources.length === activeSources.length
   ) {

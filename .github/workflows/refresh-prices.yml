@@ -7,23 +7,44 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Simular sin escribir cambios en Neon"
+        description: "Simular sin escribir cambios en Supabase/PostgreSQL"
         required: false
         default: "false"
         type: choice
         options:
           - "false"
           - "true"
+      group:
+        description: "Grupo de cadenas a refrescar (all = las 11 fuentes VTEX en 3 jobs)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - "all"
+          - "cencosud"
+          - "grandes"
+          - "resto"
 
 concurrency:
   group: refresh-prices-daily
   cancel-in-progress: false
 
 jobs:
-  refresh-prices:
-    name: Refresco de precios, stock y desvíos (price_only)
+  ingest:
+    name: "Refresco ${{ matrix.group }} (price_only)"
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: cencosud
+            sources: "jumbo,disco,vea"
+          - group: grandes
+            sources: "carrefour,masonline,dia"
+          - group: resto
+            sources: "cordiez,toledo,josimar,farmaplus,puppis"
+    if: ${{ github.event_name == 'schedule' || inputs.group == 'all' || inputs.group == '' || inputs.group == matrix.group }}
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
@@ -37,13 +58,43 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      - name: Refrescar precios, stock y ejecutar quality:flag-outliers
+      - name: "Refrescar precios y stock (${{ matrix.group }})"
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           INGEST_MODE: price_only
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            npm run refresh:prices -- --dry-run
+            npm run refresh:prices -- --sources=${{ matrix.sources }} --skip-finalize --dry-run
           else
-            npm run refresh:prices
+            npm run refresh:prices -- --sources=${{ matrix.sources }} --skip-finalize
+          fi
+
+  finalize:
+    name: Finalizar (outliers + obsolescencia >72h)
+    runs-on: ubuntu-latest
+    needs: [ingest]
+    if: ${{ !cancelled() }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar quality:flag-outliers y marcado de desactualizados
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INGEST_MODE: price_only
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm run refresh:prices -- --finalize-only --dry-run
+          else
+            npm run refresh:prices -- --finalize-only
           fi

@@ -29,7 +29,8 @@ import type {
 export type IngestionDbExecutor = Pick<
   Database,
   "select" | "insert" | "update" | "delete"
->;
+> &
+  Partial<Pick<Database, "execute">>;
 
 /**
  * Registro dinámico en memoria de adaptadores de protocolo (`ConnectorAdapter`).

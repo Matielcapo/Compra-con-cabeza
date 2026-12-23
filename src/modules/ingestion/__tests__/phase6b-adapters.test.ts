@@ -3,6 +3,10 @@ import { describe, it } from "node:test";
 import AdmZip from "adm-zip";
 
 import {
+  filterSourcesByTokens,
+  parseDailySyncArgs,
+} from "../daily-sync";
+import {
   decodeHtmlEntities,
   IngestionRunner,
   InMemoryConnectorRegistry,
@@ -776,5 +780,208 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     assert.equal(state.priceHistory.length, 2);
     assert.equal(state.listings[0].unitPrice, "1400.00");
     assert.equal(state.listings[0].availabilityStatus, "no_disponible");
+  });
+
+  it("bulk update en toUpdateFull y toUpdateLockedPrice usa execute() en bloque, hace fallback ante error y protege verificacion='verificado'", async () => {
+    const { executor: baseExec, state } = createInMemoryRunnerExecutor();
+    let executeCalls = 0;
+    let failExecute = false;
+    let rowUpdateCalls = 0;
+
+    const bulkExecutor = {
+      ...baseExec,
+      execute: async () => {
+        executeCalls += 1;
+        if (failExecute) {
+          throw new Error("simulated bulk update failure");
+        }
+        return { rows: [] };
+      },
+      update: (table: unknown) => {
+        const inner = (baseExec.update as unknown as (t: unknown) => {
+          set: (p: Record<string, unknown>) => { where: () => Promise<unknown[]> };
+        })(table);
+        return {
+          set: (patch: Record<string, unknown>) => {
+            const innerSet = inner.set(patch);
+            return {
+              where: () => {
+                if (table === listings) rowUpdateCalls += 1;
+                return innerSet.where();
+              },
+            };
+          },
+        };
+      },
+    } as unknown as IngestionDbExecutor;
+
+    const runner = new IngestionRunner(
+      bulkExecutor,
+      new InMemoryConnectorRegistry(),
+      {} as SourceRegistryContract
+    );
+
+    const t1 = new Date("2026-12-20T07:00:00Z");
+    const t2 = new Date("2026-12-21T07:00:00Z");
+    const t3 = new Date("2026-12-22T07:00:00Z");
+
+    const baseBatch: IngestionBatch = {
+      sourceId: "src-bulk-test",
+      connectorKey: "vtex-catalog-api",
+      origen: "prueba",
+      defaultVerificacion: "verificado",
+      fetchedAt: t1,
+      merchants: [
+        {
+          externalRef: "vtex:bulk-chain",
+          name: "Cadena Bulk",
+          establishmentTypeHint: "supermercado",
+          rawData: {},
+        },
+      ],
+      branches: [],
+      listings: [
+        {
+          externalId: "1001",
+          merchantExternalRef: "vtex:bulk-chain",
+          rawTitle: "Producto Unlocked 1",
+          unitPrice: "1000.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "verificado",
+          availabilityStatus: "disponible",
+          observedAt: t1,
+          rawData: { platform: "vtex_catalog_api" },
+        },
+        {
+          externalId: "1002",
+          merchantExternalRef: "vtex:bulk-chain",
+          rawTitle: "Producto Locked 2",
+          unitPrice: "2000.00",
+          currency: "ARS",
+          origen: "prueba",
+          verificacion: "verificado",
+          availabilityStatus: "disponible",
+          observedAt: t1,
+          rawData: { platform: "vtex_catalog_api" },
+        },
+      ],
+    };
+
+    const r1 = await runner.persistBatch(baseBatch, t1, { runMode: "default" });
+    assert.equal(r1.listingsInserted, 2);
+    // Bloquear el segundo listing para ejercitar `toUpdateLockedPrice`
+    state.listings[1].mappingLocked = true;
+
+    // 1. Entrante con `no_verificado` sobre listings `verificado` sin cambio de precio -> NO degrada ni inserta price_history
+    const noChangeVerifBatch: IngestionBatch = {
+      ...baseBatch,
+      fetchedAt: t2,
+      listings: baseBatch.listings.map((l) => ({
+        ...l,
+        verificacion: "no_verificado" as const,
+        observedAt: t2,
+      })),
+    };
+    const rVerif = await runner.persistBatch(noChangeVerifBatch, t2, {
+      runMode: "price_only",
+    });
+    assert.equal(rVerif.priceHistoryRecorded, 0, "No debe registrar historial por no_verificado sobre verificado");
+    assert.equal(state.listings[0].verificacion, "verificado");
+    assert.equal(state.listings[1].verificacion, "verificado");
+
+    // 2. Cambio real de precio en ambos -> usa `execute()` en bloque (1 call para full + 1 call para locked) sin updates fila-por-fila
+    executeCalls = 0;
+    rowUpdateCalls = 0;
+    const priceChangeBatch: IngestionBatch = {
+      ...baseBatch,
+      fetchedAt: t2,
+      listings: [
+        {
+          ...baseBatch.listings[0],
+          unitPrice: "1100.00",
+          verificacion: "no_verificado",
+          observedAt: t2,
+        },
+        {
+          ...baseBatch.listings[1],
+          unitPrice: "2100.00",
+          verificacion: "no_verificado",
+          observedAt: t2,
+        },
+      ],
+    };
+    const rBulk = await runner.persistBatch(priceChangeBatch, t2, {
+      runMode: "price_only",
+    });
+    assert.equal(rBulk.listingsUpdated, 2);
+    assert.equal(rBulk.listingsFailed, 0);
+    assert.equal(executeCalls, 2, "Debe ejecutar 1 bulk UPDATE para full y 1 para locked");
+    assert.equal(rowUpdateCalls, 0, "No debe caer a updates fila-por-fila cuando bulk tiene éxito");
+    assert.equal(rBulk.priceHistoryRecorded, 2);
+    assert.equal(state.priceHistory[state.priceHistory.length - 1].verificacion, "verificado");
+
+    // 3. Fallback fila-por-fila cuando bulk `execute()` falla
+    failExecute = true;
+    executeCalls = 0;
+    rowUpdateCalls = 0;
+    const fallbackBatch: IngestionBatch = {
+      ...baseBatch,
+      fetchedAt: t3,
+      listings: [
+        { ...baseBatch.listings[0], unitPrice: "1200.00", observedAt: t3 },
+        { ...baseBatch.listings[1], unitPrice: "2200.00", observedAt: t3 },
+      ],
+    };
+    const rFallback = await runner.persistBatch(fallbackBatch, t3, {
+      runMode: "price_only",
+    });
+    assert.equal(rFallback.listingsUpdated, 2);
+    assert.equal(rFallback.listingsFailed, 0);
+    assert.equal(executeCalls, 2);
+    assert.equal(rowUpdateCalls, 2, "Debe hacer fallback fila-por-fila si falla el lote");
+  });
+
+  it("daily-sync parsea --sources, --skip-finalize y --finalize-only y particiona exactamente las 11 fuentes VTEX en 3 grupos", () => {
+    const parsed = parseDailySyncArgs([
+      "--price-only",
+      "--sources=jumbo,disco,vea",
+      "--skip-finalize",
+      "--dry-run",
+    ]);
+    assert.equal(parsed.runMode, "price_only");
+    assert.deepEqual(parsed.sourcesFilter, ["jumbo", "disco", "vea"]);
+    assert.equal(parsed.skipFinalize, true);
+    assert.equal(parsed.finalizeOnly, false);
+    assert.equal(parsed.dryRun, true);
+
+    const parsedFin = parseDailySyncArgs(["--finalize-only", "--dry-run"]);
+    assert.equal(parsedFin.finalizeOnly, true);
+    assert.equal(parsedFin.dryRun, true);
+
+    const all11 = [
+      { name: "Carrefour (VTEX Catalog API)", config: { merchantName: "Carrefour", merchantExternalRef: "vtex:carrefour.com.ar" } },
+      { name: "Jumbo Argentina (VTEX Catalog API)", config: { merchantName: "Jumbo Argentina", merchantExternalRef: "vtex:jumbo.com.ar" } },
+      { name: "Disco Argentina (VTEX Catalog API)", config: { merchantName: "Disco Argentina", merchantExternalRef: "vtex:disco.com.ar" } },
+      { name: "Vea Argentina (VTEX Catalog API)", config: { merchantName: "Vea Argentina", merchantExternalRef: "vtex:vea.com.ar" } },
+      { name: "MasOnline (VTEX Catalog API)", config: { merchantName: "MasOnline", merchantExternalRef: "vtex:masonline.com.ar" } },
+      { name: "Supermercados DIA (VTEX Catalog API)", config: { merchantName: "Supermercados DIA", merchantExternalRef: "vtex:diaonline.supermercadosdia.com.ar" } },
+      { name: "Toledo Digital (VTEX Catalog API)", config: { merchantName: "Toledo Digital", merchantExternalRef: "vtex:toledodigital.com.ar" } },
+      { name: "Cordiez (VTEX Catalog API)", config: { merchantName: "Cordiez", merchantExternalRef: "vtex:cordiez.com.ar" } },
+      { name: "Josimar (VTEX Catalog API)", config: { merchantName: "Josimar", merchantExternalRef: "vtex:josimar.com.ar" } },
+      { name: "Farmaplus (VTEX Catalog API)", config: { merchantName: "Farmaplus", merchantExternalRef: "vtex:farmaplus.com.ar" } },
+      { name: "Puppis (VTEX Catalog API)", config: { merchantName: "Puppis", merchantExternalRef: "vtex:puppis.com.ar" } },
+    ];
+
+    const cencosud = filterSourcesByTokens(all11, ["jumbo", "disco", "vea"]);
+    const grandes = filterSourcesByTokens(all11, ["carrefour", "masonline", "dia"]);
+    const resto = filterSourcesByTokens(all11, ["cordiez", "toledo", "josimar", "farmaplus", "puppis"]);
+
+    assert.equal(cencosud.length, 3);
+    assert.equal(grandes.length, 3);
+    assert.equal(resto.length, 5);
+    const union = new Set([...cencosud, ...grandes, ...resto].map((s) => s.name));
+    assert.equal(union.size, 11, "Los 3 grupos deben cubrir exactamente las 11 fuentes sin solapamiento");
+    assert.equal(filterSourcesByTokens(all11, []).length, 11, "Sin filtro debe devolver todas");
   });
 });
