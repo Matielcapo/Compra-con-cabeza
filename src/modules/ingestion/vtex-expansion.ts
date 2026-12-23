@@ -38,6 +38,19 @@ function normText(value: string): string {
  * - Deduplica el bug frecuente de VTEX de títulos repetidos ("Producto X Producto X").
  * - Elimina sufijos de peso/volumen repetidos al final ("15 kg 15 kg", "1,5 Kg 1,5kg").
  */
+/**
+ * Normaliza `external_id` numérico de VTEX eliminando ceros a la izquierda
+ * (ej. `"00276964"` -> `"276964"`) para evitar duplicados del mismo SKU.
+ */
+export function normalizeVtexExternalId(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed.replace(/^0+(?=\d)/, "");
+  }
+  return trimmed;
+}
+
 export function cleanVtexProductTitle(raw: string): string {
   let cleaned = decodeHtmlEntities(raw)
     .replace(/\u00a0/g, " ")
@@ -188,7 +201,7 @@ const PRIORITY_RULES: readonly PriorityRule[] = [
   { tanda: "B", group: "carniceria", rank: 12, regex: /\b(?:carniceria|carnes?|pollo|pollos?|polleria|cerdo|vacuna|pescaderia|pescados?|mariscos?|achuras?)\b/ },
   { tanda: "B", group: "verduleria", rank: 13, regex: /\b(?:verduleria|fruteria|frutas?|verduras?|hortalizas?|hierbas frescas)\b/ },
   { tanda: "B", group: "conservas", rank: 14, regex: /\b(?:conservas?|enlatados?|tomates?|atun|pescados en conserva)\b/ },
-  { tanda: "B", group: "harinas", rank: 15, regex: /\b(?:harinas?|premezclas?|reposteria|polenta|pan rallado|rebozadores?)\b/ },
+  { tanda: "B", group: "harinas", rank: 15, regex: /\b(?:harinas?|premezclas?|reposteria|para preparar|flanes?|gelatinas?|postres y flanes|polenta|pan rallado|rebozadores?)\b/ },
   { tanda: "B", group: "lacteos", rank: 16, regex: /\b(?:lacteos?|leches?|yogures?|mantecas?|cremas?|margarinas?|postres lacteos|bebidas vegetales)\b/ },
   { tanda: "B", group: "panaderia", rank: 17, regex: /\b(?:panaderia|pasteleria|panificados|pan lactal|pan de molde|tostadas|grisines|tortillas|fajitas|budines|facturas)\b/ },
   { tanda: "B", group: "bebidas-sin-alcohol", rank: 18, regex: /\b(?:aguas?|gaseosas?|jugos?|bebidas sin alcohol|isotonic|energizantes?)\b/ },

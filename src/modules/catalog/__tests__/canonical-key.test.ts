@@ -6,6 +6,7 @@ import {
   normalizeBrandAlias,
 } from "@/modules/catalog/canonical-key";
 import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
+import { normalizeVtexExternalId } from "@/modules/ingestion/vtex-expansion";
 import {
   computeProductEquivalenceGroupKey,
   findNearbyAlternativesForMissingLine,
@@ -55,6 +56,42 @@ describe("canonical-key (Paso 2), brand aliases y exclusión de sales saborizada
       subcategorySlug: "alimento-perro",
     });
     assert.ok(!gkCorralito?.startsWith("gato-seco|") && !gkCorralito?.startsWith("perro-seco|"));
+  });
+
+  it("normaliza external_id VTEX sin ceros a la izquierda y clasifica MOLDE GELATINA/FLAN y Flan Morixe 40g", () => {
+    assert.equal(normalizeVtexExternalId("00276964"), "276964");
+    assert.equal(normalizeVtexExternalId("276964"), "276964");
+    assert.equal(normalizeVtexExternalId("0"), "0");
+
+    const molde = classifyProductSectorAndSubcategory({
+      title: "MOLDE GELATINA/FLAN",
+      brand: "DESESPLAST",
+    });
+    assert.equal(molde.sector, "bazar-y-hogar");
+    const gkMolde = computeProductEquivalenceGroupKey({
+      title: "MOLDE GELATINA/FLAN",
+      sectorSlug: "harinas-y-reposteria",
+      subcategorySlug: "reposteria-y-coberturas",
+    });
+    assert.ok(!gkMolde?.startsWith("flan-polvo|"));
+
+    const morixe = classifyProductSectorAndSubcategory({
+      title: "Flan de vainilla Morixe Mágica en caja 40 grs",
+      brand: "Morixe",
+    });
+    assert.deepEqual(morixe, {
+      sector: "harinas-y-reposteria",
+      subcategory: "reposteria-y-coberturas",
+    });
+    assert.equal(
+      computeProductEquivalenceGroupKey({
+        title: "Flan de vainilla Morixe Mágica en caja 40 grs",
+        brand: "Morixe",
+        sectorSlug: morixe.sector,
+        subcategorySlug: morixe.subcategory,
+      }),
+      "flan-polvo|vainilla"
+    );
   });
 
   it("normaliza orden de palabras, unidades equivalentes (1,5 l = 1500 ml, 0,5 kg = 500 g) y marca repetida/faltante", () => {

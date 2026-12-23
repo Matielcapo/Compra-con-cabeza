@@ -30,6 +30,7 @@ import {
   discoverVtexExpansionNodes,
   isExcludedForStoreNode,
   isExcludedNonSupermarketTitle,
+  normalizeVtexExternalId,
   type VtexExpansionTargetNode,
   type VtexTreeNode,
 } from "@/modules/ingestion/vtex-expansion";
@@ -186,8 +187,14 @@ function sleep(ms: number): Promise<void> {
 async function fetchJsonWithRetry<T>(
   url: string,
   timeoutMs = 15_000,
-  maxRetries = 3
-): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | null }> {
+  maxRetries = 4
+): Promise<{
+  readonly ok: boolean;
+  readonly status: number;
+  readonly retries: number;
+  readonly data: T | null;
+}> {
+  let retries = 0;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       const res = await fetch(url, {
@@ -201,24 +208,31 @@ async function fetchJsonWithRetry<T>(
 
       if (res.status === 200 || res.status === 206) {
         const data = (await res.json()) as T;
-        return { ok: true, status: res.status, data };
+        return { ok: true, status: res.status, retries, data };
       }
 
       if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
-        await sleep(600 * Math.pow(2, attempt));
+        retries += 1;
+        const retryAfterSec = Number(res.headers.get("retry-after") ?? "0");
+        const waitMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 15_000)
+            : 1_000 * Math.pow(2, attempt);
+        await sleep(waitMs);
         continue;
       }
 
-      return { ok: false, status: res.status, data: null };
+      return { ok: false, status: res.status, retries, data: null };
     } catch {
       if (attempt < maxRetries) {
-        await sleep(600 * Math.pow(2, attempt));
+        retries += 1;
+        await sleep(1_000 * Math.pow(2, attempt));
         continue;
       }
-      return { ok: false, status: 0, data: null };
+      return { ok: false, status: 0, retries, data: null };
     }
   }
-  return { ok: false, status: 0, data: null };
+  return { ok: false, status: 0, retries, data: null };
 }
 
 async function getNeonSizeMb(): Promise<number> {
@@ -446,6 +460,10 @@ async function main(): Promise<void> {
     const nodeQueue: VtexExpansionTargetNode[] = [...nodes];
     const visitedQueries = new Set<string>();
     let requestsMade = 0;
+    let pagesRetried = 0;
+    let pagesFailed = 0;
+    let nodesHit2500Cap = 0;
+    let consecutiveRateLimits = 0;
     let nodesVisited = 0;
     let skippedExcluded = 0;
     let skippedUnclassified = 0;
@@ -486,17 +504,36 @@ async function main(): Promise<void> {
 
         const searchUrl = `${origin}/api/catalog_system/pub/products/search?${node.query}&_from=${from}&_to=${to}`;
         const pageRes = await fetchJsonWithRetry<VtexProductEntry[]>(searchUrl);
+        pagesRetried += pageRes.retries;
         if (!pageRes.ok) {
+          pagesFailed += 1;
           if (pageRes.status === 403 || pageRes.status === 429) {
-            stoppedEarlyReason = `HTTP ${pageRes.status} en ${node.query}`;
+            consecutiveRateLimits += 1;
+            if (consecutiveRateLimits >= 3) {
+              stoppedEarlyReason = `HTTP ${pageRes.status} consecutivo (3x) en ${node.query}`;
+            } else {
+              await sleep(2_000);
+            }
           }
           break;
         }
+        consecutiveRateLimits = 0;
 
         const entries = Array.isArray(pageRes.data) ? pageRes.data : [];
         if (entries.length === 0) break;
         if (to === 2499 && entries.length >= PAGE_SIZE) {
           hitVtex2500Cap = true;
+          nodesHit2500Cap += 1;
+          // Si es nodo hoja y pega contra el tope de 2500, encolar segunda pasada invertida por precio
+          if (
+            (!node.children || node.children.length === 0) &&
+            !node.query.includes("O=OrderByPriceDESC")
+          ) {
+            nodeQueue.push({
+              ...node,
+              query: `${node.query}&O=OrderByPriceDESC`,
+            });
+          }
         }
 
         for (const entry of entries) {
@@ -583,7 +620,8 @@ async function main(): Promise<void> {
 
             const itemId = asNonEmptyString(sku.itemId);
             const productId = asNonEmptyString(entry.productId);
-            const externalId = itemId ?? productId ?? productUrl;
+            const rawExtId = itemId ?? productId ?? productUrl;
+            const externalId = normalizeVtexExternalId(rawExtId) || rawExtId;
             if (listingsByKey.has(externalId)) continue;
 
             const rawImg = asNonEmptyString(sku.images?.[0]?.imageUrl);
@@ -676,7 +714,7 @@ async function main(): Promise<void> {
     };
 
     console.error(
-      `[expansion-vtex] ${store.key}: crawl completo (nodos=${nodesVisited}, reqs=${requestsMade}, collected=${listingsByKey.size}). Persistiendo en Neon...`
+      `[expansion-vtex] ${store.key}: crawl completo (nodos=${nodesVisited}, reqs=${requestsMade}, retried=${pagesRetried}, failed=${pagesFailed}, cap2500=${nodesHit2500Cap}, collected=${listingsByKey.size}). Persistiendo en DB...`
     );
     const runReport = await runner.persistBatch(batch, fetchedAt);
 
@@ -688,6 +726,9 @@ async function main(): Promise<void> {
       nodesDiscovered: nodes.length,
       nodesVisited,
       requestsMade,
+      pagesRetried,
+      pagesFailed,
+      nodesHit2500Cap,
       collectedValidListings: listingsByKey.size,
       skippedOutOfStock,
       skippedExcluded,

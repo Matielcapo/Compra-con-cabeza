@@ -418,6 +418,7 @@ function extractDeliCutForm(text: string): "sliced" | "whole" | null {
 
 function extractDessertType(text: string): string | null {
   const t = normPlain(text);
+  if (/\b(?:molde|moldes)\b/.test(t)) return null;
   if (/\bflan\b/.test(t)) return "flan";
   if (/\bgelatina\b/.test(t)) return "gelatina";
   if (/\bmousse\b/.test(t)) return "mousse";
