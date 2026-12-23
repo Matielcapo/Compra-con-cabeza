@@ -1,5 +1,9 @@
 import { and, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
+import {
+  extractCondimentOrFlavorTokens,
+  normalizeBrandAlias,
+} from "@/modules/catalog/canonical-key";
 import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
 import {
   buildDedupComparisonTokens,
@@ -8,7 +12,13 @@ import {
   normalizeDedupTitle,
 } from "@/modules/catalog/smart-dedup";
 import type { Database } from "@/modules/db";
-import { listings, merchants, products, type DataOrigin } from "@/modules/db";
+import {
+  listings,
+  merchants,
+  productMergeLog,
+  products,
+  type DataOrigin,
+} from "@/modules/db";
 import { DEFAULT_EXCLUDED_ANOMALY_FLAGS } from "@/modules/pricing-history/quality-outliers";
 import {
   buildVerifiedCartAddUrl,
@@ -679,11 +689,22 @@ export function hasHardStage1Contradiction(params: {
     if (dA && dB && dA !== dB) return true;
   }
 
-  // 4. Sal: fina vs gruesa vs entrefina
+  // 4. Sal: fina vs gruesa vs entrefina + excluir sales saborizadas/condimentadas (con pimienta, limón, ajo, hierbas, etc.)
   if (subcategorySlug === "especias-y-condimentos") {
     const sA = extractSaltGrain(targetTitle);
     const sB = extractSaltGrain(candTitle);
     if (sA && sB && sA !== sB) return true;
+    const isPlainSaltTarget = /\bsal\b/i.test(normPlain(targetTitle)) && !/\bsalsa\b/i.test(normPlain(targetTitle));
+    if (isPlainSaltTarget) {
+      const targetConds = extractCondimentOrFlavorTokens(targetTitle);
+      const candConds = extractCondimentOrFlavorTokens(candTitle);
+      if (targetConds.size === 0 && candConds.size > 0) return true;
+      if (targetConds.size > 0) {
+        for (const c of targetConds) {
+          if (!candConds.has(c)) return true;
+        }
+      }
+    }
   }
 
   // 5. Cabello: shampoo vs acondicionador
@@ -1027,7 +1048,7 @@ function toSuggestion(item: Stage1ShortlistedCandidate): NearbyAlternativeSugges
     listingId: item.candidate.listingId,
     productId: item.candidate.productId,
     title: item.candidate.rawTitle,
-    brand: item.candidate.brand,
+    brand: normalizeBrandAlias(item.candidate.brand) ?? item.candidate.brand,
     imageUrl: item.candidate.imageUrl ?? null,
     unitPrice: item.unitPriceNum,
     currency: item.candidate.currency,
@@ -1144,9 +1165,55 @@ export async function findDbAlternativesForMerchant(
     return { merchantId: params.merchantId, byLineId };
   }
 
-  const requestedProductIds = [
+  const rawRequestedProductIds = [
     ...new Set(
       params.items
+        .map((it) => it.productId ?? null)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+
+  // Resolver IDs fusionados vía `product_merge_log` para no dejar huérfanos los ítems en localStorage
+  const resolvedProductIdMap = new Map<string, string>();
+  if (rawRequestedProductIds.length > 0) {
+    let frontier = [...rawRequestedProductIds];
+    for (let hop = 0; hop < 3 && frontier.length > 0; hop += 1) {
+      const merges = await executor
+        .select({
+          mergedProductId: productMergeLog.mergedProductId,
+          canonicalProductId: productMergeLog.canonicalProductId,
+        })
+        .from(productMergeLog)
+        .where(inArray(productMergeLog.mergedProductId, frontier));
+      const nextFrontier: string[] = [];
+      for (const m of merges) {
+        resolvedProductIdMap.set(m.mergedProductId, m.canonicalProductId);
+        if (!resolvedProductIdMap.has(m.canonicalProductId)) {
+          nextFrontier.push(m.canonicalProductId);
+        }
+      }
+      frontier = nextFrontier;
+    }
+  }
+  const resolvePid = (pid: string | null | undefined): string | null => {
+    if (!pid) return null;
+    let cur = pid;
+    for (let hop = 0; hop < 4; hop += 1) {
+      const next = resolvedProductIdMap.get(cur);
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
+
+  const resolvedItems = params.items.map((it) => ({
+    ...it,
+    productId: resolvePid(it.productId),
+  }));
+
+  const requestedProductIds = [
+    ...new Set(
+      resolvedItems
         .map((it) => it.productId ?? null)
         .filter((id): id is string => Boolean(id))
     ),
@@ -1291,7 +1358,7 @@ export async function findDbAlternativesForMerchant(
   const neededSubcategories = new Set<string>();
   const neededGroupKeys = new Set<string>();
 
-  for (const item of params.items) {
+  for (const item of resolvedItems) {
     const meta = item.productId ? prodMetaById.get(item.productId) : undefined;
     const title = meta?.name ?? item.query;
     const brand = meta?.brand ?? item.brand ?? null;
@@ -1445,7 +1512,7 @@ export async function findDbAlternativesForMerchant(
     }
 
     // 4. Evaluar cada línea; si alguna quedó con < 3 matches, hacer fallback SQL por pg_trgm (LIMIT 15) dentro de la misma subcategoría
-    for (const item of params.items) {
+    for (const item of resolvedItems) {
       const target = targetsByLineId.get(item.lineId)!;
       let alts = findNearbyAlternativesForMissingLine({
         target,
@@ -1522,7 +1589,7 @@ export async function findDbAlternativesForMerchant(
       };
     }
   } else {
-    for (const item of params.items) {
+    for (const item of resolvedItems) {
       byLineId[item.lineId] = {
         alternatives: [],
         otherMerchants: item.productId

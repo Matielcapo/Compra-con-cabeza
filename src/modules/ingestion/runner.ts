@@ -4,6 +4,7 @@ import {
   buildNormalizedProductCandidate,
   classifyProductSectorAndSubcategory,
   findConfidentProductMatch,
+  normalizeBrandAlias,
   normalizeShippingOption,
 } from "@/modules/catalog";
 import { classifyMerchant } from "@/modules/classification";
@@ -1044,7 +1045,7 @@ export class IngestionRunner {
             gtin,
             values: {
               name: candidate.cleanedTitle || sample.rawTitle,
-              brand: candidate.brand,
+              brand: normalizeBrandAlias(candidate.brand) ?? candidate.brand,
               sectorSlug: classified.sector,
               subcategorySlug: classified.subcategory,
               groupKey: computeProductEquivalenceGroupKey({

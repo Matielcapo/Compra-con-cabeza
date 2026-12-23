@@ -62,3 +62,11 @@ export {
   findConfidentProductMatch,
   type ProductMatchResult,
 } from "./dedup";
+
+export {
+  computeStrictCanonicalProductKey,
+  extractCondimentOrFlavorTokens,
+  normalizeBrandAlias,
+  normalizeBrandKey,
+  type StrictCanonicalKeyInput,
+} from "./canonical-key";

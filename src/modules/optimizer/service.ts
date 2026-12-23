@@ -1,6 +1,10 @@
 import { and, asc, eq, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 
-import { toComparableKey } from "@/modules/catalog";
+import {
+  computeStrictCanonicalProductKey,
+  normalizeBrandAlias,
+  toComparableKey,
+} from "@/modules/catalog";
 import type { Database } from "@/modules/db";
 import {
   FTS_SPANISH_CONFIG,
@@ -8,6 +12,7 @@ import {
   merchantBranches,
   merchants,
   POSTGIS_SRID_WGS84,
+  productMergeLog,
   productRelations,
   products,
   shippingOptions,
@@ -369,11 +374,51 @@ export async function optimizeShoppingList(
       )`
     : sql<number | null>`NULL`;
 
+  // 0. Resolver `productId` fusionados vía `product_merge_log` para que listas en localStorage nunca queden huérfanas
+  const rawInputProductIds = dedupeStrings(
+    input.items.map((l) => l.productId ?? "")
+  );
+  const mergedRedirectMap = new Map<string, string>();
+  if (rawInputProductIds.length > 0) {
+    let frontier = [...rawInputProductIds];
+    for (let hop = 0; hop < 3 && frontier.length > 0; hop += 1) {
+      const mergeRows = await executor
+        .select({
+          mergedProductId: productMergeLog.mergedProductId,
+          canonicalProductId: productMergeLog.canonicalProductId,
+        })
+        .from(productMergeLog)
+        .where(inArray(productMergeLog.mergedProductId, frontier));
+      const nextFrontier: string[] = [];
+      for (const mr of mergeRows) {
+        mergedRedirectMap.set(mr.mergedProductId, mr.canonicalProductId);
+        if (!mergedRedirectMap.has(mr.canonicalProductId)) {
+          nextFrontier.push(mr.canonicalProductId);
+        }
+      }
+      frontier = nextFrontier;
+    }
+  }
+  const resolveCanonicalPid = (pid: string | null | undefined): string | null => {
+    if (!pid) return null;
+    let cur = pid;
+    for (let hop = 0; hop < 4; hop += 1) {
+      const next = mergedRedirectMap.get(cur);
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
+  const resolvedInputItems: OptimizerRequestedLine[] = input.items.map((l) => ({
+    ...l,
+    productId: resolveCanonicalPid(l.productId),
+  }));
+
   // 1. Resolver coincidencias exactas por PostgreSQL FTS en español para cada línea de consulta
   const ftsMatchedListingIdsByLineId = new Map<string, Set<string>>();
   const candidateListingIds = new Set<string>();
 
-  for (const line of input.items) {
+  for (const line of resolvedInputItems) {
     const queryText = line.query.trim();
     if (queryText.length === 0) {
       ftsMatchedListingIdsByLineId.set(line.lineId, new Set());
@@ -411,11 +456,11 @@ export async function optimizeShoppingList(
 
   // 2. Incorporar publicaciones por productId/listingId explícitos, sustituciones aprobadas y productos relacionados
   const explicitListingIds = dedupeStrings([
-    ...input.items.map((l) => l.listingId ?? ""),
+    ...resolvedInputItems.map((l) => l.listingId ?? ""),
     ...(input.approvedSubstitutions ?? []).map((s) => s.listingId),
   ]);
   const explicitRequestedProductIds = dedupeStrings(
-    input.items.map((l) => l.productId ?? "")
+    resolvedInputItems.map((l) => l.productId ?? "")
   );
 
   // Resolver también productos relacionados (`product_relations`) y categorías para sustituciones
@@ -700,7 +745,7 @@ export async function optimizeShoppingList(
       rawData: r.rawData ?? null,
       productId: r.productId,
       rawTitle: r.rawTitle,
-      brand: r.pBrand ?? rawBrand,
+      brand: normalizeBrandAlias(r.pBrand ?? rawBrand) ?? (r.pBrand ?? rawBrand),
       imageUrl:
         r.pImageUrl ??
         (typeof r.rawData?.imageUrl === "string" ? r.rawData.imageUrl : null),
@@ -737,6 +782,31 @@ export async function optimizeShoppingList(
   }
 
   // Helper de coincidencia exacta para una línea dentro de un comercio
+  // Incluye fallback por clave canónica estricta (marca + nombre base + peso/volumen) para nunca
+  // marcar como faltante un producto idéntico guardado bajo otra ficha.
+  const lineCanonicalKeyByLineId = new Map<string, string | null>();
+  for (const line of resolvedInputItems) {
+    lineCanonicalKeyByLineId.set(
+      line.lineId,
+      computeStrictCanonicalProductKey({
+        title: line.query,
+        brand: line.preferredBrand ?? null,
+      })
+    );
+  }
+  const rowCanonicalKeyByListingId = new Map<string, string | null>();
+  for (const row of loadedListings) {
+    rowCanonicalKeyByListingId.set(
+      row.listingId,
+      computeStrictCanonicalProductKey({
+        title: row.product?.name || row.rawTitle,
+        brand: row.brand,
+        presentationUnit: row.product?.presentationUnit ?? null,
+        quantity: row.product?.quantity ?? null,
+      })
+    );
+  }
+
   const isExactListingMatchForLine = (
     line: OptimizerRequestedLine,
     row: LoadedListingRow
@@ -744,9 +814,9 @@ export async function optimizeShoppingList(
     if (line.listingId && row.listingId === line.listingId) return true;
     if (line.productId) {
       if (row.productId === line.productId) return true;
-      // Si la línea pide un producto normalizado específico y la publicación pertenece
-      // a OTRO producto normalizado distinto, NUNCA es coincidencia exacta (solo puede
-      // proponerse como sustitución equivalente/alternativa y requiere autorización explícita).
+      const lineCk = lineCanonicalKeyByLineId.get(line.lineId);
+      const rowCk = rowCanonicalKeyByListingId.get(row.listingId);
+      if (lineCk && rowCk && lineCk === rowCk) return true;
       if (row.productId && row.productId !== line.productId) return false;
     }
 
@@ -768,7 +838,7 @@ export async function optimizeShoppingList(
   const referenceImageByLineId = new Map<string, string | null>();
 
   const explicitProductIds = dedupeStrings(
-    input.items.map((l) => l.productId ?? "")
+    resolvedInputItems.map((l) => l.productId ?? "")
   );
   if (explicitProductIds.length > 0) {
     const prodRows = await executor
@@ -776,9 +846,16 @@ export async function optimizeShoppingList(
       .from(products)
       .where(inArray(products.id, explicitProductIds));
     const prodMap = new Map(prodRows.map((p) => [p.id, p]));
-    for (const line of input.items) {
+    for (const line of resolvedInputItems) {
       if (line.productId && prodMap.has(line.productId)) {
         const p = prodMap.get(line.productId)!;
+        const pCk = computeStrictCanonicalProductKey({
+          title: p.name,
+          brand: p.brand,
+          presentationUnit: p.presentationUnit,
+          quantity: p.quantity,
+        });
+        if (pCk) lineCanonicalKeyByLineId.set(line.lineId, pCk);
         referenceImageByLineId.set(line.lineId, p.imageUrl ?? null);
         referenceProductByLineId.set(line.lineId, {
           id: p.id,
@@ -794,7 +871,7 @@ export async function optimizeShoppingList(
     }
   }
 
-  for (const line of input.items) {
+  for (const line of resolvedInputItems) {
     let minUnitPrice: number | null = null;
     for (const row of loadedListings) {
       if (!isExactListingMatchForLine(line, row)) continue;
@@ -828,7 +905,7 @@ export async function optimizeShoppingList(
     let appliedSubsInStore = 0;
     let hasPriceAnomalyLine = false;
 
-    for (const line of input.items) {
+    for (const line of resolvedInputItems) {
       const safeQty = Math.max(1, Math.round(line.quantity));
 
       // A. Verificar si el usuario autorizó explícitamente una sustitución aplicable en este comercio
