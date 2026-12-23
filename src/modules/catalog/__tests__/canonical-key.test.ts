@@ -5,7 +5,11 @@ import {
   computeStrictCanonicalProductKey,
   normalizeBrandAlias,
 } from "@/modules/catalog/canonical-key";
-import { findNearbyAlternativesForMissingLine } from "@/modules/optimizer/nearby-alternatives";
+import { classifyProductSectorAndSubcategory } from "@/modules/catalog/sectors";
+import {
+  computeProductEquivalenceGroupKey,
+  findNearbyAlternativesForMissingLine,
+} from "@/modules/optimizer/nearby-alternatives";
 
 describe("canonical-key (Paso 2), brand aliases y exclusión de sales saborizadas", () => {
   it("unifica alias evidentes de marca y descarta marcas genéricas", () => {
@@ -19,6 +23,38 @@ describe("canonical-key (Paso 2), brand aliases y exclusión de sales saborizada
     assert.equal(normalizeBrandAlias("SIN MARCA"), null);
     assert.equal(normalizeBrandAlias("SIN MARCA."), null);
     assert.equal(normalizeBrandAlias("Generica"), null);
+    assert.equal(normalizeBrandAlias("LAS 3NIÑAS"), "Las Tres Niñas");
+    assert.equal(normalizeBrandAlias("HERSHEY"), "Hershey's");
+    assert.equal(normalizeBrandAlias("HERSHEYS"), "Hershey's");
+    assert.equal(normalizeBrandAlias("ESCORIHUELA GASCON"), "Familia Gascón");
+    assert.equal(normalizeBrandAlias("FAMILIA GASCON"), "Familia Gascón");
+    assert.equal(normalizeBrandAlias("ILKO DESING"), "Ilko Design");
+  });
+
+  it("clasifica accesorios no comestibles de mascotas fuera de alimento y sin group_key de balanceado", () => {
+    const puerta = classifyProductSectorAndSubcategory({
+      title: "Puerta Para Gatos Perros Vaiven 4 Posiciones Cumo",
+    });
+    assert.deepEqual(puerta, { sector: "mascotas", subcategory: "accesorios-mascotas" });
+
+    const corralito = classifyProductSectorAndSubcategory({
+      title: "Corralito Octogonal Plegable Para Mascotas Perros Gatos Cumo",
+    });
+    assert.deepEqual(corralito, { sector: "mascotas", subcategory: "accesorios-mascotas" });
+
+    const gkPuerta = computeProductEquivalenceGroupKey({
+      title: "Puerta Para Gatos Perros Vaiven 4 Posiciones Cumo",
+      sectorSlug: "mascotas",
+      subcategorySlug: "alimento-gato",
+    });
+    assert.ok(!gkPuerta?.startsWith("gato-seco|") && !gkPuerta?.startsWith("perro-seco|"));
+
+    const gkCorralito = computeProductEquivalenceGroupKey({
+      title: "Corralito Octogonal Plegable Para Mascotas Cumo",
+      sectorSlug: "mascotas",
+      subcategorySlug: "alimento-perro",
+    });
+    assert.ok(!gkCorralito?.startsWith("gato-seco|") && !gkCorralito?.startsWith("perro-seco|"));
   });
 
   it("normaliza orden de palabras, unidades equivalentes (1,5 l = 1500 ml, 0,5 kg = 500 g) y marca repetida/faltante", () => {

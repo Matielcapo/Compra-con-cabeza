@@ -570,21 +570,27 @@ export function computeProductEquivalenceGroupKey(input: GroupKeyInput): string 
     return `${base}|${flKey}${dietTag}`;
   }
 
-  // 4. Mascotas (gato / perro)
+  // 4. Mascotas (gato / perro) — excluir accesorios no comestibles (puertas, corralitos, camas, correas, etc.)
   if (subcat === "alimento-gato" || subcat === "alimento-perro") {
-    const species = subcat === "alimento-gato" ? "gato" : "perro";
-    const fmt = extractCatFoodFormat(title, dim) === "wet" ? "humedo" : "seco";
-    const isBaby = mods.has("cachorro") || mods.has("puppy") || mods.has("kitten");
-    const stage = isBaby ? "cachorro" : "adulto";
-    let flavorGroup = "mix";
-    if (isMarinePetFlavor(title)) {
-      flavorGroup = "pescado";
-    } else if (/\b(?:pollo|ave|aves|pavo)\b/.test(t)) {
-      flavorGroup = "pollo";
-    } else if (/\b(?:carne|res|vacuno|cordero)\b/.test(t)) {
-      flavorGroup = "carne";
+    const isNonEdiblePetAccessory =
+      /\b(?:puerta|vaiven|corralito|jaula|transportadora|cucha|colchoneta|cama|rascador|correa|collar|pretal|arnes|bebedero|comedero|plato|juguete|pelota|cepillo|peine|bandeja sanitaria|piedras sanitarias|bolsas? sanitarias?|panal(?:es)? para perros?)\b/.test(
+        t
+      );
+    if (!isNonEdiblePetAccessory) {
+      const species = subcat === "alimento-gato" ? "gato" : "perro";
+      const fmt = extractCatFoodFormat(title, dim) === "wet" ? "humedo" : "seco";
+      const isBaby = mods.has("cachorro") || mods.has("puppy") || mods.has("kitten");
+      const stage = isBaby ? "cachorro" : "adulto";
+      let flavorGroup = "mix";
+      if (isMarinePetFlavor(title)) {
+        flavorGroup = "pescado";
+      } else if (/\b(?:pollo|ave|aves|pavo)\b/.test(t)) {
+        flavorGroup = "pollo";
+      } else if (/\b(?:carne|res|vacuno|cordero)\b/.test(t)) {
+        flavorGroup = "carne";
+      }
+      return `${species}-${fmt}|${stage}|${flavorGroup}`;
     }
-    return `${species}-${fmt}|${stage}|${flavorGroup}`;
   }
 
   // 5. Repostería / Postres

@@ -72,6 +72,16 @@ const BRAND_ALIAS_MAP: Readonly<Record<string, string>> = {
   "g.valle": "Gran Valle",
   "j.valdez": "Juan Valdez",
   "st.dalfour": "St. Dalfour",
+  "las 3ninas": "Las Tres Niñas",
+  "las 3 ninas": "Las Tres Niñas",
+  "las tres ninas": "Las Tres Niñas",
+  "hershey": "Hershey's",
+  "hersheys": "Hershey's",
+  "hershey's": "Hershey's",
+  "escorihuela gascon": "Familia Gascón",
+  "familia gascon": "Familia Gascón",
+  "ilko desing": "Ilko Design",
+  "ilko design": "Ilko Design",
 };
 
 const GENERIC_BRAND_REGEX =

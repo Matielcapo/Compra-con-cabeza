@@ -674,7 +674,7 @@ function pickSubcategory(
 
     case "mascotas":
       if (/\b(?:snack|dentastix|premio|hueso|galletit)\b/.test(t)) return "snacks-y-premios";
-      if (/\b(?:casa|cucha|cama|rascador|collar|correa|arnes|arenero|comedero|bebedero|transportadora|bolso transportador|juguete|piedras|arena sanitaria|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud)\b/.test(t)) return "accesorios-mascotas";
+      if (/\b(?:casa|cucha|cama|colchoneta|puerta|vaiven|corralito|jaula|rascador|collar|correa|pretal|arnes|arenero|bandeja sanitaria|comedero|bebedero|plato|transportadora|bolso transportador|juguete|pelota|cepillo|peine|piedras|arena sanitaria|bolsas? sanitarias?|panal|shampoo|higiene|pipeta|antipulga|antiparasitario|neurocare|salud)\b/.test(t)) return "accesorios-mascotas";
       if (/\b(?:gato|gatos|gatito|whiskas|cat chow|felino)\b/.test(t)) return "alimento-gato";
       return "alimento-perro";
 
