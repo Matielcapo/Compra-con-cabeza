@@ -15,7 +15,17 @@ export async function GET(request: NextRequest) {
       origen,
       onlyOnlineInStock: true,
     });
-    return NextResponse.json(facets, { status: 200 });
+    const cacheControl =
+      origen === "real"
+        ? "public, s-maxage=300, stale-while-revalidate=900"
+        : "no-store";
+    return NextResponse.json(facets, {
+      status: 200,
+      headers: {
+        "Cache-Control": cacheControl,
+        "CDN-Cache-Control": cacheControl,
+      },
+    });
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Error interno en GET /api/facets.";

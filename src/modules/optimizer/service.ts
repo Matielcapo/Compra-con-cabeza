@@ -420,42 +420,6 @@ export async function optimizeShoppingList(
   const ftsMatchedListingIdsByLineId = new Map<string, Set<string>>();
   const candidateListingIds = new Set<string>();
 
-  for (const line of resolvedInputItems) {
-    const queryText = line.query.trim();
-    if (queryText.length === 0) {
-      ftsMatchedListingIdsByLineId.set(line.lineId, new Set());
-      continue;
-    }
-
-    const expandedTsQuery = buildExpandedSpanishTsQuery(queryText);
-    const tsQuerySql = expandedTsQuery
-      ? sql`to_tsquery(${FTS_SPANISH_CONFIG}, ${expandedTsQuery})`
-      : sql`plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})`;
-
-    const matchedRows = await executor
-      .select({ id: listings.id })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .leftJoin(products, eq(listings.productId, products.id))
-      .where(
-        and(
-          whereClause,
-          sql`(
-            ${listings.searchVector} @@ ${tsQuerySql}
-            OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ ${tsQuerySql})
-          )`
-        )
-      )
-      .limit(200);
-
-    const ids = new Set<string>();
-    for (const r of matchedRows) {
-      ids.add(r.id);
-      candidateListingIds.add(r.id);
-    }
-    ftsMatchedListingIdsByLineId.set(line.lineId, ids);
-  }
-
   // 2. Incorporar publicaciones por productId/listingId explícitos, sustituciones aprobadas y productos relacionados
   const explicitListingIds = dedupeStrings([
     ...resolvedInputItems.map((l) => l.listingId ?? ""),
@@ -465,41 +429,103 @@ export async function optimizeShoppingList(
     resolvedInputItems.map((l) => l.productId ?? "")
   );
 
-  // Resolver también productos relacionados (`product_relations`) y categorías para sustituciones
+  // Helper de FTS acotado para líneas SIN `productId` válido (concurrencia acotada = 5)
+  const runFtsForLines = async (
+    lines: readonly OptimizerRequestedLine[]
+  ): Promise<void> => {
+    const CONCURRENCY = 5;
+    for (let i = 0; i < lines.length; i += CONCURRENCY) {
+      const slice = lines.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async (line) => {
+          const queryText = line.query.trim();
+          if (queryText.length === 0) {
+            return { lineId: line.lineId, ids: [] as string[] };
+          }
+          const expandedTsQuery = buildExpandedSpanishTsQuery(queryText);
+          const tsQuerySql = expandedTsQuery
+            ? sql`to_tsquery(${FTS_SPANISH_CONFIG}, ${expandedTsQuery})`
+            : sql`plainto_tsquery(${FTS_SPANISH_CONFIG}, ${queryText})`;
+          const matchedRows = await executor
+            .select({ id: listings.id })
+            .from(listings)
+            .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+            .leftJoin(products, eq(listings.productId, products.id))
+            .where(
+              and(
+                whereClause,
+                sql`(
+                  ${listings.searchVector} @@ ${tsQuerySql}
+                  OR (${products.id} IS NOT NULL AND ${products.searchVector} @@ ${tsQuerySql})
+                )`
+              )
+            )
+            .limit(200);
+          return { lineId: line.lineId, ids: matchedRows.map((r) => r.id) };
+        })
+      );
+      for (const res of results) {
+        const set = new Set<string>();
+        for (const id of res.ids) {
+          set.add(id);
+          candidateListingIds.add(id);
+        }
+        ftsMatchedListingIdsByLineId.set(res.lineId, set);
+      }
+    }
+  };
+
+  // Resolver en paralelo: metadata completa de `products` explícitos + `product_relations` + FTS solo para líneas sin `productId`
+  const linesWithoutProductId = resolvedInputItems.filter((l) => !l.productId);
+  const [explicitProdRows, rels] = await Promise.all([
+    explicitRequestedProductIds.length > 0
+      ? executor
+          .select()
+          .from(products)
+          .where(inArray(products.id, explicitRequestedProductIds))
+      : Promise.resolve([]),
+    explicitRequestedProductIds.length > 0
+      ? executor
+          .select({
+            productId: productRelations.productId,
+            relatedProductId: productRelations.relatedProductId,
+          })
+          .from(productRelations)
+          .where(
+            or(
+              inArray(productRelations.productId, explicitRequestedProductIds),
+              inArray(
+                productRelations.relatedProductId,
+                explicitRequestedProductIds
+              )
+            )
+          )
+      : Promise.resolve([]),
+    linesWithoutProductId.length > 0
+      ? runFtsForLines(linesWithoutProductId)
+      : Promise.resolve(),
+  ]);
+
+  const explicitProdMap = new Map(explicitProdRows.map((p) => [p.id, p]));
   const candidateProductIds = new Set<string>(explicitRequestedProductIds);
   const substitutionCategories = new Set<string>();
   const substitutionProductTypes = new Set<string>();
 
-  if (explicitRequestedProductIds.length > 0) {
-    const rels = await executor
-      .select({
-        productId: productRelations.productId,
-        relatedProductId: productRelations.relatedProductId,
-      })
-      .from(productRelations)
-      .where(
-        or(
-          inArray(productRelations.productId, explicitRequestedProductIds),
-          inArray(productRelations.relatedProductId, explicitRequestedProductIds)
-        )
-      );
-    for (const rel of rels) {
-      candidateProductIds.add(rel.productId);
-      candidateProductIds.add(rel.relatedProductId);
-    }
-
-    const reqProdMeta = await executor
-      .select({
-        category: products.category,
-        productType: products.productType,
-      })
-      .from(products)
-      .where(inArray(products.id, explicitRequestedProductIds));
-    for (const p of reqProdMeta) {
-      if (p.category) substitutionCategories.add(p.category);
-      if (p.productType) substitutionProductTypes.add(p.productType);
-    }
+  for (const rel of rels) {
+    candidateProductIds.add(rel.productId);
+    candidateProductIds.add(rel.relatedProductId);
   }
+  for (const p of explicitProdRows) {
+    if (p.category) substitutionCategories.add(p.category);
+    if (p.productType) substitutionProductTypes.add(p.productType);
+  }
+
+  // Fallback FTS únicamente si un `productId` explícito no existe o fue marcado `ignorado`
+  const invalidExplicitProductLines = resolvedInputItems.filter((l) => {
+    if (!l.productId) return false;
+    const p = explicitProdMap.get(l.productId);
+    return !p || p.catalogStatus === "ignorado";
+  });
 
   const directMatchConditions: SQL[] = [];
   if (explicitListingIds.length > 0) {
@@ -511,53 +537,73 @@ export async function optimizeShoppingList(
     );
   }
 
-  if (directMatchConditions.length > 0) {
-    const directRows = await executor
-      .select({ id: listings.id })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .leftJoin(products, eq(listings.productId, products.id))
-      .where(
-        and(
-          whereClause,
-          directMatchConditions.length === 1
-            ? directMatchConditions[0]
-            : or(...directMatchConditions)!
-        )
-      )
-      .limit(1500);
-    for (const r of directRows) {
-      candidateListingIds.add(r.id);
-    }
+  const attrConds: SQL[] = [];
+  if (substitutionCategories.size > 0) {
+    attrConds.push(inArray(products.category, [...substitutionCategories]));
+  }
+  if (substitutionProductTypes.size > 0) {
+    attrConds.push(
+      inArray(products.productType, [...substitutionProductTypes])
+    );
   }
 
-  // Candidatos adicionales acotados por categoría/tipo de producto para sugerir sustituciones conservadoras
-  if (substitutionCategories.size > 0 || substitutionProductTypes.size > 0) {
-    const attrConds: SQL[] = [];
-    if (substitutionCategories.size > 0) {
-      attrConds.push(inArray(products.category, [...substitutionCategories]));
-    }
-    if (substitutionProductTypes.size > 0) {
-      attrConds.push(
-        inArray(products.productType, [...substitutionProductTypes])
-      );
-    }
-    const attrRows = await executor
-      .select({ id: listings.id })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .innerJoin(products, eq(listings.productId, products.id))
-      .where(
-        and(
-          whereClause,
-          attrConds.length === 1 ? attrConds[0] : or(...attrConds)!
-        )
-      )
-      .limit(400);
-    for (const r of attrRows) {
-      candidateListingIds.add(r.id);
-    }
+  const [directRows, attrRows] = await Promise.all([
+    directMatchConditions.length > 0
+      ? executor
+          .select({ id: listings.id })
+          .from(listings)
+          .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+          .leftJoin(products, eq(listings.productId, products.id))
+          .where(
+            and(
+              whereClause,
+              directMatchConditions.length === 1
+                ? directMatchConditions[0]
+                : or(...directMatchConditions)!
+            )
+          )
+          .limit(1500)
+      : Promise.resolve([]),
+    attrConds.length > 0
+      ? executor
+          .select({ id: listings.id })
+          .from(listings)
+          .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+          .innerJoin(products, eq(listings.productId, products.id))
+          .where(
+            and(
+              whereClause,
+              attrConds.length === 1 ? attrConds[0] : or(...attrConds)!
+            )
+          )
+          .limit(400)
+      : Promise.resolve([]),
+    invalidExplicitProductLines.length > 0
+      ? runFtsForLines(invalidExplicitProductLines)
+      : Promise.resolve(),
+  ]);
+
+  for (const r of directRows) {
+    candidateListingIds.add(r.id);
   }
+  for (const r of attrRows) {
+    candidateListingIds.add(r.id);
+  }
+
+  // Proyección mínima de `raw_data` (mantiene campos de carrito VTEX `itemId`/`skuId`/`seller`/`sellerId`/`sc` y UI)
+  const slimOptRawDataExpr = sql<Record<string, unknown>>`jsonb_build_object(
+    'brand', ${listings.rawData}->'brand',
+    'qualityFlags', ${listings.rawData}->'qualityFlags',
+    'wcId', ${listings.rawData}->'wcId',
+    'imageUrl', ${listings.rawData}->'imageUrl',
+    'itemId', ${listings.rawData}->'itemId',
+    'skuId', ${listings.rawData}->'skuId',
+    'seller', ${listings.rawData}->'seller',
+    'sellerId', ${listings.rawData}->'sellerId',
+    'sc', ${listings.rawData}->'sc',
+    'unidadVenta', ${listings.rawData}->'unidadVenta',
+    'precioBultoConIva', ${listings.rawData}->'precioBultoConIva'
+  )`;
 
   // 3. Cargar publicaciones elegibles focalizadas (sin truncar catálogos reales de 10k+ filas)
   const rawRows =
@@ -582,7 +628,7 @@ export async function optimizeShoppingList(
             externalId: listings.externalId,
             productId: listings.productId,
             rawTitle: listings.rawTitle,
-            rawData: listings.rawData,
+            rawData: slimOptRawDataExpr,
             unitPrice: listings.unitPrice,
             currency: listings.currency,
             origen: listings.origen,
@@ -638,15 +684,29 @@ export async function optimizeShoppingList(
     };
   }
 
-  // 3. Cargar volume_price_tiers y shipping_options en batch
+  // 3. Cargar volume_price_tiers y shipping_options en paralelo
   const allListingIds = rawRows.map((r) => r.listingId);
   const allMerchantIds = [...new Set(rawRows.map((r) => r.merchantId))];
 
-  const tierRows = await executor
-    .select()
-    .from(volumePriceTiers)
-    .where(inArray(volumePriceTiers.listingId, allListingIds))
-    .orderBy(asc(volumePriceTiers.minQuantity));
+  const [tierRows, shippingRows] = await Promise.all([
+    executor
+      .select()
+      .from(volumePriceTiers)
+      .where(inArray(volumePriceTiers.listingId, allListingIds))
+      .orderBy(asc(volumePriceTiers.minQuantity)),
+    executor
+      .select()
+      .from(shippingOptions)
+      .where(
+        or(
+          inArray(shippingOptions.listingId, allListingIds),
+          and(
+            sql`${shippingOptions.listingId} IS NULL`,
+            inArray(shippingOptions.merchantId, allMerchantIds)
+          )
+        )
+      ),
+  ]);
 
   const tiersByListingId = new Map<string, RawTierForPricing[]>();
   for (const t of tierRows) {
@@ -659,19 +719,6 @@ export async function optimizeShoppingList(
     });
     tiersByListingId.set(t.listingId, arr);
   }
-
-  const shippingRows = await executor
-    .select()
-    .from(shippingOptions)
-    .where(
-      or(
-        inArray(shippingOptions.listingId, allListingIds),
-        and(
-          sql`${shippingOptions.listingId} IS NULL`,
-          inArray(shippingOptions.merchantId, allMerchantIds)
-        )
-      )
-    );
 
   const shippingByListingId = new Map<string, RawShippingOptionForPricing[]>();
   const shippingByMerchantWide = new Map<string, RawShippingOptionForPricing[]>();
@@ -839,18 +886,10 @@ export async function optimizeShoppingList(
   const referenceProductByLineId = new Map<string, ProductSnapshotForSubstitution>();
   const referenceImageByLineId = new Map<string, string | null>();
 
-  const explicitProductIds = dedupeStrings(
-    resolvedInputItems.map((l) => l.productId ?? "")
-  );
-  if (explicitProductIds.length > 0) {
-    const prodRows = await executor
-      .select()
-      .from(products)
-      .where(inArray(products.id, explicitProductIds));
-    const prodMap = new Map(prodRows.map((p) => [p.id, p]));
+  if (explicitProdMap.size > 0) {
     for (const line of resolvedInputItems) {
-      if (line.productId && prodMap.has(line.productId)) {
-        const p = prodMap.get(line.productId)!;
+      if (line.productId && explicitProdMap.has(line.productId)) {
+        const p = explicitProdMap.get(line.productId)!;
         const pCk = computeStrictCanonicalProductKey({
           title: p.name,
           brand: p.brand,

@@ -282,6 +282,28 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
     for (const u of batched.cartUrls) {
       assert.ok(u.endsWith("&redirect=true&sc=1"));
     }
+
+    // Proyección slim de raw_data en search-query y optimizer preserva los 5 campos VTEX del carrito
+    for (const rel of [
+      "src/modules/search-lists/search-query.ts",
+      "src/modules/optimizer/service.ts",
+    ]) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+      assert.ok(src.includes("jsonb_build_object("), `${rel} debe proyectar raw_data mínimo`);
+      for (const key of ["'itemId'", "'skuId'", "'seller'", "'sellerId'", "'sc'"]) {
+        assert.ok(src.includes(key), `${rel} debe preservar ${key} para carrito VTEX`);
+      }
+    }
+
+    // Optimizer saltea FTS cuando todas las líneas traen productId explícito
+    const optSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/modules/optimizer/service.ts"),
+      "utf8"
+    );
+    assert.ok(
+      optSrc.includes("const linesWithoutProductId = resolvedInputItems.filter((l) => !l.productId)"),
+      "optimizer/service.ts debe saltear FTS para líneas con productId explícito"
+    );
   });
 
   it("unidades: multiplica packs tipo '150ml 12u', respeta '1/2 KG', '10U' e ignora códigos modelo '91LT-32DA'", () => {

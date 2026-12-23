@@ -200,7 +200,17 @@ export async function GET(request: NextRequest) {
       offset,
     });
 
-    return NextResponse.json(result, { status: 200 });
+    const cacheControl =
+      origen === "real" && location === null
+        ? "public, s-maxage=60, stale-while-revalidate=180"
+        : "no-store";
+    return NextResponse.json(result, {
+      status: 200,
+      headers: {
+        "Cache-Control": cacheControl,
+        "CDN-Cache-Control": cacheControl,
+      },
+    });
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Error interno en GET /api/search.";

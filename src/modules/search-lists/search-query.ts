@@ -218,17 +218,15 @@ function buildWhereClause(
     );
   }
 
-  // Filtro por sector canónico (usando exactamente el mismo conjunto de `group_key` que `GET /api/sectors`)
-  if (filters.sector && filters.sectorGroupKeys) {
-    if (filters.sectorGroupKeys.length === 0) {
-      conditions.push(sql`false`);
-    } else {
-      conditions.push(
-        inArray(
-          sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`,
-          [...filters.sectorGroupKeys]
-        )
-      );
+  // Filtro directo en SQL por sector/subcategoría canónica (evita full-scan de 88k filas e IN gigantes)
+  if (filters.sector) {
+    const matchingSectorSlugs =
+      filters.sector === "salud-e-higiene"
+        ? ["salud-e-higiene", "perfumeria-y-aseo", "bebes-y-panales"]
+        : [filters.sector];
+    conditions.push(inArray(products.sectorSlug, matchingSectorSlugs));
+    if (filters.sub) {
+      conditions.push(eq(products.subcategorySlug, filters.sub));
     }
   }
 
@@ -551,51 +549,8 @@ export async function searchListings(
   executor: SearchDbExecutor,
   input: SearchQueryInput
 ): Promise<SearchResponse> {
-  let filters = normalizeSearchInput(input);
-
-  // Resolver `group_key` pertenecientes al sector (y subcategoría) solicitado con la misma base exacta de `GET /api/sectors`
-  if (filters.sector) {
-    const sectorMap = await resolveSectorGroupKeysMap(executor, {
-      appliedOrigin: filters.appliedOrigin,
-      onlyOnlineInStock: filters.onlyOnlineInStock,
-    });
-    const keys = filters.sub
-      ? sectorMap.groupKeysBySectorSub.get(`${filters.sector}::${filters.sub}`) ?? []
-      : sectorMap.groupKeysBySector.get(filters.sector) ?? [];
-    if (keys.length === 0) {
-      return {
-        groupBy: filters.groupBy,
-        items: [],
-        ...(filters.groupBy === "product" ? { groups: [] } : {}),
-        total: 0,
-        limit: filters.limit,
-        offset: filters.offset,
-        appliedOrigin: filters.appliedOrigin,
-        sort: filters.sort,
-        emptyDiagnostics: [],
-      };
-    }
-    filters = { ...filters, sectorGroupKeys: keys };
-  }
-
+  const filters = normalizeSearchInput(input);
   const whereClause = buildWhereClause(filters);
-
-  const total = await countMatching(executor, filters);
-
-  if (total === 0) {
-    const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
-    return {
-      groupBy: filters.groupBy,
-      items: [],
-      ...(filters.groupBy === "product" ? { groups: [] } : {}),
-      total: 0,
-      limit: filters.limit,
-      offset: filters.offset,
-      appliedOrigin: filters.appliedOrigin,
-      sort: filters.sort,
-      emptyDiagnostics,
-    };
-  }
 
   const expandedForRank =
     filters.q.length > 0 ? buildExpandedSpanishTsQuery(filters.q) : null;
@@ -665,6 +620,7 @@ export async function searchListings(
 
   let pagedGroupKeys: string[] | null = null;
   let rowsWhereClause = whereClause;
+  let total: number;
 
   if (filters.groupBy === "product") {
     const groupKeyExpr = sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`;
@@ -684,16 +640,35 @@ export async function searchListings(
                 sql`MIN(${listings.unitPrice}) ASC`,
               ];
 
-    const groupedRows = await executor
-      .select({ groupKey: groupKeyExpr })
-      .from(listings)
-      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-      .leftJoin(products, eq(listings.productId, products.id))
-      .where(whereClause)
-      .groupBy(groupKeyExpr)
-      .orderBy(...groupOrderBy)
-      .limit(fetchLimit)
-      .offset(fetchOffset);
+    const [countedTotal, groupedRows] = await Promise.all([
+      countMatching(executor, filters),
+      executor
+        .select({ groupKey: groupKeyExpr })
+        .from(listings)
+        .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+        .leftJoin(products, eq(listings.productId, products.id))
+        .where(whereClause)
+        .groupBy(groupKeyExpr)
+        .orderBy(...groupOrderBy)
+        .limit(fetchLimit)
+        .offset(fetchOffset),
+    ]);
+    total = countedTotal;
+
+    if (total === 0) {
+      const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
+      return {
+        groupBy: filters.groupBy,
+        items: [],
+        groups: [],
+        total: 0,
+        limit: filters.limit,
+        offset: filters.offset,
+        appliedOrigin: filters.appliedOrigin,
+        sort: filters.sort,
+        emptyDiagnostics,
+      };
+    }
 
     pagedGroupKeys = groupedRows.map((g) => g.groupKey);
     if (pagedGroupKeys.length === 0) {
@@ -711,7 +686,37 @@ export async function searchListings(
     }
 
     rowsWhereClause = and(whereClause, inArray(groupKeyExpr, pagedGroupKeys));
+  } else {
+    total = await countMatching(executor, filters);
+    if (total === 0) {
+      const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
+      return {
+        groupBy: filters.groupBy,
+        items: [],
+        total: 0,
+        limit: filters.limit,
+        offset: filters.offset,
+        appliedOrigin: filters.appliedOrigin,
+        sort: filters.sort,
+        emptyDiagnostics,
+      };
+    }
   }
+
+  // Proyección mínima de `raw_data`: evita transferir JSONB completo manteniendo campos de carrito VTEX y UI
+  const slimRawDataExpr = sql<Record<string, unknown>>`jsonb_build_object(
+    'brand', ${listings.rawData}->'brand',
+    'qualityFlags', ${listings.rawData}->'qualityFlags',
+    'wcId', ${listings.rawData}->'wcId',
+    'imageUrl', ${listings.rawData}->'imageUrl',
+    'itemId', ${listings.rawData}->'itemId',
+    'skuId', ${listings.rawData}->'skuId',
+    'seller', ${listings.rawData}->'seller',
+    'sellerId', ${listings.rawData}->'sellerId',
+    'sc', ${listings.rawData}->'sc',
+    'unidadVenta', ${listings.rawData}->'unidadVenta',
+    'precioBultoConIva', ${listings.rawData}->'precioBultoConIva'
+  )`;
 
   const baseSelectQuery = executor
     .select({
@@ -719,7 +724,7 @@ export async function searchListings(
       externalId: listings.externalId,
       rawTitle: listings.rawTitle,
       rawDescription: listings.rawDescription,
-      rawData: listings.rawData,
+      rawData: slimRawDataExpr,
       sourceUrl: listings.sourceUrl,
       unitPrice: listings.unitPrice,
       currency: listings.currency,
@@ -769,19 +774,17 @@ export async function searchListings(
   const listingIds = rows.map((r) => r.listingId);
   const merchantIdsInPage = [...new Set(rows.map((r) => r.merchantId))];
 
-  // Cargar volume_price_tiers y shipping_options en batch
-  const tierRows =
+  // Cargar volume_price_tiers y shipping_options en paralelo
+  const [tierRows, shippingRows] = await Promise.all([
     listingIds.length > 0
-      ? await executor
+      ? executor
           .select()
           .from(volumePriceTiers)
           .where(inArray(volumePriceTiers.listingId, listingIds))
           .orderBy(asc(volumePriceTiers.minQuantity))
-      : [];
-
-  const shippingRows =
+      : Promise.resolve([]),
     listingIds.length > 0 && merchantIdsInPage.length > 0
-      ? await executor
+      ? executor
           .select()
           .from(shippingOptions)
           .where(
@@ -793,7 +796,8 @@ export async function searchListings(
               )
             )
           )
-      : [];
+      : Promise.resolve([]),
+  ]);
 
   const tiersByListingId = new Map<string, typeof tierRows>();
   for (const tier of tierRows) {
@@ -1210,32 +1214,72 @@ export async function getSearchFacets(
     onlineJoinConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
   }
 
-  const merchantRows = await executor
-    .select({
-      id: merchants.id,
-      name: merchants.name,
-      establishmentType: merchants.establishmentType,
-      manualEstablishmentType: merchants.manualEstablishmentType,
-      classificationStatus: merchants.classificationStatus,
-      listingCount: sql<string>`COUNT(${listings.id})::text`,
-    })
-    .from(merchants)
-    .innerJoin(listings, and(...onlineJoinConds))
-    .leftJoin(products, eq(listings.productId, products.id))
-    .where(
-      and(
-        eq(merchants.isActive, true),
-        sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`
+  const brandWhereConds: SQL[] = [
+    eq(listings.origen, appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
+    sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`,
+  ];
+  if (onlyOnlineInStock) {
+    brandWhereConds.push(eq(listings.availabilityStatus, "disponible"));
+    brandWhereConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+    brandWhereConds.push(
+      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+        sql`, `
+      )}]::text[])`
+    );
+  }
+
+  const [merchantRows, brandRows] = await Promise.all([
+    executor
+      .select({
+        id: merchants.id,
+        name: merchants.name,
+        establishmentType: merchants.establishmentType,
+        manualEstablishmentType: merchants.manualEstablishmentType,
+        classificationStatus: merchants.classificationStatus,
+        listingCount: sql<string>`COUNT(${listings.id})::text`,
+      })
+      .from(merchants)
+      .innerJoin(listings, and(...onlineJoinConds))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(
+        and(
+          eq(merchants.isActive, true),
+          sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`
+        )
       )
-    )
-    .groupBy(
-      merchants.id,
-      merchants.name,
-      merchants.establishmentType,
-      merchants.manualEstablishmentType,
-      merchants.classificationStatus
-    )
-    .orderBy(asc(merchants.name));
+      .groupBy(
+        merchants.id,
+        merchants.name,
+        merchants.establishmentType,
+        merchants.manualEstablishmentType,
+        merchants.classificationStatus
+      )
+      .orderBy(asc(merchants.name)),
+    executor
+      .select({
+        brand: sql<string>`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`,
+        count: sql<string>`COUNT(*)::text`,
+      })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(and(...brandWhereConds))
+      .groupBy(
+        sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
+      )
+      .orderBy(
+        desc(sql`COUNT(*)`),
+        asc(
+          sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
+        )
+      )
+      .limit(120),
+  ]);
 
   const facetMerchants: FacetMerchantOption[] = [];
   const typeCounts = new Map<string, number>();
@@ -1281,45 +1325,6 @@ export async function getSearchFacets(
       return a.label.localeCompare(b.label, "es-AR");
     });
 
-  const brandWhereConds: SQL[] = [
-    eq(listings.origen, appliedOrigin),
-    eq(listings.isActive, true),
-    eq(merchants.isActive, true),
-    sql`${listings.mappingStatus} <> 'ignorado'`,
-    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
-    sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', '')) <> ''`,
-  ];
-  if (onlyOnlineInStock) {
-    brandWhereConds.push(eq(listings.availabilityStatus, "disponible"));
-    brandWhereConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
-    brandWhereConds.push(
-      sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
-        DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
-        sql`, `
-      )}]::text[])`
-    );
-  }
-
-  const brandRows = await executor
-    .select({
-      brand: sql<string>`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`,
-      count: sql<string>`COUNT(*)::text`,
-    })
-    .from(listings)
-    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-    .leftJoin(products, eq(listings.productId, products.id))
-    .where(and(...brandWhereConds))
-    .groupBy(
-      sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
-    )
-    .orderBy(
-      desc(sql`COUNT(*)`),
-      asc(
-        sql`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`
-      )
-    )
-    .limit(120);
-
   const brands: FacetValueOption[] = brandRows.map((row) => ({
     value: row.brand,
     label: row.brand,
@@ -1336,127 +1341,9 @@ export async function getSearchFacets(
 }
 
 /**
- * Clasifica en una única consulta SQL todos los productos únicos activos del catálogo online
- * para que `GET /api/sectors` y `GET /api/search?groupBy=product&sector=<slug>` compartan
- * exactamente el mismo conteo (`total === productCount`).
- */
-async function resolveSectorGroupKeysMap(
-  executor: SearchDbExecutor,
-  options: {
-    readonly appliedOrigin: DataOrigin;
-    readonly onlyOnlineInStock: boolean;
-  }
-): Promise<{
-  readonly groupKeysBySector: Map<CatalogSectorSlug, string[]>;
-  readonly groupKeysBySectorSub: Map<string, string[]>;
-  readonly totalOnlineProducts: number;
-}> {
-  const baseConds: SQL[] = [
-    eq(listings.origen, options.appliedOrigin),
-    eq(listings.isActive, true),
-    eq(merchants.isActive, true),
-    sql`${listings.mappingStatus} <> 'ignorado'`,
-    sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`,
-    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
-      DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
-      sql`, `
-    )}]::text[])`,
-  ];
-
-  if (options.onlyOnlineInStock) {
-    baseConds.push(eq(listings.availabilityStatus, "disponible"));
-    baseConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
-  } else {
-    baseConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
-  }
-
-  const groupKeyExpr = sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`;
-  const rows = await executor
-    .select({
-      groupKey: groupKeyExpr,
-      rawTitle: listings.rawTitle,
-      productBrand: products.brand,
-      productCategory: products.category,
-      productSectorSlug: products.sectorSlug,
-      productSubcategorySlug: products.subcategorySlug,
-      rawData: listings.rawData,
-      merchantName: merchants.name,
-    })
-    .from(listings)
-    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-    .leftJoin(products, eq(listings.productId, products.id))
-    .where(and(...baseConds))
-    .orderBy(asc(listings.unitPrice));
-
-  const groupKeysBySector = new Map<CatalogSectorSlug, string[]>();
-  const groupKeysBySectorSub = new Map<string, string[]>();
-  for (const s of CATALOG_SECTORS) {
-    groupKeysBySector.set(s.slug, []);
-    for (const subDef of s.subcategories) {
-      groupKeysBySectorSub.set(`${s.slug}::${subDef.slug}`, []);
-    }
-  }
-
-  const seenGroups = new Set<string>();
-  for (const row of rows) {
-    if (seenGroups.has(row.groupKey)) continue;
-    seenGroups.add(row.groupKey);
-
-    let sectorSlug: CatalogSectorSlug | null = resolveSectorSlugAlias(
-      row.productSectorSlug
-    );
-    let subSlug: string | null =
-      sectorSlug &&
-      isValidSubcategoryForSector(sectorSlug, row.productSubcategorySlug)
-        ? row.productSubcategorySlug!.trim().toLowerCase()
-        : null;
-
-    if (!sectorSlug || !subSlug) {
-      const rawBrand =
-        typeof row.rawData?.brand === "string" ? row.rawData.brand : null;
-      const rawCategories = Array.isArray(row.rawData?.categories)
-        ? row.rawData.categories.filter(
-            (c): c is string => typeof c === "string"
-          )
-        : [];
-
-      const classified = classifyProductSectorAndSubcategory({
-        title: row.rawTitle,
-        brand: row.productBrand ?? rawBrand,
-        category: row.productCategory,
-        rawCategories,
-        merchantName: row.merchantName,
-      });
-      if (!sectorSlug) {
-        sectorSlug = classified.sector;
-        subSlug = classified.subcategory;
-      } else if (classified.sector === sectorSlug && classified.subcategory) {
-        subSlug = classified.subcategory;
-      }
-    }
-
-    if (sectorSlug) {
-      groupKeysBySector.get(sectorSlug)!.push(row.groupKey);
-      if (subSlug) {
-        const subKey = `${sectorSlug}::${subSlug}`;
-        const bucket = groupKeysBySectorSub.get(subKey);
-        if (bucket) {
-          bucket.push(row.groupKey);
-        }
-      }
-    }
-  }
-
-  return {
-    groupKeysBySector,
-    groupKeysBySectorSub,
-    totalOnlineProducts: seenGroups.size,
-  };
-}
-
-/**
- * Devuelve la grilla ordenada de los 20 sectores canónicos (`GET /api/sectors`)
- * con subcategorías activas (`productCount > 0`) y conteo real exacto sobre el catálogo 100% online.
+ * Devuelve la grilla ordenada de los 19 sectores canónicos (`GET /api/sectors`)
+ * con agregación directa en SQL (`GROUP BY products.sector_slug, products.subcategory_slug`),
+ * evitando descargar 88k filas + `raw_data` JSONB a Node.js.
  */
 export async function getCatalogSectors(
   executor: SearchDbExecutor,
@@ -1468,20 +1355,68 @@ export async function getCatalogSectors(
   const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
   const onlyOnlineInStock = input?.onlyOnlineInStock !== false;
 
-  const { groupKeysBySector, groupKeysBySectorSub, totalOnlineProducts } =
-    await resolveSectorGroupKeysMap(executor, {
-      appliedOrigin,
-      onlyOnlineInStock,
-    });
+  const baseConds: SQL[] = [
+    eq(listings.origen, appliedOrigin),
+    eq(listings.isActive, true),
+    eq(merchants.isActive, true),
+    sql`${listings.mappingStatus} <> 'ignorado'`,
+    sql`${products.catalogStatus} <> 'ignorado'`,
+    sql`${products.sectorSlug} IS NOT NULL`,
+    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+      DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
+      sql`, `
+    )}]::text[])`,
+  ];
+
+  if (onlyOnlineInStock) {
+    baseConds.push(eq(listings.availabilityStatus, "disponible"));
+    baseConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+  } else {
+    baseConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+  }
+
+  const aggRows = await executor
+    .select({
+      sectorSlug: products.sectorSlug,
+      subcategorySlug: products.subcategorySlug,
+      productCount: sql<string>`COUNT(DISTINCT ${products.id})::text`,
+    })
+    .from(listings)
+    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+    .innerJoin(products, eq(listings.productId, products.id))
+    .where(and(...baseConds))
+    .groupBy(products.sectorSlug, products.subcategorySlug);
+
+  const countBySector = new Map<CatalogSectorSlug, number>();
+  const countBySectorSub = new Map<string, number>();
+  let totalOnlineProducts = 0;
+
+  for (const row of aggRows) {
+    const count = Number.parseInt(row.productCount ?? "0", 10);
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const resolvedSector = resolveSectorSlugAlias(row.sectorSlug);
+    if (!resolvedSector) continue;
+    totalOnlineProducts += count;
+    countBySector.set(
+      resolvedSector,
+      (countBySector.get(resolvedSector) ?? 0) + count
+    );
+    if (
+      row.subcategorySlug &&
+      isValidSubcategoryForSector(resolvedSector, row.subcategorySlug)
+    ) {
+      const subKey = `${resolvedSector}::${row.subcategorySlug.trim().toLowerCase()}`;
+      countBySectorSub.set(subKey, (countBySectorSub.get(subKey) ?? 0) + count);
+    }
+  }
 
   const sectors: CatalogSectorSummary[] = CATALOG_SECTORS.map((def) => {
-    const productCount = groupKeysBySector.get(def.slug)?.length ?? 0;
+    const productCount = countBySector.get(def.slug) ?? 0;
     const subcategories: CatalogSubcategorySummary[] = def.subcategories
       .map((subDef) => ({
         slug: subDef.slug,
         label: subDef.label,
-        productCount:
-          groupKeysBySectorSub.get(`${def.slug}::${subDef.slug}`)?.length ?? 0,
+        productCount: countBySectorSub.get(`${def.slug}::${subDef.slug}`) ?? 0,
       }))
       .filter((s) => s.productCount > 0)
       .sort((a, b) => b.productCount - a.productCount);
