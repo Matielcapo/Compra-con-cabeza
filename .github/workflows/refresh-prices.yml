@@ -44,7 +44,6 @@ jobs:
             sources: "carrefour,masonline,dia"
           - group: resto
             sources: "cordiez,toledo,josimar,farmaplus,puppis"
-    if: ${{ github.event_name == 'schedule' || inputs.group == 'all' || inputs.group == '' || inputs.group == matrix.group }}
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
@@ -63,6 +62,11 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           INGEST_MODE: price_only
         run: |
+          GROUP_INPUT="${{ inputs.group }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$GROUP_INPUT" ] && [ "$GROUP_INPUT" != "all" ] && [ "$GROUP_INPUT" != "${{ matrix.group }}" ]; then
+            echo "Saltando grupo ${{ matrix.group }} (pedido:$GROUP_INPUT)"
+            exit 0
+          fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             npm run refresh:prices -- --sources=${{ matrix.sources }} --skip-finalize --dry-run
           else
