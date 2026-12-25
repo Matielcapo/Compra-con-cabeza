@@ -17,12 +17,9 @@ export interface UiFiltersState {
   readonly establishmentTypes: readonly string[];
   readonly brands: readonly string[];
   readonly excludeBrands: readonly string[];
-  readonly soloEnvioGratisConfirmado: boolean;
-  readonly incluirEnvioPago: boolean;
-  readonly soloRetiroEnLocal: boolean;
-  readonly includeOutOfStock: boolean;
-  readonly onlyOnlineInStock: boolean;
-  readonly onlyWholesaleBulk: boolean;
+  readonly onlyOnSale: boolean;
+  readonly onlyComparable: boolean;
+  readonly onlyInStock: boolean;
   readonly maxPriceInput: string;
 }
 
@@ -32,14 +29,29 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
   establishmentTypes: [],
   brands: [],
   excludeBrands: [],
-  soloEnvioGratisConfirmado: false,
-  incluirEnvioPago: true,
-  soloRetiroEnLocal: false,
-  includeOutOfStock: false,
-  onlyOnlineInStock: false,
-  onlyWholesaleBulk: false,
+  onlyOnSale: false,
+  onlyComparable: false,
+  onlyInStock: true,
   maxPriceInput: "",
 };
+
+export function hasActiveUiFilters(
+  filters: UiFiltersState,
+  hasLocation = false
+): boolean {
+  return (
+    filters.merchantIds.length > 0 ||
+    filters.excludeMerchantIds.length > 0 ||
+    filters.establishmentTypes.length > 0 ||
+    filters.brands.length > 0 ||
+    filters.excludeBrands.length > 0 ||
+    filters.onlyOnSale ||
+    filters.onlyComparable ||
+    !filters.onlyInStock ||
+    filters.maxPriceInput.trim() !== "" ||
+    hasLocation
+  );
+}
 
 interface FiltersPanelProps {
   readonly filters: UiFiltersState;
@@ -106,17 +118,7 @@ export function FiltersPanel({
     (opt) => opt.value !== PENDING_CLASSIFICATION_FILTER_VALUE
   );
 
-  const hasAnyFilter =
-    filters.merchantIds.length > 0 ||
-    filters.excludeMerchantIds.length > 0 ||
-    filters.establishmentTypes.length > 0 ||
-    filters.brands.length > 0 ||
-    filters.excludeBrands.length > 0 ||
-    filters.soloEnvioGratisConfirmado ||
-    !filters.incluirEnvioPago ||
-    filters.soloRetiroEnLocal ||
-    filters.includeOutOfStock ||
-    filters.maxPriceInput.trim() !== "";
+  const hasAnyFilter = hasActiveUiFilters(filters);
 
   return (
     <aside className="card" aria-label="Filtros de búsqueda">
@@ -138,31 +140,47 @@ export function FiltersPanel({
         )}
       </div>
 
-      {/* Entrega */}
+      {/* Filtros rápidos de comparador */}
       <div className="filter-group">
-        <span className="field-label">Entrega</span>
+        <span className="field-label">Comparador</span>
         <label className="checkbox-row">
           <input
             type="checkbox"
-            checked={filters.soloEnvioGratisConfirmado}
+            checked={filters.onlyOnSale}
             onChange={(e) =>
               onChange({
                 ...filters,
-                soloEnvioGratisConfirmado: e.target.checked,
+                onlyOnSale: e.target.checked,
               })
             }
           />
-          Envío gratis
+          En oferta
         </label>
         <label className="checkbox-row">
           <input
             type="checkbox"
-            checked={filters.incluirEnvioPago}
+            checked={filters.onlyComparable}
             onChange={(e) =>
-              onChange({ ...filters, incluirEnvioPago: e.target.checked })
+              onChange({
+                ...filters,
+                onlyComparable: e.target.checked,
+              })
             }
           />
-          Incluir envío pago
+          Comparables (2+ tiendas)
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={filters.onlyInStock}
+            onChange={(e) =>
+              onChange({
+                ...filters,
+                onlyInStock: e.target.checked,
+              })
+            }
+          />
+          Solo con stock
         </label>
       </div>
 

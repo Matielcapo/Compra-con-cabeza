@@ -47,6 +47,7 @@ import {
 
 import {
   FiltersPanel,
+  hasActiveUiFilters,
   INITIAL_UI_FILTERS,
   type UiFiltersState,
 } from "./FiltersPanel";
@@ -62,7 +63,36 @@ import { SubcategoryGrid } from "./SubcategoryGrid";
 
 const SEARCH_DEBOUNCE_MS = 320;
 const SUGGESTIONS_DEBOUNCE_MS = 250;
-const QUICK_SEARCH_CHIPS = ["Arroz", "Yerba", "Aceite", "Leche"] as const;
+const QUICK_SEARCH_CHIPS = ["Yerba", "Aceite", "Leche", "Arroz", "Café"] as const;
+
+function ResultSkeletonList({ count = 6 }: { readonly count?: number }) {
+  return (
+    <div
+      className="offer-list"
+      aria-busy="true"
+      aria-label="Cargando productos"
+    >
+      {Array.from({ length: count }).map((_, idx) => (
+        <div key={idx} className="offer-card skeleton-card" aria-hidden="true">
+          <div className="offer-header">
+            <div className="product-card-lead" style={{ flex: "1 1 auto" }}>
+              <div className="skeleton-box skeleton-thumb" />
+              <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+                <div className="skeleton-box skeleton-line-lg" />
+                <div className="skeleton-box skeleton-line-sm" />
+              </div>
+            </div>
+            <div className="product-card-right">
+              <div className="skeleton-box skeleton-price" />
+              <div className="skeleton-box skeleton-btn" />
+            </div>
+          </div>
+          <div className="skeleton-box skeleton-footer" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function formatSuggestionType(type: SuggestionItem["type"]): string {
   switch (type) {
@@ -360,16 +390,18 @@ export function SearchWorkspace() {
     if (filters.excludeBrands.length > 0) {
       params.set("excludeBrands", filters.excludeBrands.join(","));
     }
-    if (filters.soloEnvioGratisConfirmado) {
-      params.set("soloEnvioGratisConfirmado", "true");
+    if (filters.onlyOnSale) {
+      params.set("onlyOnSale", "true");
     }
-    if (!filters.incluirEnvioPago) {
-      params.set("incluirEnvioPago", "false");
+    if (filters.onlyComparable) {
+      params.set("onlyComparable", "true");
     }
-    if (filters.soloRetiroEnLocal) {
-      params.set("soloRetiroEnLocal", "true");
+    if (filters.onlyInStock) {
+      params.set("onlyOnlineInStock", "true");
+    } else {
+      params.set("onlyOnlineInStock", "false");
+      params.set("includeOutOfStock", "true");
     }
-    params.set("onlyOnlineInStock", "true");
     if (filters.maxPriceInput.trim() !== "") {
       const parsedMax = Number(filters.maxPriceInput);
       if (Number.isFinite(parsedMax) && parsedMax >= 0) {
@@ -449,14 +481,11 @@ export function SearchWorkspace() {
       case "excludeBrands":
         setFilters((prev) => ({ ...prev, excludeBrands: [] }));
         break;
-      case "soloEnvioGratisConfirmado":
-        setFilters((prev) => ({ ...prev, soloEnvioGratisConfirmado: false }));
+      case "onlyOnSale":
+        setFilters((prev) => ({ ...prev, onlyOnSale: false }));
         break;
-      case "incluirEnvioPago":
-        setFilters((prev) => ({ ...prev, incluirEnvioPago: true }));
-        break;
-      case "soloRetiroEnLocal":
-        setFilters((prev) => ({ ...prev, soloRetiroEnLocal: false }));
+      case "onlyComparable":
+        setFilters((prev) => ({ ...prev, onlyComparable: false }));
         break;
       case "maxPrice":
         setFilters((prev) => ({ ...prev, maxPriceInput: "" }));
@@ -482,9 +511,7 @@ export function SearchWorkspace() {
       const controller = new AbortController();
       optControllerRef.current = controller;
 
-      const modeToUse =
-        overrides?.deliveryMode ??
-        (filters.soloRetiroEnLocal ? "retiro_en_local" : optDeliveryMode);
+      const modeToUse = overrides?.deliveryMode ?? optDeliveryMode;
       const minCovToUse = overrides?.minCoveragePct ?? optMinCoveragePct;
       const subsToUse =
         overrides?.approvedSubstitutions ?? approvedSubstitutions;
@@ -528,10 +555,7 @@ export function SearchWorkspace() {
               establishmentTypes: filters.establishmentTypes,
               brands: filters.brands,
               excludeBrands: filters.excludeBrands,
-              soloEnvioGratisConfirmado: filters.soloEnvioGratisConfirmado,
-              incluirEnvioPago: filters.incluirEnvioPago,
-              soloRetiroEnLocal: filters.soloRetiroEnLocal,
-              onlyOnlineInStock: true,
+              onlyOnlineInStock: filters.onlyInStock,
               location,
             },
             approvedSubstitutions: subsToUse,
@@ -638,6 +662,11 @@ export function SearchWorkspace() {
   };
 
   const totalResults = searchResponse?.total ?? 0;
+  const hasAnyActiveFilter = hasActiveUiFilters(filters, location !== null);
+  const handleResetAllFilters = useCallback(() => {
+    setFilters(INITIAL_UI_FILTERS);
+    setLocation(null);
+  }, []);
 
   return (
     <div className="app-shell">
@@ -645,12 +674,25 @@ export function SearchWorkspace() {
         {liveAnnouncement}
       </div>
 
-      <header className="top-header">
-        <div>
+      <header className="top-header hero-header">
+        <div className="hero-copy">
           <h1 className="brand-title">Comparador de Precios</h1>
           <p className="brand-subtitle">
-            Buscá o elegí un sector, sumá productos a Mi lista y compará dónde te sale más barato.
+            Compará precios reales de supermercados y tiendas online de Argentina y armá tu lista donde te sale más barato.
           </p>
+          <div className="hero-trust-strip" aria-label="Cobertura en vivo">
+            {facets && facets.merchants.length > 0 && (
+              <span className="hero-trust-pill">
+                {facets.merchants.length} comercios activos
+              </span>
+            )}
+            {sectorsData && sectorsData.totalOnlineProducts > 0 && (
+              <span className="hero-trust-pill">
+                {sectorsData.totalOnlineProducts.toLocaleString("es-AR")} productos online
+              </span>
+            )}
+            <span className="hero-trust-pill">Actualización diaria automática</span>
+          </div>
         </div>
         <LocationSelector location={location} onChange={setLocation} />
       </header>
@@ -1011,18 +1053,21 @@ export function SearchWorkspace() {
               aria-live="polite"
             >
               <strong>
-                {loadingSearch || !searchResponse
+                {loadingSearch && !searchResponse
                   ? "Cargando productos..."
                   : `${totalResults.toLocaleString("es-AR")} ${
                       totalResults === 1 ? "producto" : "productos"
                     }`}
               </strong>
+              {loadingSearch && searchResponse && (
+                <span className="refreshing-pill">Actualizando...</span>
+              )}
               {searchResponse?.appliedOrigin === "prueba" && (
                 <span className="badge badge-warn">Demo</span>
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+            <div className="results-toolbar-controls">
               <div className="view-toggle" role="group" aria-label="Vista de resultados">
                 <button
                   type="button"
@@ -1040,18 +1085,17 @@ export function SearchWorkspace() {
                 </button>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+              <div className="results-sort-wrap">
                 <label
                   htmlFor="sort-select"
                   className="muted-note"
-                  style={{ fontWeight: 500 }}
+                  style={{ fontWeight: 500, whiteSpace: "nowrap" }}
                 >
                   Ordenar:
                 </label>
                 <select
                   id="sort-select"
-                  className="select"
-                  style={{ width: "auto" }}
+                  className="select results-sort-select"
                   value={sort}
                   onChange={(e) => setSort(e.target.value as SearchSortOption)}
                 >
@@ -1060,9 +1104,151 @@ export function SearchWorkspace() {
                   <option value="precio_unitario_asc">
                     Menor precio por kg / L
                   </option>
+                  <option value="mayor_descuento">Mayor descuento</option>
+                  <option value="mas_tiendas">Más tiendas</option>
                   <option value="reciente">Más reciente</option>
                 </select>
               </div>
+            </div>
+          </div>
+
+          <div
+            className="quick-filters-bar"
+            role="region"
+            aria-label="Filtros rápidos"
+          >
+            <div className="quick-filters-scroll">
+              <button
+                type="button"
+                className={`filter-chip ${filters.onlyOnSale ? "active" : ""}`}
+                aria-pressed={filters.onlyOnSale}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    onlyOnSale: !prev.onlyOnSale,
+                  }))
+                }
+              >
+                En oferta
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${filters.onlyComparable ? "active" : ""}`}
+                aria-pressed={filters.onlyComparable}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    onlyComparable: !prev.onlyComparable,
+                  }))
+                }
+              >
+                Comparables (2+ tiendas)
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${filters.onlyInStock ? "active" : ""}`}
+                aria-pressed={filters.onlyInStock}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    onlyInStock: !prev.onlyInStock,
+                  }))
+                }
+              >
+                Solo con stock
+              </button>
+
+              {filters.maxPriceInput.trim() !== "" && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, maxPriceInput: "" }))
+                  }
+                >
+                  <span>Hasta $ {Number(filters.maxPriceInput).toLocaleString("es-AR")}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {filters.merchantIds.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, merchantIds: [] }))
+                  }
+                >
+                  <span>
+                    {filters.merchantIds.length}{" "}
+                    {filters.merchantIds.length === 1 ? "comercio" : "comercios"}
+                  </span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {filters.excludeMerchantIds.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, excludeMerchantIds: [] }))
+                  }
+                >
+                  <span>
+                    Sin {filters.excludeMerchantIds.length}{" "}
+                    {filters.excludeMerchantIds.length === 1
+                      ? "comercio"
+                      : "comercios"}
+                  </span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {filters.brands.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, brands: [] }))
+                  }
+                >
+                  <span>
+                    {filters.brands.length}{" "}
+                    {filters.brands.length === 1 ? "marca" : "marcas"}
+                  </span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {filters.establishmentTypes.length > 0 && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() =>
+                    setFilters((prev) => ({ ...prev, establishmentTypes: [] }))
+                  }
+                >
+                  <span>Rubro ({filters.establishmentTypes.length})</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {location && (
+                <button
+                  type="button"
+                  className="filter-chip filter-chip-dismiss"
+                  onClick={() => setLocation(null)}
+                >
+                  <span>Zona ({location.radiusKm} km)</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+
+              {hasAnyActiveFilter && (
+                <button
+                  type="button"
+                  className="filter-chip-clear"
+                  onClick={handleResetAllFilters}
+                >
+                  Limpiar filtros
+                </button>
+              )}
             </div>
           </div>
 
@@ -1084,7 +1270,10 @@ export function SearchWorkspace() {
             !searchError &&
             searchResponse &&
             searchResponse.total === 0 &&
-            (searchResponse.emptyDiagnostics.length === 0 ? (
+            (searchResponse.emptyDiagnostics.length === 0 &&
+            !hasAnyActiveFilter &&
+            debouncedQuery.length === 0 &&
+            !activeSector ? (
               <div className="card empty-state-card" role="status">
                 <p style={{ margin: 0, fontWeight: 600 }}>
                   Todavía no hay precios cargados.
@@ -1096,7 +1285,7 @@ export function SearchWorkspace() {
             ) : (
               <div className="card empty-state-card" role="status">
                 <p style={{ margin: "0 0 0.65rem", fontWeight: 600 }}>
-                  No encontramos productos con esos filtros.
+                  Sin resultados con estos filtros.
                 </p>
                 <div className="empty-chips-row">
                   {searchResponse.emptyDiagnostics.map((diag) => (
@@ -1112,12 +1301,11 @@ export function SearchWorkspace() {
                   ))}
                   <button
                     type="button"
-                    className="btn-link"
+                    className="btn btn-sm btn-primary"
                     onClick={() => {
                       setQueryInput("");
                       setDebouncedQuery("");
-                      setFilters(INITIAL_UI_FILTERS);
-                      setLocation(null);
+                      handleResetAllFilters();
                       navigateSectorState(null);
                       setBrowseAllMode(true);
                     }}
@@ -1130,7 +1318,7 @@ export function SearchWorkspace() {
                     onClick={() => {
                       setQueryInput("");
                       setDebouncedQuery("");
-                      setFilters(INITIAL_UI_FILTERS);
+                      handleResetAllFilters();
                       setBrowseAllMode(false);
                       navigateSectorState(null);
                     }}
@@ -1141,11 +1329,18 @@ export function SearchWorkspace() {
               </div>
             ))}
 
+          {loadingSearch && !searchResponse && !searchError && (
+            <ResultSkeletonList count={6} />
+          )}
+
           {!searchError &&
             searchResponse &&
             viewMode === "product" &&
             (searchResponse.groups?.length ?? 0) > 0 && (
-              <div className="offer-list">
+              <div
+                className={`offer-list ${loadingSearch ? "offer-list-refreshing" : ""}`}
+                aria-busy={loadingSearch}
+              >
                 {searchResponse.groups!.map((group) => (
                   <ProductCard
                     key={group.groupId}
@@ -1161,7 +1356,10 @@ export function SearchWorkspace() {
             searchResponse &&
             viewMode === "offer" &&
             searchResponse.items.length > 0 && (
-              <div className="offer-list">
+              <div
+                className={`offer-list ${loadingSearch ? "offer-list-refreshing" : ""}`}
+                aria-busy={loadingSearch}
+              >
                 {searchResponse.items.map((item) => (
                   <OfferCard
                     key={item.id}

@@ -14,6 +14,7 @@ import {
   merchantBranches,
   merchants,
   POSTGIS_SRID_WGS84,
+  priceHistory,
   products,
   shippingOptions,
   sources,
@@ -73,9 +74,8 @@ interface NormalizedSearchFilters {
   readonly establishmentTypes: readonly string[];
   readonly brands: readonly string[];
   readonly excludeBrands: readonly string[];
-  readonly soloEnvioGratisConfirmado: boolean;
-  readonly incluirEnvioPago: boolean;
-  readonly soloRetiroEnLocal: boolean;
+  readonly onlyOnSale: boolean;
+  readonly onlyComparable: boolean;
   readonly maxPrice: number | null;
   readonly geo: ValidatedGeoRadius | null;
   readonly sort: SearchSortOption;
@@ -155,9 +155,8 @@ function normalizeSearchInput(input: SearchQueryInput): NormalizedSearchFilters 
     establishmentTypes: dedupeStrings(input.establishmentTypes),
     brands: dedupeStrings(input.brands),
     excludeBrands: dedupeStrings(input.excludeBrands),
-    soloEnvioGratisConfirmado: Boolean(input.soloEnvioGratisConfirmado),
-    incluirEnvioPago: input.incluirEnvioPago !== false,
-    soloRetiroEnLocal: Boolean(input.soloRetiroEnLocal),
+    onlyOnSale: Boolean(input.onlyOnSale),
+    onlyComparable: Boolean(input.onlyComparable),
     maxPrice,
     geo,
     sort,
@@ -308,38 +307,43 @@ function buildWhereClause(
     );
   }
 
-  // Solo envío gratis confirmado
-  if (omitFilter !== "soloEnvioGratisConfirmado" && filters.soloEnvioGratisConfirmado) {
+  // En oferta: baja real de precio registrada en los últimos 30 días
+  if (omitFilter !== "onlyOnSale" && filters.onlyOnSale) {
     conditions.push(
-      sql`EXISTS (
-        SELECT 1 FROM ${shippingOptions} so
-        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
-          AND so.modality = 'envio'
-          AND so.cost_type = 'envio_gratis_confirmado'
+      sql`${listings.id} IN (
+        SELECT DISTINCT ph.listing_id
+        FROM ${priceHistory} ph
+        INNER JOIN ${listings} lx ON lx.id = ph.listing_id
+        WHERE ph.price > lx.unit_price
+          AND ph.recorded_at >= NOW() - INTERVAL '30 days'
       )`
     );
   }
 
-  // Excluir envío pago cuando incluirEnvioPago = false
-  if (omitFilter !== "incluirEnvioPago" && !filters.incluirEnvioPago) {
-    conditions.push(
-      sql`NOT EXISTS (
-        SELECT 1 FROM ${shippingOptions} so
-        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
-          AND so.modality = 'envio'
-          AND so.cost_type = 'tarifa_publicada'
-          AND so.cost > 0
-      )`
-    );
-  }
-
-  // Solo retiro en local
-  if (omitFilter !== "soloRetiroEnLocal" && filters.soloRetiroEnLocal) {
+  // Comparables (2+ tiendas) en modo oferta individual (en modo producto se aplica vía HAVING)
+  if (
+    omitFilter !== "onlyComparable" &&
+    filters.onlyComparable &&
+    filters.groupBy === "offer"
+  ) {
+    conditions.push(sql`${listings.productId} IS NOT NULL`);
     conditions.push(
       sql`EXISTS (
-        SELECT 1 FROM ${shippingOptions} so
-        WHERE (so.listing_id = ${listings.id} OR (so.listing_id IS NULL AND so.merchant_id = ${listings.merchantId}))
-          AND so.modality = 'retiro_en_local'
+        SELECT 1 FROM ${listings} l2
+        INNER JOIN ${merchants} m2 ON m2.id = l2.merchant_id
+        WHERE l2.product_id = ${listings.productId}
+          AND l2.merchant_id <> ${listings.merchantId}
+          AND l2.origen = ${filters.appliedOrigin}
+          AND l2.is_active = true
+          AND m2.is_active = true
+          AND l2.mapping_status <> 'ignorado'
+          ${
+            filters.onlyOnlineInStock
+              ? sql`AND l2.availability_status = 'disponible' AND l2.source_url ~ '^https?://[^/]+/.+'`
+              : filters.includeOutOfStock
+                ? sql``
+                : sql`AND l2.availability_status <> 'no_disponible'`
+          }
       )`
     );
   }
@@ -378,6 +382,29 @@ async function countMatching(
   filters: NormalizedSearchFilters,
   omitFilter?: EmptySearchDiagnostic["filterKey"]
 ): Promise<number> {
+  if (
+    filters.groupBy === "product" &&
+    filters.onlyComparable &&
+    omitFilter !== "onlyComparable"
+  ) {
+    const groupKeyExpr = sql<string>`COALESCE(${listings.productId}::text, ${listings.id}::text)`;
+    const groupedSubquery = executor
+      .select({ groupKey: groupKeyExpr })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(buildWhereClause(filters, omitFilter))
+      .groupBy(groupKeyExpr)
+      .having(sql`COUNT(DISTINCT ${listings.merchantId}) >= 2`)
+      .as("comparable_groups");
+
+    const [row] = await executor
+      .select({ count: sql<string>`COUNT(*)::text` })
+      .from(groupedSubquery);
+
+    return Number.parseInt(row?.count ?? "0", 10);
+  }
+
   const countExpr =
     filters.groupBy === "product"
       ? sql<string>`COUNT(DISTINCT COALESCE(${listings.productId}::text, ${listings.id}::text))::text`
@@ -438,25 +465,18 @@ async function diagnoseEmptyResults(
       reason: "Las marcas excluidas dejaron sin ofertas el resultado.",
     });
   }
-  if (filters.soloEnvioGratisConfirmado) {
+  if (filters.onlyOnSale) {
     activeChecks.push({
-      filterKey: "soloEnvioGratisConfirmado",
-      label: "Solo envío gratis confirmado",
-      reason: "Ninguna publicación coincidente tiene envío gratis confirmado.",
+      filterKey: "onlyOnSale",
+      label: "En oferta",
+      reason: "Ninguna publicación coincidente registró baja de precio en los últimos 30 días.",
     });
   }
-  if (!filters.incluirEnvioPago) {
+  if (filters.onlyComparable) {
     activeChecks.push({
-      filterKey: "incluirEnvioPago",
-      label: "Excluir envío pago",
-      reason: "Todas las coincidencias tienen tarifa de envío paga publicada.",
-    });
-  }
-  if (filters.soloRetiroEnLocal) {
-    activeChecks.push({
-      filterKey: "soloRetiroEnLocal",
-      label: "Solo retiro en local",
-      reason: "Ninguna publicación coincidente declara opción de retiro en local.",
+      filterKey: "onlyComparable",
+      label: "Comparables (2+ tiendas)",
+      reason: "Ningún producto coincidente está disponible en 2 o más comercios a la vez.",
     });
   }
   if (filters.maxPrice !== null) {
@@ -498,9 +518,8 @@ async function diagnoseEmptyResults(
         establishmentTypes: [],
         brands: [],
         excludeBrands: [],
-        soloEnvioGratisConfirmado: false,
-        incluirEnvioPago: true,
-        soloRetiroEnLocal: false,
+        onlyOnSale: false,
+        onlyComparable: false,
         maxPrice: null,
         geo: null,
       };
@@ -602,14 +621,48 @@ export async function searchListings(
       )`
     : sql<number | null>`NULL`;
 
+  const discountPctExpr =
+    filters.sort === "mayor_descuento"
+      ? sql<number | null>`(
+          SELECT CASE
+            WHEN MAX(ph.price) > ${listings.unitPrice} AND MAX(ph.price) > 0
+            THEN ((MAX(ph.price) - ${listings.unitPrice}) / MAX(ph.price))
+            ELSE NULL
+          END
+          FROM ${priceHistory} ph
+          WHERE ph.listing_id = ${listings.id}
+            AND ph.recorded_at >= NOW() - INTERVAL '30 days'
+        )`
+      : sql<number | null>`NULL`;
+
+  const offerMerchantCountExpr =
+    filters.sort === "mas_tiendas" && filters.groupBy === "offer"
+      ? sql<number>`CASE
+          WHEN ${listings.productId} IS NULL THEN 1
+          ELSE (
+            SELECT COUNT(DISTINCT l2.merchant_id)
+            FROM ${listings} l2
+            WHERE l2.product_id = ${listings.productId}
+              AND l2.origen = ${filters.appliedOrigin}
+              AND l2.is_active = true
+              AND l2.availability_status = 'disponible'
+              AND l2.mapping_status <> 'ignorado'
+          )
+        END`
+      : sql<number>`1`;
+
   const orderByClauses =
     filters.sort === "precio_asc"
       ? [asc(listings.unitPrice), desc(listings.observedAt)]
       : filters.sort === "reciente"
         ? [desc(listings.observedAt), asc(listings.unitPrice)]
-        : filters.sort === "relevancia" && filters.q.length > 0
-          ? [desc(rankExpr), asc(listings.unitPrice)]
-          : [asc(listings.unitPrice), desc(listings.observedAt)];
+        : filters.sort === "mayor_descuento"
+          ? [sql`${discountPctExpr} DESC NULLS LAST`, asc(listings.unitPrice)]
+          : filters.sort === "mas_tiendas"
+            ? [sql`${offerMerchantCountExpr} DESC`, asc(listings.unitPrice)]
+            : filters.sort === "relevancia" && filters.q.length > 0
+              ? [desc(rankExpr), asc(listings.unitPrice)]
+              : [asc(listings.unitPrice), desc(listings.observedAt)];
 
   // Para ordenamiento por precio unitario comparable traemos el conjunto acotado y ordenamos exactamente
   const fetchLimit =
@@ -629,26 +682,36 @@ export async function searchListings(
         ? [sql`MIN(${listings.unitPrice}) ASC`, sql`MAX(${listings.observedAt}) DESC`]
         : filters.sort === "reciente"
           ? [sql`MAX(${listings.observedAt}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
-          : filters.sort === "relevancia" && filters.q.length > 0
-            ? [sql`MAX(${rankExpr}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
-            : // Portada sin búsqueda (`q` vacío, orden Relevancia): priorizar productos
-              // presentes en >= 2 comercios para mostrar comparativas útiles arriba.
-              [
-                sql`CASE WHEN COUNT(DISTINCT ${listings.merchantId}) >= 2 THEN 0 ELSE 1 END ASC`,
-                sql`COUNT(DISTINCT ${listings.merchantId}) DESC`,
-                sql`MAX(${listings.observedAt}) DESC`,
-                sql`MIN(${listings.unitPrice}) ASC`,
-              ];
+          : filters.sort === "mayor_descuento"
+            ? [sql`MAX(${discountPctExpr}) DESC NULLS LAST`, sql`MIN(${listings.unitPrice}) ASC`]
+            : filters.sort === "mas_tiendas"
+              ? [sql`COUNT(DISTINCT ${listings.merchantId}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
+              : filters.sort === "relevancia" && filters.q.length > 0
+                ? [sql`MAX(${rankExpr}) DESC`, sql`MIN(${listings.unitPrice}) ASC`]
+                : // Portada sin búsqueda (`q` vacío, orden Relevancia): priorizar productos
+                  // presentes en >= 2 comercios para mostrar comparativas útiles arriba.
+                  [
+                    sql`CASE WHEN COUNT(DISTINCT ${listings.merchantId}) >= 2 THEN 0 ELSE 1 END ASC`,
+                    sql`COUNT(DISTINCT ${listings.merchantId}) DESC`,
+                    sql`MAX(${listings.observedAt}) DESC`,
+                    sql`MIN(${listings.unitPrice}) ASC`,
+                  ];
+
+    const groupedBaseQuery = executor
+      .select({ groupKey: groupKeyExpr })
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(whereClause)
+      .groupBy(groupKeyExpr);
+
+    const groupedQueryWithHaving = filters.onlyComparable
+      ? groupedBaseQuery.having(sql`COUNT(DISTINCT ${listings.merchantId}) >= 2`)
+      : groupedBaseQuery;
 
     const [countedTotal, groupedRows] = await Promise.all([
       countMatching(executor, filters),
-      executor
-        .select({ groupKey: groupKeyExpr })
-        .from(listings)
-        .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-        .leftJoin(products, eq(listings.productId, products.id))
-        .where(whereClause)
-        .groupBy(groupKeyExpr)
+      groupedQueryWithHaving
         .orderBy(...groupOrderBy)
         .limit(fetchLimit)
         .offset(fetchOffset),
@@ -774,8 +837,8 @@ export async function searchListings(
   const listingIds = rows.map((r) => r.listingId);
   const merchantIdsInPage = [...new Set(rows.map((r) => r.merchantId))];
 
-  // Cargar volume_price_tiers y shipping_options en paralelo
-  const [tierRows, shippingRows] = await Promise.all([
+  // Cargar volume_price_tiers, shipping_options y máximo precio previo 30d en paralelo
+  const [tierRows, shippingRows, prevPriceRows] = await Promise.all([
     listingIds.length > 0
       ? executor
           .select()
@@ -797,7 +860,29 @@ export async function searchListings(
             )
           )
       : Promise.resolve([]),
+    listingIds.length > 0
+      ? executor
+          .select({
+            listingId: priceHistory.listingId,
+            maxPrevPrice: sql<string>`MAX(${priceHistory.price})::text`,
+          })
+          .from(priceHistory)
+          .where(
+            and(
+              inArray(priceHistory.listingId, listingIds),
+              sql`${priceHistory.recordedAt} >= NOW() - INTERVAL '30 days'`
+            )
+          )
+          .groupBy(priceHistory.listingId)
+      : Promise.resolve([]),
   ]);
+
+  const maxPrevPriceByListingId = new Map<string, string>();
+  for (const row of prevPriceRows) {
+    if (row.maxPrevPrice) {
+      maxPrevPriceByListingId.set(row.listingId, row.maxPrevPrice);
+    }
+  }
 
   const tiersByListingId = new Map<string, typeof tierRows>();
   for (const tier of tierRows) {
@@ -910,6 +995,24 @@ export async function searchListings(
         ? row.rawData.imageUrl.trim()
         : null;
 
+    const prevPriceRaw = maxPrevPriceByListingId.get(row.listingId) ?? null;
+    const prevPriceNum = prevPriceRaw !== null ? Number(prevPriceRaw) : Number.NaN;
+    const currPriceNum = Number(row.unitPrice);
+    let previousPrice: string | null = null;
+    let discountPct: number | null = null;
+    if (
+      Number.isFinite(prevPriceNum) &&
+      Number.isFinite(currPriceNum) &&
+      prevPriceNum > currPriceNum &&
+      currPriceNum > 0
+    ) {
+      const pct = Math.round(((prevPriceNum - currPriceNum) / prevPriceNum) * 100);
+      if (pct >= 3 && pct < 90) {
+        previousPrice = prevPriceRaw;
+        discountPct = pct;
+      }
+    }
+
     return {
       id: row.listingId,
       rawTitle: row.rawTitle,
@@ -920,6 +1023,8 @@ export async function searchListings(
       cartAddUrl,
       imageUrl: row.productImageUrl ?? rawListingImageUrl,
       unitPrice: row.unitPrice,
+      previousPrice,
+      discountPct,
       packQuantity: packInfo?.packQuantity ?? null,
       packTotalPrice: packInfo?.packTotalPrice ?? null,
       currency: row.currency,

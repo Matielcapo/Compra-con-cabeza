@@ -2874,3 +2874,292 @@ summary:focus-visible,
     border-top: 1px solid var(--border);
   }
 }
+
+/* ==========================================================================
+   Barra de filtros rápidos y controles de ordenamiento (Bloque 1)
+   ========================================================================== */
+
+.results-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.results-sort-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.results-sort-select {
+  width: auto;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.quick-filters-bar {
+  margin-bottom: 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.quick-filters-scroll {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.36rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.filter-chip:hover {
+  background: var(--surface-muted);
+  border-color: var(--accent);
+}
+
+.filter-chip.active {
+  background: var(--accent-soft, #e6f2ef);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.filter-chip.active:hover {
+  background: #d7ebe6;
+}
+
+.filter-chip:focus-visible,
+.filter-chip-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.filter-chip-dismiss {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.filter-chip-dismiss:hover {
+  border-color: var(--danger-text, #b91c1c);
+  color: var(--danger-text, #b91c1c);
+}
+
+.filter-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0.32rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filter-chip-clear:hover {
+  text-decoration: underline;
+  background: var(--surface-muted);
+}
+
+@media (max-width: 780px) {
+  .results-toolbar {
+    align-items: stretch;
+  }
+
+  .results-toolbar-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .quick-filters-scroll {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 0.2rem;
+  }
+
+  .quick-filters-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .filter-chip,
+  .filter-chip-clear {
+    flex-shrink: 0;
+  }
+}
+
+/* ==========================================================================
+   Hero compacto, Skeleton cards y jerarquía de tarjetas (Bloque 2)
+   ========================================================================== */
+
+.hero-header {
+  gap: 0.9rem;
+}
+
+.hero-copy {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.hero-trust-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+}
+
+.hero-trust-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.refreshing-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft, #e6f2ef);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.offer-list-refreshing {
+  opacity: 0.62;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.skeleton-card {
+  pointer-events: none;
+}
+
+.skeleton-box {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #efeae0 25%, #f7f4ee 50%, #efeae0 75%);
+  background-size: 200% 100%;
+  animation: opt-shimmer 1.2s ease-in-out infinite;
+}
+
+.skeleton-thumb {
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+}
+
+.skeleton-line-lg {
+  height: 18px;
+  width: 72%;
+  margin-bottom: 0.45rem;
+}
+
+.skeleton-line-sm {
+  height: 13px;
+  width: 44%;
+}
+
+.skeleton-price {
+  height: 24px;
+  width: 96px;
+}
+
+.skeleton-btn {
+  height: 30px;
+  width: 84px;
+}
+
+.skeleton-footer {
+  height: 14px;
+  width: 38%;
+  margin-top: 0.8rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-box {
+    animation: none;
+  }
+}
+
+.product-store-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  background: var(--accent-soft, #e6f2ef);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-discount {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-savings {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-prev-price {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  text-decoration: line-through;
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-unit-price-pill {
+  display: inline-block;
+  margin-top: 0.18rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

@@ -338,43 +338,25 @@ async function runPhase3Verification(): Promise<void> {
       const pendingOnly = await searchListings(txDb, {
         q: "yerba mate",
         establishmentTypes: [PENDING_CLASSIFICATION_FILTER_VALUE],
-        soloEnvioGratisConfirmado: true,
       });
       assert.equal(pendingOnly.total, 1);
       assert.equal(pendingOnly.items[0].id, listingPending.id);
 
-      // Excluir envío pago (incluirEnvioPago = false) excluye listingCaba ($2000 envío)
-      const noPaidShipping = await searchListings(txDb, {
-        q: "yerba mate",
-        incluirEnvioPago: false,
-      });
-      assert.equal(noPaidShipping.total, 2);
-      assert.ok(noPaidShipping.items.every((i) => i.id !== listingCaba.id));
-
       // 5. Diagnóstico explícito de 0 resultados (sin relajar filtros silenciosamente)
       const zeroResults = await searchListings(txDb, {
         q: "yerba mate",
-        soloRetiroEnLocal: true,
-        soloEnvioGratisConfirmado: true, // CABA tiene retiro pero envío pago; Pending tiene envío gratis pero sin retiro -> 0
+        establishmentTypes: [PENDING_CLASSIFICATION_FILTER_VALUE],
+        maxPrice: 1,
       });
       assert.equal(zeroResults.total, 0);
       assert.equal(zeroResults.items.length, 0);
       assert.ok(
-        zeroResults.emptyDiagnostics.length >= 2,
+        zeroResults.emptyDiagnostics.length >= 1,
         "Debe diagnosticar exactamente los filtros que bloquearon el resultado."
       );
       assert.ok(
         zeroResults.emptyDiagnostics.some(
-          (d) =>
-            d.filterKey === "soloRetiroEnLocal" &&
-            d.matchingWithoutThisFilter === 1
-        )
-      );
-      assert.ok(
-        zeroResults.emptyDiagnostics.some(
-          (d) =>
-            d.filterKey === "soloEnvioGratisConfirmado" &&
-            d.matchingWithoutThisFilter === 1
+          (d) => d.filterKey === "maxPrice" && d.matchingWithoutThisFilter === 1
         )
       );
       console.log(

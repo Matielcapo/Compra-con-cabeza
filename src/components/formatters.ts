@@ -484,12 +484,10 @@ export function formatFilterKeyLabel(
       return "Marcas";
     case "excludeBrands":
       return "Marcas excluidas";
-    case "soloEnvioGratisConfirmado":
-      return "Solo envío gratis";
-    case "incluirEnvioPago":
-      return "Sin envío pago";
-    case "soloRetiroEnLocal":
-      return "Solo retiro en local";
+    case "onlyOnSale":
+      return "En oferta";
+    case "onlyComparable":
+      return "Comparables (2+ tiendas)";
     case "maxPrice":
       return "Precio máximo";
     case "location":

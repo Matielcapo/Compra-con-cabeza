@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { sanitizeExternalUrl } from "../external-links";
+import { SEARCH_SORT_OPTIONS } from "../types";
+import { computeComparableUnitPrice } from "../unit-price";
 
 test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only, and reduced-motion exist", () => {
   const root = process.cwd();
@@ -53,6 +55,45 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.equal(optPanel.includes("Retiro en local"), false);
   assert.equal(optPanel.includes("Retiro a consultar"), false);
   assert.equal(filtersPanel.includes("Retiro en local"), false);
+  assert.equal(filtersPanel.includes("Envío gratis"), false);
+  assert.equal(filtersPanel.includes("Incluir envío pago"), false);
+  assert.equal(workspace.includes("soloEnvioGratisConfirmado"), false);
+  assert.ok(filtersPanel.includes("En oferta"));
+  assert.ok(filtersPanel.includes("Comparables (2+ tiendas)"));
+  assert.ok(filtersPanel.includes("Solo con stock"));
+  assert.ok(workspace.includes("quick-filters-bar"));
+  assert.ok(workspace.includes("Sin resultados con estos filtros."));
+  assert.ok(workspace.includes("hero-trust-strip"));
+  assert.ok(workspace.includes("ResultSkeletonList"));
+  assert.ok(workspace.includes("Café"));
+  assert.ok(productCard.includes("badge-discount"));
+  assert.ok(productCard.includes("product-store-count-pill"));
+  assert.ok(css.includes(".filter-chip:focus-visible"));
+  assert.ok(css.includes(".skeleton-card"));
+  assert.deepEqual([...SEARCH_SORT_OPTIONS], [
+    "relevancia",
+    "precio_asc",
+    "precio_unitario_asc",
+    "mayor_descuento",
+    "mas_tiendas",
+    "reciente",
+  ]);
+});
+
+test("computeComparableUnitPrice suprime unidades de origen absurdas como 500 Kg de yerba", () => {
+  const absurd = computeComparableUnitPrice({
+    price: 1747.85,
+    rawTitle: "Yerba Mate Nobleza Gaucha Cimarrón 500 Kg",
+  });
+  assert.equal(absurd, null);
+
+  const normal = computeComparableUnitPrice({
+    price: 1747.85,
+    rawTitle: "Yerba Mate Nobleza Gaucha Cimarrón 500 g",
+  });
+  assert.ok(normal !== null);
+  assert.equal(normal.baseUnit, "kg");
+  assert.equal(normal.price, 3495.7);
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {

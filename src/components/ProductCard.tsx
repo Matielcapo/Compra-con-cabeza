@@ -53,7 +53,16 @@ export function ProductCard({
   const storeCountLabel =
     group.merchantCount === 1
       ? "1 comercio"
-      : `en ${group.merchantCount} comercios`;
+      : `Compará en ${group.merchantCount} comercios`;
+
+  const crossSavingsPct =
+    hasRange && maxNum > 0
+      ? Math.round(((maxNum - minNum) / maxNum) * 100)
+      : 0;
+  const realDiscountPct =
+    typeof group.maxDiscountPct === "number" && group.maxDiscountPct >= 3
+      ? group.maxDiscountPct
+      : null;
 
   const hasDemoOffer = group.offers.some((o) => o.origen === "prueba");
   const showPerUnitSuffix = isUnitPriceInsidePackTitle(group.title);
@@ -114,7 +123,31 @@ export function ProductCard({
                   .includes(displayBrand.toLowerCase()) && (
                   <span className="muted-note">·</span>
                 )}
-              <span className="product-store-count">{storeCountLabel}</span>
+              <span
+                className={
+                  group.merchantCount >= 2
+                    ? "product-store-count-pill"
+                    : "product-store-count"
+                }
+              >
+                {storeCountLabel}
+              </span>
+              {realDiscountPct !== null && (
+                <span
+                  className="badge badge-discount"
+                  title="Baja real de precio registrada en los últimos 30 días"
+                >
+                  -{realDiscountPct}% en 30d
+                </span>
+              )}
+              {crossSavingsPct >= 5 && crossSavingsPct < 85 && (
+                <span
+                  className="badge badge-savings"
+                  title={`Diferencia entre el comercio más barato y el más caro (${formatArs(group.minPrice, group.currency)} vs ${formatArs(group.maxPrice, group.currency)})`}
+                >
+                  Ahorrá {crossSavingsPct}%
+                </span>
+              )}
               {cheapestIsBulk && (
                 <span className="badge badge-info">Por bulto</span>
               )}
@@ -169,9 +202,14 @@ export function ProductCard({
                     </span>
                   )}
                 </div>
+                {group.previousPrice && realDiscountPct !== null && (
+                  <div className="offer-prev-price">
+                    Antes {formatArs(group.previousPrice, group.currency)}
+                  </div>
+                )}
                 {group.minUnitPrice && (
-                  <div className="offer-unit-price">
-                    ({group.minUnitPrice.formatted})
+                  <div className="offer-unit-price-pill">
+                    {group.minUnitPrice.formatted}
                   </div>
                 )}
               </>

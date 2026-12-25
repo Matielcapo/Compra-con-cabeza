@@ -165,6 +165,12 @@ export function groupSearchItemsByProduct(
       null;
     const imageUrl = sanitizeExternalUrl(rawImageUrl);
 
+    const bestDiscountOffer = offers.reduce<SearchResultItem | null>((best, o) => {
+      if (!o.discountPct || o.discountPct <= 0) return best;
+      if (!best || (best.discountPct ?? 0) < o.discountPct) return o;
+      return best;
+    }, null);
+
     groups.push({
       groupId: groupKey,
       productId: firstWithProduct?.id ?? null,
@@ -176,6 +182,8 @@ export function groupSearchItemsByProduct(
       merchantCount,
       minPrice: first.unitPrice,
       maxPrice: last.unitPrice,
+      previousPrice: first.previousPrice ?? bestDiscountOffer?.previousPrice ?? null,
+      maxDiscountPct: bestDiscountOffer?.discountPct ?? null,
       currency: first.currency,
       minUnitPrice,
       offers,

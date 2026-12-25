@@ -12,6 +12,8 @@ export const SEARCH_SORT_OPTIONS = [
   "relevancia",
   "precio_asc",
   "precio_unitario_asc",
+  "mayor_descuento",
+  "mas_tiendas",
   "reciente",
 ] as const;
 export type SearchSortOption = (typeof SEARCH_SORT_OPTIONS)[number];
@@ -48,10 +50,10 @@ export interface SearchQueryInput {
   readonly establishmentTypes?: readonly string[];
   readonly brands?: readonly string[];
   readonly excludeBrands?: readonly string[];
-  readonly soloEnvioGratisConfirmado?: boolean;
-  /** Default `true`. Si es `false`, excluye publicaciones con tarifa de envío paga. */
-  readonly incluirEnvioPago?: boolean;
-  readonly soloRetiroEnLocal?: boolean;
+  /** Solo productos con baja real de precio registrada en los últimos 30 días. */
+  readonly onlyOnSale?: boolean;
+  /** Solo productos con ofertas activas en 2 o más comercios distintos. */
+  readonly onlyComparable?: boolean;
   readonly maxPrice?: number | null;
   readonly location?: LocationFilter | null;
   readonly sort?: SearchSortOption;
@@ -108,6 +110,8 @@ export interface SearchResultItem {
   readonly cartAddUrl?: string | null;
   readonly imageUrl?: string | null;
   readonly unitPrice: string;
+  readonly previousPrice?: string | null;
+  readonly discountPct?: number | null;
   readonly packQuantity?: number | null;
   readonly packTotalPrice?: number | null;
   readonly currency: string;
@@ -164,6 +168,8 @@ export interface SearchProductGroup {
   readonly merchantCount: number;
   readonly minPrice: string;
   readonly maxPrice: string;
+  readonly previousPrice?: string | null;
+  readonly maxDiscountPct?: number | null;
   readonly currency: string;
   readonly minUnitPrice: ComparableUnitPrice | null;
   readonly offers: readonly SearchResultItem[];
@@ -177,9 +183,8 @@ export interface EmptySearchDiagnostic {
     | "establishmentTypes"
     | "brands"
     | "excludeBrands"
-    | "soloEnvioGratisConfirmado"
-    | "incluirEnvioPago"
-    | "soloRetiroEnLocal"
+    | "onlyOnSale"
+    | "onlyComparable"
     | "maxPrice"
     | "location";
   readonly label: string;

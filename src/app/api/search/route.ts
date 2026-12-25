@@ -66,13 +66,8 @@ export async function GET(request: NextRequest) {
     const merchantIds = rawMerchantIds.filter(isValidUuid);
     const excludeMerchantIds = rawExcludeMerchantIds.filter(isValidUuid);
 
-    const soloEnvioGratisConfirmado = parseBooleanParam(
-      sp,
-      "soloEnvioGratisConfirmado",
-      false
-    );
-    const incluirEnvioPago = parseBooleanParam(sp, "incluirEnvioPago", true);
-    const soloRetiroEnLocal = parseBooleanParam(sp, "soloRetiroEnLocal", false);
+    const onlyOnSale = parseBooleanParam(sp, "onlyOnSale", false);
+    const onlyComparable = parseBooleanParam(sp, "onlyComparable", false);
 
     const maxPrice = parseOptionalNumberParam(sp, "maxPrice");
     if (maxPrice !== null && maxPrice < 0) {
@@ -182,9 +177,8 @@ export async function GET(request: NextRequest) {
       establishmentTypes,
       brands,
       excludeBrands,
-      soloEnvioGratisConfirmado,
-      incluirEnvioPago,
-      soloRetiroEnLocal,
+      onlyOnSale,
+      onlyComparable,
       maxPrice,
       location,
       sort,

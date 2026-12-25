@@ -67,20 +67,16 @@ export function OfferCard({
     item.verificacion
   );
 
-  const shippingBadges =
-    item.shippingOptions.length > 0
-      ? item.shippingOptions.map((opt) => ({
-          key: opt.id,
-          ...formatShippingBadge(opt),
-        }))
-      : [
-          {
-            key: "default",
-            label: "Envío a consultar",
-            tone: "neutral" as const,
-            tooltip: undefined,
-          },
-        ];
+  const shippingBadges = item.shippingOptions
+    .filter((opt) => opt.costType !== "no_informado")
+    .map((opt) => ({
+      key: opt.id,
+      ...formatShippingBadge(opt),
+    }));
+  const realDiscountPct =
+    typeof item.discountPct === "number" && item.discountPct >= 3
+      ? item.discountPct
+      : null;
 
   const isBulkPack = Boolean(
     item.packQuantity &&
@@ -139,6 +135,14 @@ export function OfferCard({
                 {availability.label}
               </span>
             )}
+            {realDiscountPct !== null && (
+              <span
+                className="badge badge-discount"
+                title="Baja real de precio registrada en los últimos 30 días"
+              >
+                -{realDiscountPct}% en 30d
+              </span>
+            )}
             {possibleDiscontinued && (
               <span
                 className="badge badge-warn"
@@ -193,8 +197,13 @@ export function OfferCard({
                   </span>
                 )}
               </div>
+              {item.previousPrice && realDiscountPct !== null && (
+                <div className="offer-prev-price">
+                  Antes {formatArs(item.previousPrice, item.currency)}
+                </div>
+              )}
               {item.comparableUnitPrice && (
-                <div className="offer-unit-price">
+                <div className="offer-unit-price-pill">
                   {item.comparableUnitPrice.formatted}
                 </div>
               )}
