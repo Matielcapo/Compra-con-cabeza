@@ -147,6 +147,29 @@ test("computeSplitPurchaseSummary calcula ahorro real en $ y % entre 1 comercio 
   assert.equal(split.savingsVsSinglePct, 20);
 });
 
+test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin exponer /api/", () => {
+  const root = process.cwd();
+  const layout = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
+  const robots = fs.readFileSync(path.join(root, "src/app/robots.ts"), "utf8");
+  const sitemap = fs.readFileSync(path.join(root, "src/app/sitemap.ts"), "utf8");
+  const footer = fs.readFileSync(
+    path.join(root, "src/components/SiteFooter.tsx"),
+    "utf8"
+  );
+
+  assert.ok(fs.existsSync(path.join(root, "src/app/icon.svg")));
+  assert.ok(fs.existsSync(path.join(root, "src/app/opengraph-image.tsx")));
+  assert.ok(layout.includes("metadataBase"));
+  assert.ok(layout.includes("openGraph"));
+  assert.ok(layout.includes("summary_large_image"));
+  assert.ok(layout.includes("SiteFooter"));
+  assert.equal(layout.includes("CABA y AMBA"), false);
+  assert.ok(robots.includes('"/api/"'));
+  assert.equal(sitemap.includes("/api/"), false);
+  assert.ok(footer.includes('role="contentinfo"'));
+  assert.ok(footer.includes('rel="noopener noreferrer"'));
+});
+
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {
   assert.equal(
     sanitizeExternalUrl("https://carrefourar.vtexassets.com/arquivos/ids/1234/img.jpg"),
