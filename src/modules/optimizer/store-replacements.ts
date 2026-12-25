@@ -70,3 +70,125 @@ export function computeAdjustedStoreTotals(
     activeReplacements,
   };
 }
+
+export interface SplitStoreBreakdown {
+  readonly merchantId: string;
+  readonly merchantName: string;
+  readonly itemsCount: number;
+  readonly subtotal: number;
+}
+
+export interface SplitPurchaseSummary {
+  readonly totalCost: number;
+  readonly coveredCount: number;
+  readonly totalLinesCount: number;
+  readonly missingCount: number;
+  readonly storesUsedCount: number;
+  readonly storesBreakdown: readonly SplitStoreBreakdown[];
+  readonly savingsVsSingleArs: number;
+  readonly savingsVsSinglePct: number;
+  readonly comparableLinesCount: number;
+}
+
+/**
+ * Calcula la mejor compra dividida (eligiendo el menor subtotal por producto entre
+ * los comercios evaluados) y el ahorro real en $ y % frente al comercio de referencia.
+ */
+export function computeSplitPurchaseSummary(
+  evaluatedStores: readonly EvaluatedStoreOption[],
+  referenceSingleStore: EvaluatedStoreOption | null
+): SplitPurchaseSummary | null {
+  if (evaluatedStores.length === 0) return null;
+
+  const totalLinesCount =
+    referenceSingleStore?.totalLinesCount ??
+    evaluatedStores[0]?.totalLinesCount ??
+    0;
+  if (totalLinesCount === 0) return null;
+
+  const bestByLine = new Map<
+    string,
+    {
+      merchantId: string;
+      merchantName: string;
+      lineSubtotal: number;
+    }
+  >();
+
+  for (const st of evaluatedStores) {
+    for (const line of st.coveredLines) {
+      const prev = bestByLine.get(line.lineId);
+      if (!prev || line.lineSubtotal < prev.lineSubtotal) {
+        bestByLine.set(line.lineId, {
+          merchantId: st.merchantId,
+          merchantName: st.merchantName,
+          lineSubtotal: line.lineSubtotal,
+        });
+      }
+    }
+  }
+
+  if (bestByLine.size === 0) return null;
+
+  const byStore = new Map<
+    string,
+    { merchantId: string; merchantName: string; itemsCount: number; subtotal: number }
+  >();
+  let totalCost = 0;
+
+  for (const pick of bestByLine.values()) {
+    totalCost += pick.lineSubtotal;
+    const cur = byStore.get(pick.merchantId);
+    if (cur) {
+      cur.itemsCount += 1;
+      cur.subtotal = roundMoney(cur.subtotal + pick.lineSubtotal);
+    } else {
+      byStore.set(pick.merchantId, {
+        merchantId: pick.merchantId,
+        merchantName: pick.merchantName,
+        itemsCount: 1,
+        subtotal: roundMoney(pick.lineSubtotal),
+      });
+    }
+  }
+
+  totalCost = roundMoney(totalCost);
+  const storesBreakdown = [...byStore.values()].sort(
+    (a, b) => b.itemsCount - a.itemsCount || b.subtotal - a.subtotal
+  );
+
+  // Comparar ahorro sobre los mismos ítems cubiertos por el comercio de referencia
+  // para que el ahorro en $ y % sea 100% honesto (nunca inflado por faltantes).
+  let singleComparableSum = 0;
+  let splitComparableSum = 0;
+  let comparableLinesCount = 0;
+
+  if (referenceSingleStore) {
+    for (const line of referenceSingleStore.coveredLines) {
+      const splitPick = bestByLine.get(line.lineId);
+      if (!splitPick) continue;
+      singleComparableSum += line.lineSubtotal;
+      splitComparableSum += splitPick.lineSubtotal;
+      comparableLinesCount += 1;
+    }
+  }
+
+  const rawSavings = roundMoney(singleComparableSum - splitComparableSum);
+  const savingsVsSingleArs = rawSavings > 0.01 ? rawSavings : 0;
+  const savingsVsSinglePct =
+    savingsVsSingleArs > 0 && singleComparableSum > 0
+      ? Math.round((savingsVsSingleArs / singleComparableSum) * 100)
+      : 0;
+
+  return {
+    totalCost,
+    coveredCount: bestByLine.size,
+    totalLinesCount,
+    missingCount: Math.max(0, totalLinesCount - bestByLine.size),
+    storesUsedCount: storesBreakdown.length,
+    storesBreakdown,
+    savingsVsSingleArs,
+    savingsVsSinglePct,
+    comparableLinesCount,
+  };
+}

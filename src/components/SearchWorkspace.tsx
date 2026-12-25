@@ -136,6 +136,7 @@ export function SearchWorkspace() {
   const [searchRetryTick, setSearchRetryTick] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [historyItem, setHistoryItem] = useState<SearchResultItem | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [lists, setLists] = useState<ShoppingList[]>([]);
   const [activeListId, setActiveListId] = useState<string | null>(null);
@@ -663,6 +664,14 @@ export function SearchWorkspace() {
 
   const totalResults = searchResponse?.total ?? 0;
   const hasAnyActiveFilter = hasActiveUiFilters(filters, location !== null);
+  const activeSidebarFilterCount =
+    filters.merchantIds.length +
+    filters.excludeMerchantIds.length +
+    filters.establishmentTypes.length +
+    filters.brands.length +
+    filters.excludeBrands.length +
+    (filters.maxPriceInput.trim() !== "" ? 1 : 0) +
+    (location !== null ? 1 : 0);
   const handleResetAllFilters = useCallback(() => {
     setFilters(INITIAL_UI_FILTERS);
     setLocation(null);
@@ -883,16 +892,19 @@ export function SearchWorkspace() {
         }
       >
         {!hidingFiltersColumn && (
-          <FiltersPanel
-            filters={filters}
-            facets={facets}
-            loadingFacets={loadingFacets}
-            onChange={setFilters}
-            onResetAll={() => {
-              setFilters(INITIAL_UI_FILTERS);
-              setLocation(null);
-            }}
-          />
+          <div
+            className={`filters-sidebar-wrap ${
+              mobileFiltersOpen ? "filters-sidebar-open" : ""
+            }`}
+          >
+            <FiltersPanel
+              filters={filters}
+              facets={facets}
+              loadingFacets={loadingFacets}
+              onChange={setFilters}
+              onResetAll={handleResetAllFilters}
+            />
+          </div>
         )}
 
         <main
@@ -1118,6 +1130,19 @@ export function SearchWorkspace() {
             aria-label="Filtros rápidos"
           >
             <div className="quick-filters-scroll">
+              <button
+                type="button"
+                className={`filter-chip mobile-filters-toggle ${
+                  mobileFiltersOpen || activeSidebarFilterCount > 0 ? "active" : ""
+                }`}
+                aria-expanded={mobileFiltersOpen}
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              >
+                {mobileFiltersOpen ? "Ocultar filtros" : "Filtros"}
+                {activeSidebarFilterCount > 0
+                  ? ` (${activeSidebarFilterCount})`
+                  : ""}
+              </button>
               <button
                 type="button"
                 className={`filter-chip ${filters.onlyOnSale ? "active" : ""}`}
@@ -1406,6 +1431,28 @@ export function SearchWorkspace() {
             onRemoveItem={(listId, itemId) =>
               commitLists(removeListItem(lists, listId, itemId))
             }
+            onClearListItems={(listId) =>
+              commitLists(
+                lists.map((l) =>
+                  l.id === listId
+                    ? { ...l, items: [], updatedAt: new Date().toISOString() }
+                    : l
+                )
+              )
+            }
+            onRestoreListItems={(listId, restoredItems) =>
+              commitLists(
+                lists.map((l) =>
+                  l.id === listId
+                    ? {
+                        ...l,
+                        items: [...restoredItems],
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : l
+                )
+              )
+            }
             onImportLists={(imported) => {
               const merged = mergeImportedLists(lists, imported);
               commitLists(merged);
@@ -1421,7 +1468,22 @@ export function SearchWorkspace() {
       </div>
 
       {hydratedLocal && activeList && activeList.items.length > 0 && (
-        <div className="mobile-list-fab-bar" role="region" aria-label="Acceso rápido a Mi lista">
+        <div
+          className="mobile-list-fab-bar"
+          role="region"
+          aria-label="Acceso rápido a Mi lista"
+        >
+          <button
+            type="button"
+            className="btn mobile-list-fab-secondary"
+            onClick={() => {
+              document
+                .getElementById("mi-lista-panel")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          >
+            Mi lista ({activeList.items.length})
+          </button>
           <button
             type="button"
             className="btn btn-primary mobile-list-fab-btn"
@@ -1430,9 +1492,7 @@ export function SearchWorkspace() {
             }}
             disabled={optLoading}
           >
-            {optLoading
-              ? "Comparando comercios..."
-              : `Mi lista (${activeList.items.length}) · Comparar`}
+            {optLoading ? "Comparando..." : "Comparar precios"}
           </button>
         </div>
       )}

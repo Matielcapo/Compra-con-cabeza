@@ -3163,3 +3163,242 @@ summary:focus-visible,
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+/* ==========================================================================
+   Optimizador (1 comercio vs Compra dividida), Undo lista y Mobile (Bloque 3)
+   ========================================================================== */
+
+.app-shell {
+  overflow-x: clip;
+}
+
+.opt-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.opt-compare-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.opt-compare-card-single {
+  border-color: var(--accent);
+  background: #f8fcfa;
+}
+
+.opt-compare-card-split {
+  background: var(--surface);
+}
+
+.opt-compare-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.opt-compare-eyebrow {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.opt-compare-store-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opt-compare-price {
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.opt-compare-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.opt-split-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border);
+}
+
+.opt-split-store-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.46rem;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 0.73rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.opt-gondola-footnote {
+  margin: 0.35rem 0 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.list-height-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.list-clear-btn {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.list-clear-btn:hover {
+  color: var(--danger-text, #b91c1c);
+}
+
+.list-undo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 0.48rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  font-size: 0.8rem;
+}
+
+.mobile-filters-toggle {
+  display: none;
+}
+
+.mobile-list-fab-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+@media (min-width: 1121px) {
+  .mobile-list-fab-bar {
+    display: none;
+  }
+}
+
+.mobile-list-fab-secondary {
+  flex: 0 0 auto;
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.mobile-list-fab-btn {
+  flex: 1 1 auto;
+  min-height: 42px;
+}
+
+@media (max-width: 780px) {
+  .mobile-filters-toggle {
+    display: inline-flex;
+  }
+
+  .filters-sidebar-wrap {
+    display: none;
+  }
+
+  .filters-sidebar-wrap.filters-sidebar-open {
+    display: block;
+  }
+
+  .opt-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .opt-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .opt-controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .opt-controls .btn,
+  .opt-controls .select {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .offer-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .product-card-lead {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .product-card-right {
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .offer-price-block {
+    text-align: left;
+  }
+
+  .product-card-right .btn,
+  .search-submit-btn,
+  .filter-chip,
+  .filter-chip-clear {
+    min-height: 40px;
+  }
+
+  .qty-btn,
+  .remove-item-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .app-shell {
+    padding-bottom: 5.5rem;
+  }
+}

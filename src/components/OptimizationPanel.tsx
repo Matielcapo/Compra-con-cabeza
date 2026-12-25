@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { DeliveryModality } from "@/modules/db/schema/enums";
-import { computeAdjustedStoreTotals } from "@/modules/optimizer/store-replacements";
+import {
+  computeAdjustedStoreTotals,
+  computeSplitPurchaseSummary,
+} from "@/modules/optimizer/store-replacements";
 import type {
   ApprovedSubstitution,
   EvaluatedStoreOption,
@@ -216,6 +219,20 @@ export function OptimizationPanel({
     if (!selectedStore) return null;
     return computeAdjustedStoreTotals(selectedStore, storeReplacements);
   }, [selectedStore, storeReplacements]);
+
+  const bestSingleStore = useMemo(() => {
+    if (!result || result.evaluatedStores.length === 0) return null;
+    return (
+      result.bestCostOption ??
+      result.highestCoverageOption ??
+      result.evaluatedStores[0]
+    );
+  }, [result]);
+
+  const splitSummary = useMemo(() => {
+    if (!result || result.evaluatedStores.length === 0) return null;
+    return computeSplitPurchaseSummary(result.evaluatedStores, bestSingleStore);
+  }, [result, bestSingleStore]);
 
   // Ahorro estimado vs promedio de otros comercios con cobertura igual o mayor
   const savingsVsAverage = useMemo(() => {
@@ -751,6 +768,107 @@ export function OptimizationPanel({
 
             return (
             <div className="opt-two-step">
+              {/* Resumen comparativo: 1 solo comercio vs Compra dividida */}
+              {bestSingleStore && splitSummary && (
+                <div
+                  className="opt-compare-grid"
+                  role="region"
+                  aria-label="Resumen: un solo comercio versus compra dividida"
+                >
+                  <div className="opt-compare-card opt-compare-card-single">
+                    <div className="opt-compare-card-head">
+                      <span className="opt-compare-eyebrow">
+                        En 1 solo comercio
+                      </span>
+                      <span className="badge badge-ok">Más práctico</span>
+                    </div>
+                    <div className="opt-compare-store-title">
+                      {formatStoreName(bestSingleStore.merchantName)}
+                    </div>
+                    <div className="opt-compare-price">
+                      {formatArs(
+                        bestSingleStore.hasUnknownShippingCost
+                          ? bestSingleStore.productsSubtotal
+                          : (bestSingleStore.confirmedTotalCost ??
+                              bestSingleStore.knownTotalCost),
+                        "ARS"
+                      )}
+                    </div>
+                    <div className="opt-compare-meta">
+                      <span>
+                        {bestSingleStore.coveredLinesCount} de{" "}
+                        {bestSingleStore.totalLinesCount} productos
+                      </span>
+                      {bestSingleStore.missingLines.length > 0 && (
+                        <span className="opt-missing-chip">
+                          Faltan {bestSingleStore.missingLines.length}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="opt-compare-card opt-compare-card-split">
+                    <div className="opt-compare-card-head">
+                      <span className="opt-compare-eyebrow">
+                        Compra dividida (mejor precio)
+                      </span>
+                      {splitSummary.savingsVsSingleArs >= 10 &&
+                      splitSummary.savingsVsSinglePct >= 1 ? (
+                        <span className="badge badge-discount">
+                          Ahorrás {formatArs(splitSummary.savingsVsSingleArs, "ARS")} (
+                          {splitSummary.savingsVsSinglePct}%)
+                        </span>
+                      ) : (
+                        <span className="badge badge-info">
+                          {splitSummary.storesUsedCount}{" "}
+                          {splitSummary.storesUsedCount === 1
+                            ? "comercio"
+                            : "comercios"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="opt-compare-store-title">
+                      {splitSummary.storesUsedCount}{" "}
+                      {splitSummary.storesUsedCount === 1
+                        ? "comercio"
+                        : "comercios"}
+                    </div>
+                    <div className="opt-compare-price">
+                      {formatArs(splitSummary.totalCost, "ARS")}
+                    </div>
+                    <div className="opt-compare-meta">
+                      <span>
+                        {splitSummary.coveredCount} de{" "}
+                        {splitSummary.totalLinesCount} productos
+                      </span>
+                      {splitSummary.missingCount > 0 && (
+                        <span className="opt-missing-chip">
+                          Faltan {splitSummary.missingCount}
+                        </span>
+                      )}
+                    </div>
+                    {splitSummary.storesBreakdown.length > 1 && (
+                      <div className="opt-split-breakdown">
+                        {splitSummary.storesBreakdown.slice(0, 4).map((sb) => (
+                          <span
+                            key={sb.merchantId}
+                            className="opt-split-store-pill"
+                          >
+                            {formatStoreName(sb.merchantName)} ({sb.itemsCount}) ·{" "}
+                            {formatArs(sb.subtotal, "ARS")}
+                          </span>
+                        ))}
+                        {splitSummary.storesBreakdown.length > 4 && (
+                          <span className="muted-note" style={{ fontSize: "0.74rem" }}>
+                            +{splitSummary.storesBreakdown.length - 4} más
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* PASO 1: Elegí el supermercado */}
               <div className="opt-step-block">
                 <div className="opt-step-heading">
@@ -1509,6 +1627,11 @@ export function OptimizationPanel({
                   </div>
                 </div>
               </div>
+
+              <p className="opt-gondola-footnote">
+                Los totales comparan precios de góndola online sin incluir costo
+                de envío ni promociones bancarias.
+              </p>
             </div>
             );
           })()}

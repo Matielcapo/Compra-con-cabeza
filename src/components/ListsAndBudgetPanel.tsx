@@ -22,6 +22,11 @@ interface ListsAndBudgetPanelProps {
   readonly onAddManualItem: (listId: string, query: string, quantity: number) => void;
   readonly onUpdateItemQty: (listId: string, itemId: string, qty: number) => void;
   readonly onRemoveItem: (listId: string, itemId: string) => void;
+  readonly onClearListItems: (listId: string) => void;
+  readonly onRestoreListItems: (
+    listId: string,
+    items: ShoppingList["items"]
+  ) => void;
   readonly onImportLists: (imported: readonly ShoppingList[]) => void;
   readonly onChangeBudget: (next: BudgetConfig) => void;
   readonly onOptimizeActiveList: () => void;
@@ -51,6 +56,8 @@ export function ListsAndBudgetPanel({
   onAddManualItem,
   onUpdateItemQty,
   onRemoveItem,
+  onClearListItems,
+  onRestoreListItems,
   onImportLists,
   onChangeBudget,
   onOptimizeActiveList,
@@ -76,9 +83,47 @@ export function ListsAndBudgetPanel({
     readonly type: "ok" | "error";
     readonly message: string;
   } | null>(null);
+  const [clearedBackup, setClearedBackup] = useState<{
+    readonly listId: string;
+    readonly items: ShoppingList["items"];
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleClearActiveList = () => {
+    if (!activeList || activeList.items.length === 0) return;
+    const snapshot = activeList.items;
+    const targetListId = activeList.id;
+    onClearListItems(targetListId);
+    setClearedBackup({ listId: targetListId, items: snapshot });
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    undoTimerRef.current = window.setTimeout(() => {
+      setClearedBackup(null);
+      undoTimerRef.current = null;
+    }, 8000);
+  };
+
+  const handleUndoClearList = () => {
+    if (!clearedBackup) return;
+    onRestoreListItems(clearedBackup.listId, clearedBackup.items);
+    setClearedBackup(null);
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -157,7 +202,7 @@ export function ListsAndBudgetPanel({
   };
 
   return (
-    <aside className="lists-column">
+    <aside id="mi-lista-panel" className="lists-column">
       {/* Lista de compras */}
       <section
         className={`card lists-main-card ${collapsed ? "lists-main-card-collapsed" : ""}`}
@@ -295,6 +340,19 @@ export function ListsAndBudgetPanel({
                 {activeList && (
                   <>
                     <div className="menu-divider" />
+                    {activeList.items.length > 0 && (
+                      <button
+                        type="button"
+                        className="menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          handleClearActiveList();
+                          setMenuOpen(false);
+                        }}
+                      >
+                        Vaciar lista
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="menu-item menu-item-danger"
@@ -515,8 +573,8 @@ export function ListsAndBudgetPanel({
                       </ul>
                     </div>
 
-                    {activeList.items.length >= 6 && (
-                      <div className="list-height-toggle-row">
+                    <div className="list-height-toggle-row">
+                      {activeList.items.length >= 6 ? (
                         <button
                           type="button"
                           className="btn-link list-height-toggle-btn"
@@ -530,9 +588,34 @@ export function ListsAndBudgetPanel({
                             ? "Ver más alta"
                             : "Vista compacta"}
                         </button>
-                      </div>
-                    )}
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        className="btn-link list-clear-btn"
+                        onClick={handleClearActiveList}
+                      >
+                        Vaciar lista
+                      </button>
+                    </div>
                   </>
+                )}
+
+                {clearedBackup && clearedBackup.listId === activeList.id && (
+                  <div className="list-undo-banner" role="status" aria-live="polite">
+                    <span>
+                      Vaciaste {clearedBackup.items.length}{" "}
+                      {clearedBackup.items.length === 1 ? "producto" : "productos"}.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={handleUndoClearList}
+                    >
+                      Deshacer
+                    </button>
+                  </div>
                 )}
               </>
             )}

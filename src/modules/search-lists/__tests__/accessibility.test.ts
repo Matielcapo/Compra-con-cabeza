@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { computeSplitPurchaseSummary } from "@/modules/optimizer/store-replacements";
+import type { EvaluatedStoreOption } from "@/modules/optimizer/types";
+
 import { sanitizeExternalUrl } from "../external-links";
 import { SEARCH_SORT_OPTIONS } from "../types";
 import { computeComparableUnitPrice } from "../unit-price";
@@ -94,6 +97,54 @@ test("computeComparableUnitPrice suprime unidades de origen absurdas como 500 Kg
   assert.ok(normal !== null);
   assert.equal(normal.baseUnit, "kg");
   assert.equal(normal.price, 3495.7);
+});
+
+test("computeSplitPurchaseSummary calcula ahorro real en $ y % entre 1 comercio vs compra dividida", () => {
+  const makeStore = (
+    merchantId: string,
+    merchantName: string,
+    lines: Array<{ lineId: string; subtotal: number }>
+  ): EvaluatedStoreOption =>
+    ({
+      merchantId,
+      merchantName,
+      totalLinesCount: 3,
+      coveredLinesCount: lines.length,
+      missingLinesCount: 3 - lines.length,
+      productsSubtotal: lines.reduce((a, b) => a + b.subtotal, 0),
+      knownTotalCost: lines.reduce((a, b) => a + b.subtotal, 0),
+      confirmedTotalCost: lines.reduce((a, b) => a + b.subtotal, 0),
+      hasUnknownShippingCost: true,
+      knownExtraFees: 0,
+      coveredLines: lines.map((l) => ({
+        lineId: l.lineId,
+        lineSubtotal: l.subtotal,
+        appliedUnitPrice: l.subtotal,
+        quantity: 1,
+        currency: "ARS",
+      })),
+      missingLines: [],
+    }) as unknown as EvaluatedStoreOption;
+
+  const storeA = makeStore("m1", "Carrefour", [
+    { lineId: "l1", subtotal: 2000 },
+    { lineId: "l2", subtotal: 3000 },
+  ]);
+  const storeB = makeStore("m2", "Jumbo", [
+    { lineId: "l1", subtotal: 2500 },
+    { lineId: "l2", subtotal: 2000 },
+    { lineId: "l3", subtotal: 1000 },
+  ]);
+
+  const split = computeSplitPurchaseSummary([storeA, storeB], storeA);
+  assert.ok(split !== null);
+  assert.equal(split.totalCost, 5000); // l1=2000 (A) + l2=2000 (B) + l3=1000 (B)
+  assert.equal(split.coveredCount, 3);
+  assert.equal(split.missingCount, 0);
+  assert.equal(split.storesUsedCount, 2);
+  // Sobre las 2 líneas comparables con storeA (l1+l2): storeA=5000 vs split=4000 -> ahorro $1000 (20%)
+  assert.equal(split.savingsVsSingleArs, 1000);
+  assert.equal(split.savingsVsSinglePct, 20);
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {
