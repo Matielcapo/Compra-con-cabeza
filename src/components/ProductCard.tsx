@@ -424,7 +424,7 @@ export function ProductCard({
                         className="btn-buy-inline"
                         title={`Abre la página del producto en ${storeName}`}
                       >
-                        Comprar ↗
+                        Ver producto ↗
                         <span className="sr-only">
                           {" "}
                           en {storeName} (se abre en una pestaña nueva)

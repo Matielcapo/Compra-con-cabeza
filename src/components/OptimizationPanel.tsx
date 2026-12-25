@@ -17,6 +17,7 @@ import type {
 import {
   buildCopyShoppingListText,
   buildVtexMultiSkuCart,
+  getVtexCartHostConfig,
   sanitizeExternalUrl,
 } from "@/modules/search-lists/external-links";
 
@@ -60,24 +61,27 @@ interface LineAlternativesCacheEntry {
 
 function formatBudgetDifferenceCopy(
   budgetDifferenceArs: number,
+  budgetAmountArs: number | null,
   coveredLinesCount: number,
   totalLinesCount: number
 ): string {
-  const absFormatted = formatArs(Math.abs(budgetDifferenceArs), "ARS", {
-    alwaysShowCents: true,
-  });
+  const absFormatted = formatArs(Math.abs(budgetDifferenceArs), "ARS");
+  const refSuffix =
+    budgetAmountArs !== null && budgetAmountArs > 0
+      ? ` de ${formatArs(budgetAmountArs, "ARS")}`
+      : "";
   const isPartial = coveredLinesCount < totalLinesCount;
   const partialSuffix = isPartial
-    ? ` (solo por ${coveredLinesCount} de ${totalLinesCount} productos)`
+    ? ` (sobre ${coveredLinesCount} de ${totalLinesCount} productos)`
     : "";
 
   if (budgetDifferenceArs < -0.005) {
-    return `${absFormatted} por debajo del presupuesto${partialSuffix}`;
+    return `${absFormatted} por debajo de tu presupuesto${refSuffix}${partialSuffix}`;
   }
   if (budgetDifferenceArs > 0.005) {
-    return `${absFormatted} por encima del presupuesto${partialSuffix}`;
+    return `${absFormatted} por encima de tu presupuesto${refSuffix}${partialSuffix}`;
   }
-  return `Exacto según tu presupuesto${partialSuffix}`;
+  return `Exacto según tu presupuesto${refSuffix}${partialSuffix}`;
 }
 
 function getOtherMerchantsFromEvaluatedStores(
@@ -356,9 +360,7 @@ export function OptimizationPanel({
       cost: selectedStore.shipping.shippingCostKnown,
       estimationMethod: selectedStore.shipping.estimationMethod,
     });
-    const displayTotal = formatArs(adjusted.displayTotal, "ARS", {
-      alwaysShowCents: true,
-    });
+    const displayTotal = formatArs(adjusted.displayTotal, "ARS");
     const allLinesForCopy = [
       ...selectedStore.coveredLines.map((line) => ({
         title: formatProductTitle(line.matchedTitle),
@@ -607,7 +609,147 @@ export function OptimizationPanel({
             </p>
           )}
 
-          {result.evaluatedStores.length > 0 && selectedStore && adjusted && (
+          {result.evaluatedStores.length > 0 && selectedStore && adjusted && (() => {
+            const storeEntries = result.evaluatedStores.map((st) => {
+              const stAdjusted = computeAdjustedStoreTotals(
+                st,
+                replacementsByStore[st.merchantId] ?? {}
+              );
+              const covPct =
+                stAdjusted.totalLinesCount > 0
+                  ? Math.round(
+                      (stAdjusted.coveredCount / stAdjusted.totalLinesCount) * 100
+                    )
+                  : 0;
+              const meetsCoverage = covPct >= result.config.minCoveragePct;
+              return { st, stAdjusted, covPct, meetsCoverage };
+            });
+
+            const eligibleEntries = storeEntries.filter((e) => e.meetsCoverage);
+            const belowCoverageEntries = storeEntries.filter(
+              (e) => !e.meetsCoverage
+            );
+            const hasSplitGroups =
+              eligibleEntries.length > 0 && belowCoverageEntries.length > 0;
+            const minDisplayTotalAll = Math.min(
+              ...storeEntries.map((e) => e.stAdjusted.displayTotal)
+            );
+
+            const renderStoreTabCard = (
+              entry: (typeof storeEntries)[number],
+              isSecondary: boolean
+            ) => {
+              const { st, stAdjusted, covPct } = entry;
+              const isSelected = st.merchantId === selectedStore.merchantId;
+              const isBestPrice =
+                result.bestCostOption?.merchantId === st.merchantId;
+              const isMostComplete =
+                result.highestCoverageOption?.merchantId === st.merchantId &&
+                !isBestPrice;
+              const bestLabel =
+                eligibleEntries.length === 1
+                  ? `Única ≥${result.config.minCoveragePct}%`
+                  : stAdjusted.displayTotal > minDisplayTotalAll + 0.01
+                    ? "Mejor total completo"
+                    : "Mejor precio";
+              const cartCfg = getVtexCartHostConfig(st.merchantUrl);
+              const cartMode = st.cartMode ?? cartCfg?.mode ?? null;
+
+              return (
+                <button
+                  key={st.merchantId}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`opt-store-tab ${isSelected ? "opt-store-tab-active" : ""} ${
+                    isSecondary && !isSelected ? "opt-store-tab-low-cov" : ""
+                  }`}
+                  onClick={() => {
+                    setSelectedMerchantId(st.merchantId);
+                    setCopied(false);
+                  }}
+                >
+                  <div className="opt-store-tab-top">
+                    <span className="opt-store-tab-name">
+                      {formatStoreName(st.merchantName)}
+                    </span>
+                    {isBestPrice && (
+                      <span className="badge badge-ok">{bestLabel}</span>
+                    )}
+                    {isMostComplete && (
+                      <span className="badge badge-info">Más completo</span>
+                    )}
+                  </div>
+
+                  <div className="opt-store-tab-price">
+                    {formatArs(stAdjusted.displayTotal, "ARS")}
+                  </div>
+
+                  <div className="opt-store-tab-cart-row">
+                    {cartMode === "vtex_direct" ? (
+                      <span
+                        className="opt-cart-tag opt-cart-tag-direct"
+                        title="Soporta carga automática de carrito"
+                      >
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="9" cy="21" r="1" />
+                          <circle cx="20" cy="21" r="1" />
+                          <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+                        </svg>
+                        Carrito directo
+                      </span>
+                    ) : cartMode === "vtex_requires_login" ? (
+                      <span
+                        className="opt-cart-tag opt-cart-tag-login"
+                        title="Carrito automático (puede pedir inicio de sesión)"
+                      >
+                        Carrito (con acceso)
+                      </span>
+                    ) : (
+                      <span
+                        className="opt-cart-tag opt-cart-tag-manual"
+                        title="Compra manual abriendo cada producto"
+                      >
+                        Compra manual
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="opt-store-tab-footer">
+                    <div className="opt-store-tab-cov">
+                      <span className="opt-store-tab-cov-text">
+                        {stAdjusted.coveredCount} de {stAdjusted.totalLinesCount}{" "}
+                        disp.
+                      </span>
+                      {stAdjusted.missingCount > 0 && (
+                        <span className="opt-missing-chip">
+                          Faltan {stAdjusted.missingCount}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="opt-cov-bar" aria-hidden="true">
+                      <div
+                        className="opt-cov-bar-fill"
+                        style={{ width: `${covPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </button>
+              );
+            };
+
+            return (
             <div className="opt-two-step">
               {/* PASO 1: Elegí el supermercado */}
               <div className="opt-step-block">
@@ -616,81 +758,46 @@ export function OptimizationPanel({
                   <h3 className="opt-step-title">Elegí el supermercado</h3>
                 </div>
 
-                <div
-                  className="opt-store-tabs"
-                  role="tablist"
-                  aria-label="Supermercados comparados"
-                >
-                  {result.evaluatedStores.map((st) => {
-                    const isSelected = st.merchantId === selectedStore.merchantId;
-                    const isBestPrice =
-                      result.bestCostOption?.merchantId === st.merchantId;
-                    const isMostComplete =
-                      result.highestCoverageOption?.merchantId === st.merchantId &&
-                      !isBestPrice;
-                    const stAdjusted = computeAdjustedStoreTotals(
-                      st,
-                      replacementsByStore[st.merchantId] ?? {}
-                    );
-                    const covPct =
-                      stAdjusted.totalLinesCount > 0
-                        ? Math.round(
-                            (stAdjusted.coveredCount / stAdjusted.totalLinesCount) * 100
-                          )
-                        : 0;
+                {hasSplitGroups ? (
+                  <>
+                    <div
+                      className="opt-store-tabs"
+                      role="tablist"
+                      aria-label={`Supermercados que cumplen cobertura mínima de ${result.config.minCoveragePct}%`}
+                    >
+                      {eligibleEntries.map((entry) =>
+                        renderStoreTabCard(entry, false)
+                      )}
+                    </div>
 
-                    return (
-                      <button
-                        key={st.merchantId}
-                        type="button"
-                        role="tab"
-                        aria-selected={isSelected}
-                        className={`opt-store-tab ${isSelected ? "opt-store-tab-active" : ""}`}
-                        onClick={() => {
-                          setSelectedMerchantId(st.merchantId);
-                          setCopied(false);
-                        }}
-                      >
-                        <div className="opt-store-tab-top">
-                          <span className="opt-store-tab-name">
-                            {formatStoreName(st.merchantName)}
-                          </span>
-                          {isBestPrice && (
-                            <span className="badge badge-ok">Mejor precio</span>
-                          )}
-                          {isMostComplete && (
-                            <span className="badge badge-info">Más completo</span>
-                          )}
-                        </div>
+                    <div className="opt-low-cov-divider">
+                      <span>
+                        Por debajo del {result.config.minCoveragePct}% de
+                        cobertura ({belowCoverageEntries.length})
+                      </span>
+                    </div>
 
-                        <div className="opt-store-tab-price">
-                          {formatArs(stAdjusted.displayTotal, "ARS", {
-                            alwaysShowCents: true,
-                          })}
-                        </div>
-
-                        <div className="opt-store-tab-cov">
-                          <span>
-                            {stAdjusted.coveredCount} de {stAdjusted.totalLinesCount}{" "}
-                            disponibles
-                          </span>
-                          {stAdjusted.missingCount > 0 && (
-                            <span className="opt-missing-chip">
-                              Faltan {stAdjusted.missingCount}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="opt-cov-bar" aria-hidden="true">
-                          <div
-                            className="opt-cov-bar-fill"
-                            style={{ width: `${covPct}%` }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                    <div
+                      className="opt-store-tabs opt-store-tabs-secondary"
+                      role="tablist"
+                      aria-label="Supermercados con cobertura parcial"
+                    >
+                      {belowCoverageEntries.map((entry) =>
+                        renderStoreTabCard(entry, true)
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    className="opt-store-tabs"
+                    role="tablist"
+                    aria-label="Supermercados comparados"
+                  >
+                    {storeEntries.map((entry) =>
+                      renderStoreTabCard(entry, false)
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* PASO 2: Vista del súper elegido + faltantes accionables */}
@@ -761,33 +868,35 @@ export function OptimizationPanel({
                           Ahorrás {formatArs(savingsVsAverage)} vs. promedio
                         </span>
                       )}
-                      {selectedShippingBadge && (
-                        <span
-                          className={`shipping-chip ${
-                            selectedShippingBadge.tone === "ok"
-                              ? "shipping-chip-ok"
-                              : selectedShippingBadge.tone === "warn"
-                                ? "shipping-chip-warn"
-                                : ""
-                          }`}
-                          title={selectedShippingBadge.tooltip}
-                        >
-                          {selectedShippingBadge.label}
-                        </span>
-                      )}
+                      {selectedShippingBadge &&
+                        !selectedStore.hasUnknownShippingCost && (
+                          <span
+                            className={`shipping-chip ${
+                              selectedShippingBadge.tone === "ok"
+                                ? "shipping-chip-ok"
+                                : selectedShippingBadge.tone === "warn"
+                                  ? "shipping-chip-warn"
+                                  : ""
+                            }`}
+                            title={selectedShippingBadge.tooltip}
+                          >
+                            {selectedShippingBadge.label}
+                          </span>
+                        )}
                     </div>
 
-                    {selectedStore.hasUnknownShippingCost && (
-                      <p className="opt-shipping-note">
-                        El total no incluye envío (a consultar con el comercio).
-                      </p>
-                    )}
-
                     {selectedStore.budgetDifferenceArs !== null && (
-                      <p className="muted-note" style={{ margin: "0.35rem 0 0" }}>
+                      <p
+                        className={`opt-budget-alert ${
+                          selectedStore.budgetDifferenceArs > 0.005
+                            ? "opt-budget-alert-over"
+                            : "opt-budget-alert-under"
+                        }`}
+                      >
                         <strong>
                           {formatBudgetDifferenceCopy(
                             selectedStore.budgetDifferenceArs,
+                            result.config.budgetAmountArs,
                             adjusted.coveredCount,
                             adjusted.totalLinesCount
                           )}
@@ -798,7 +907,7 @@ export function OptimizationPanel({
                     {selectedStockFreshness && (
                       <p
                         className="muted-note"
-                        style={{ margin: "0.3rem 0 0", fontSize: "0.78rem" }}
+                        style={{ margin: "0.35rem 0 0", fontSize: "0.78rem" }}
                         title={selectedStockFreshness.fullDateTitle}
                       >
                         {selectedStockFreshness.isStale && (
@@ -812,9 +921,7 @@ export function OptimizationPanel({
 
                   <div className="opt-summary-right">
                     <div className="opt-total-price">
-                      {formatArs(adjusted.displayTotal, "ARS", {
-                        alwaysShowCents: true,
-                      })}
+                      {formatArs(adjusted.displayTotal, "ARS")}
                     </div>
                     <div className="opt-actions-row" style={{ marginTop: "0.45rem", justifyContent: "flex-end" }}>
                       {safePrimaryCartUrl && selectedStoreCart ? (
@@ -884,6 +991,12 @@ export function OptimizationPanel({
                       </div>
                     )}
                   </div>
+
+                  {selectedStore.hasUnknownShippingCost && (
+                    <p className="opt-shipping-note opt-shipping-note-full">
+                      El total no incluye envío (a consultar con el comercio).
+                    </p>
+                  )}
                 </div>
 
                 {/* Aviso discreto cuando hay reemplazos elegidos */}
@@ -1233,46 +1346,50 @@ export function OptimizationPanel({
                                 >
                                   Deshacer
                                 </button>
-                                {safeAltCart && (
-                                  <a
-                                    href={safeAltCart}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="btn-buy-inline btn-buy-cart"
-                                  >
-                                    Agregar al carrito ↗
-                                  </a>
-                                )}
-                                {safeAltUrl && (
-                                  <a
-                                    href={safeAltUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="btn-buy-inline"
-                                  >
-                                    Comprar ↗
-                                  </a>
-                                )}
                               </div>
                             </div>
                           </div>
 
-                          <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                            <strong>
-                              {formatArs(
-                                rep.alternative.unitPrice * rep.quantity,
-                                rep.alternative.currency
+                          <div className="opt-line-right">
+                            <div className="opt-line-actions">
+                              {safeAltCart && (
+                                <a
+                                  href={safeAltCart}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline btn-buy-cart"
+                                >
+                                  Agregar al carrito ↗
+                                </a>
                               )}
-                            </strong>
-                            <div
-                              className="muted-note"
-                              style={{ fontSize: "0.73rem" }}
-                            >
-                              {formatArs(
-                                rep.alternative.unitPrice,
-                                rep.alternative.currency
-                              )}{" "}
-                              c/u
+                              {safeAltUrl && (
+                                <a
+                                  href={safeAltUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline"
+                                >
+                                  Ver producto ↗
+                                </a>
+                              )}
+                            </div>
+                            <div className="opt-line-price">
+                              <strong>
+                                {formatArs(
+                                  rep.alternative.unitPrice * rep.quantity,
+                                  rep.alternative.currency
+                                )}
+                              </strong>
+                              <div
+                                className="muted-note"
+                                style={{ fontSize: "0.73rem" }}
+                              >
+                                {formatArs(
+                                  rep.alternative.unitPrice,
+                                  rep.alternative.currency
+                                )}{" "}
+                                c/u
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1333,26 +1450,6 @@ export function OptimizationPanel({
                                   )}
                                   {freshness.label}
                                 </span>
-                                {safeLineCartAddUrl && (
-                                  <a
-                                    href={safeLineCartAddUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="btn-buy-inline btn-buy-cart"
-                                  >
-                                    Agregar al carrito ↗
-                                  </a>
-                                )}
-                                {safeLineProductUrl && (
-                                  <a
-                                    href={safeLineProductUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="btn-buy-inline"
-                                  >
-                                    Comprar ↗
-                                  </a>
-                                )}
                               </div>
                               {line.appliedVolumeTier &&
                                 line.appliedVolumeTier.savingsTotalArs >
@@ -1370,18 +1467,40 @@ export function OptimizationPanel({
                             </div>
                           </div>
 
-                          <div
-                            style={{ textAlign: "right", whiteSpace: "nowrap" }}
-                          >
-                            <strong>
-                              {formatArs(line.lineSubtotal, line.currency)}
-                            </strong>
-                            <div
-                              className="muted-note"
-                              style={{ fontSize: "0.73rem" }}
-                            >
-                              {formatArs(line.appliedUnitPrice, line.currency)}{" "}
-                              c/u
+                          <div className="opt-line-right">
+                            <div className="opt-line-actions">
+                              {safeLineCartAddUrl && (
+                                <a
+                                  href={safeLineCartAddUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline btn-buy-cart"
+                                >
+                                  Agregar al carrito ↗
+                                </a>
+                              )}
+                              {safeLineProductUrl && (
+                                <a
+                                  href={safeLineProductUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-buy-inline"
+                                >
+                                  Ver producto ↗
+                                </a>
+                              )}
+                            </div>
+                            <div className="opt-line-price">
+                              <strong>
+                                {formatArs(line.lineSubtotal, line.currency)}
+                              </strong>
+                              <div
+                                className="muted-note"
+                                style={{ fontSize: "0.73rem" }}
+                              >
+                                {formatArs(line.appliedUnitPrice, line.currency)}{" "}
+                                c/u
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1391,7 +1510,8 @@ export function OptimizationPanel({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
         </>
       )}
     </section>

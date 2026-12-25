@@ -243,12 +243,24 @@ export function formatBrandName(brand: string | null | undefined): string | null
     .join(" ");
 }
 
+export function isSnapshotSourceName(sourceName: string): boolean {
+  const cleaned = decodeBasicEntities(sourceName).trim().toLowerCase();
+  if (!cleaned) return false;
+  return (
+    cleaned.includes("master-csv-restore") ||
+    cleaned.includes("csv-snapshot") ||
+    cleaned.includes("static-catalog") ||
+    cleaned.includes("snapshot")
+  );
+}
+
 /**
  * Devuelve el nombre corto de la fuente para la línea discreta de frescura.
  */
 export function formatSourceShortName(sourceName: string): string {
   const cleaned = decodeBasicEntities(sourceName).trim();
   if (!cleaned) return "";
+  if (isSnapshotSourceName(cleaned)) return "Catálogo de referencia";
   if (/^sepa\b/i.test(cleaned)) return "SEPA";
   const withoutParens = cleaned.replace(/\s*\([^)]*\)\s*$/g, "").trim();
   return formatStoreName(withoutParens || cleaned);
@@ -280,11 +292,12 @@ export interface FreshnessDisplay {
   readonly label: string;
   readonly ageOnly: string;
   readonly isStale: boolean;
+  readonly isSnapshot: boolean;
   readonly fullDateTitle: string;
 }
 
 /**
- * Texto tranquilo y breve de actualización (ej. "Hoy · SEPA", "Hace 2 días · Dietética Mari").
+ * Texto tranquilo y breve de actualización (ej. "Hoy · Carrefour", "Catálogo de referencia").
  */
 export function formatFreshness(
   observedAt: string,
@@ -293,13 +306,15 @@ export function formatFreshness(
   nowMs = Date.now()
 ): FreshnessDisplay {
   const date = new Date(observedAt);
+  const isSnapshot = isSnapshotSourceName(sourceName);
   const shortSource = formatSourceShortName(sourceName);
 
   if (Number.isNaN(date.getTime())) {
     return {
-      label: shortSource || "Actualizado recientemente",
-      ageOnly: "Reciente",
+      label: isSnapshot ? "Catálogo de referencia" : shortSource || "Actualizado recientemente",
+      ageOnly: isSnapshot ? "Catálogo de referencia" : "Reciente",
       isStale: verificacion === "desactualizado",
+      isSnapshot,
       fullDateTitle: observedAt,
     };
   }
@@ -321,13 +336,20 @@ export function formatFreshness(
   }
 
   const isStale = verificacion === "desactualizado" || diffHours > 72;
-  const label = shortSource ? `${ageOnly} · ${shortSource}` : ageOnly;
+  const label = isSnapshot
+    ? `Catálogo de referencia · ${ageOnly}`
+    : shortSource
+      ? `${ageOnly} · ${shortSource}`
+      : ageOnly;
 
   return {
     label,
-    ageOnly,
+    ageOnly: isSnapshot ? `Catálogo (${ageOnly})` : ageOnly,
     isStale,
-    fullDateTitle: `Actualizado el ${formatDateTimeAr(observedAt)}`,
+    isSnapshot,
+    fullDateTitle: isSnapshot
+      ? `Precio cargado desde catálogo de referencia (sin sync diario) · ${formatDateTimeAr(observedAt)}`
+      : `Actualizado el ${formatDateTimeAr(observedAt)}`,
   };
 }
 

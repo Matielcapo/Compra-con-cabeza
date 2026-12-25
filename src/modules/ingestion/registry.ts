@@ -8,6 +8,7 @@ import {
 } from "@/modules/db/schema";
 
 import {
+  CsvSnapshotAdapter,
   type FetchLike,
   PublicApiAdapter,
   SchemaOrgJsonLdAdapter,
@@ -86,6 +87,7 @@ export function createDefaultConnectorRegistry(deps?: {
   registry.register(new WooCommerceStoreApiAdapter(deps));
   registry.register(new SitemapJsonLdAdapter(deps));
   registry.register(new VtexCatalogApiAdapter(deps));
+  registry.register(new CsvSnapshotAdapter(deps));
   return registry;
 }
 

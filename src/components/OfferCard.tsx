@@ -266,6 +266,11 @@ export function OfferCard({
                   <span className="stale-dot" aria-label="Precio antiguo" />
                 )}
                 {freshness.label}
+                {freshness.isSnapshot && (
+                  <span className="badge" style={{ marginLeft: "0.35rem" }}>
+                    Sin sync diario
+                  </span>
+                )}
               </>
             )}
           </span>
@@ -289,7 +294,7 @@ export function OfferCard({
               rel="noopener noreferrer"
               className="btn-buy-inline"
             >
-              Comprar ↗
+              Ver producto ↗
             </a>
           )}
           <button

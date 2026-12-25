@@ -157,8 +157,8 @@ export const VTEX_CART_ALLOWLIST: Readonly<Record<string, VtexCartHostConfig>> =
   "simplicity.com.ar": { mode: "vtex_direct", enabled: true, requiresLogin: false },
   "perfumeriaspigmento.com.ar": { mode: "vtex_direct", enabled: true, requiresLogin: false },
   "puppis.com.ar": { mode: "vtex_direct", enabled: true, requiresLogin: false },
-  // Con login/mail (2) — desactivar cambiando `enabled: false`
-  "carrefour.com.ar": { mode: "vtex_requires_login", enabled: true, requiresLogin: true },
+  // Con login/mail (2) — Carrefour apagado temporalmente hasta resolver ordenamiento de sku/qty
+  "carrefour.com.ar": { mode: "vtex_requires_login", enabled: false, requiresLogin: true },
   "diaonline.supermercadosdia.com.ar": { mode: "vtex_requires_login", enabled: true, requiresLogin: true },
 };
 

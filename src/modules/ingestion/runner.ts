@@ -434,16 +434,17 @@ function validateListingRecord(
     };
   }
 
-  const rawTitle = record.rawTitle?.trim() ?? "";
+  const stripNul = (s: string) => s.replace(/\u0000/g, "");
+  const rawTitle = stripNul(record.rawTitle ?? "").trim();
   if (rawTitle.length === 0) {
     return { valid: false, reason: "rawTitle vacío o ausente." };
   }
 
   const unitPrice = parseMoneyString(record.unitPrice);
-  if (unitPrice === null) {
+  if (unitPrice === null || Number(unitPrice) >= 10_000_000_000) {
     return {
       valid: false,
-      reason: `Precio unitario inválido o negativo: ${String(record.unitPrice)}.`,
+      reason: `Precio unitario inválido, negativo o fuera de rango numeric(12,2): ${String(record.unitPrice)}.`,
     };
   }
 
@@ -1696,13 +1697,14 @@ export class IngestionRunner {
           const valuesSql = sql.join(
             chunk.map((w) => {
               const ex = w.existing!;
-              return sql`(${ex.id}::uuid, ${w.merchantId}::uuid, ${w.merchantBranchId}::uuid, ${w.productId}::uuid, ${w.data.rawTitle}::text, ${w.data.rawDescription}::text, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.sourceUrl}::text, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.origen}::data_origin, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+              return sql`(${ex.id}::uuid, ${batch.sourceId}::uuid, ${w.merchantId}::uuid, ${w.merchantBranchId}::uuid, ${w.productId}::uuid, ${w.data.rawTitle}::text, ${w.data.rawDescription}::text, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.sourceUrl}::text, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.origen}::data_origin, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
             }),
             sql`, `
           );
           await this.executor.execute!(sql`
             UPDATE listings AS l
             SET
+              source_id = v.source_id,
               merchant_id = v.merchant_id,
               merchant_branch_id = v.merchant_branch_id,
               product_id = v.product_id,
@@ -1720,7 +1722,7 @@ export class IngestionRunner {
               is_active = true,
               updated_at = v.updated_at
             FROM (VALUES ${valuesSql}) AS v(
-              id, merchant_id, merchant_branch_id, product_id,
+              id, source_id, merchant_id, merchant_branch_id, product_id,
               raw_title, raw_description, raw_data, source_url,
               unit_price, currency, origen, verificacion,
               availability_status, observed_at, fetched_at, updated_at
@@ -1743,6 +1745,7 @@ export class IngestionRunner {
             await this.executor
               .update(listings)
               .set({
+                sourceId: batch.sourceId,
                 merchantId: work.merchantId,
                 merchantBranchId: work.merchantBranchId,
                 productId: work.productId,
@@ -1814,13 +1817,14 @@ export class IngestionRunner {
           const valuesSql = sql.join(
             chunk.map((w) => {
               const ex = w.existing!;
-              return sql`(${ex.id}::uuid, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.verificacion}::verification_status, ${"no_disponible"}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+              return sql`(${ex.id}::uuid, ${batch.sourceId}::uuid, ${JSON.stringify(w.data.rawData)}::jsonb, ${w.data.verificacion}::verification_status, ${"no_disponible"}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
             }),
             sql`, `
           );
           await this.executor.execute!(sql`
             UPDATE listings AS l
             SET
+              source_id = v.source_id,
               raw_data = v.raw_data,
               verificacion = v.verificacion,
               availability_status = v.availability_status,
@@ -1829,7 +1833,7 @@ export class IngestionRunner {
               is_active = true,
               updated_at = v.updated_at
             FROM (VALUES ${valuesSql}) AS v(
-              id, raw_data, verificacion, availability_status,
+              id, source_id, raw_data, verificacion, availability_status,
               observed_at, fetched_at, updated_at
             )
             WHERE l.id = v.id
@@ -1850,6 +1854,7 @@ export class IngestionRunner {
             await this.executor
               .update(listings)
               .set({
+                sourceId: batch.sourceId,
                 rawData: work.data.rawData,
                 verificacion: work.data.verificacion,
                 availabilityStatus: "no_disponible",
@@ -1899,13 +1904,14 @@ export class IngestionRunner {
           const valuesSql = sql.join(
             chunk.map((w) => {
               const ex = w.existing!;
-              return sql`(${ex.id}::uuid, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
+              return sql`(${ex.id}::uuid, ${batch.sourceId}::uuid, ${w.data.unitPrice}::numeric(12,2), ${w.data.currency}::text, ${w.data.verificacion}::verification_status, ${w.data.availabilityStatus}::availability_status, ${w.data.observedAt.toISOString()}::timestamptz, ${fetchedAtIso}::timestamptz, ${nowIso}::timestamptz)`;
             }),
             sql`, `
           );
           await this.executor.execute!(sql`
             UPDATE listings AS l
             SET
+              source_id = v.source_id,
               unit_price = v.unit_price,
               currency = v.currency,
               verificacion = v.verificacion,
@@ -1915,7 +1921,7 @@ export class IngestionRunner {
               is_active = true,
               updated_at = v.updated_at
             FROM (VALUES ${valuesSql}) AS v(
-              id, unit_price, currency, verificacion,
+              id, source_id, unit_price, currency, verificacion,
               availability_status, observed_at, fetched_at, updated_at
             )
             WHERE l.id = v.id
@@ -1936,6 +1942,7 @@ export class IngestionRunner {
             await this.executor
               .update(listings)
               .set({
+                sourceId: batch.sourceId,
                 unitPrice: work.data.unitPrice,
                 currency: work.data.currency,
                 verificacion: work.data.verificacion,

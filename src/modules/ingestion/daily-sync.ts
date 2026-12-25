@@ -59,6 +59,7 @@ export interface DailySyncArgs {
   readonly skipIngestion: boolean;
   readonly skipFinalize: boolean;
   readonly finalizeOnly: boolean;
+  readonly includeNonVtex: boolean;
   readonly sourcesFilter: readonly string[];
   readonly staleHours: number;
   readonly maxDbMb: number;
@@ -113,6 +114,7 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
   let skipIngestion = false;
   let skipFinalize = false;
   let finalizeOnly = false;
+  let includeNonVtex = false;
   const sourcesFilter: string[] = [];
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
   let maxDbMb = 360;
@@ -129,6 +131,8 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
       skipFinalize = true;
     } else if (arg === "--finalize-only") {
       finalizeOnly = true;
+    } else if (arg === "--include-non-vtex") {
+      includeNonVtex = true;
     } else if (arg.startsWith("--sources=")) {
       const rawList = arg.slice("--sources=".length);
       for (const part of rawList.split(",")) {
@@ -158,6 +162,7 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
     skipIngestion,
     skipFinalize,
     finalizeOnly,
+    includeNonVtex,
     sourcesFilter,
     staleHours,
     maxDbMb,
@@ -201,20 +206,37 @@ async function main(): Promise<void> {
     : await sourceRegistry.listActive();
   const { runnable: allRunnableSources, skipped: unregisteredSources } =
     partitionSourcesByConnector(allActiveSources, (k) => connectorRegistry.has(k));
+  const eligibleSources = args.includeNonVtex
+    ? allRunnableSources
+    : allRunnableSources.filter((s) => s.connectorKey !== "csv-snapshot");
+  const skippedNonVtex = args.includeNonVtex
+    ? []
+    : allRunnableSources.filter((s) => s.connectorKey === "csv-snapshot");
   const activeSources = filterSourcesByTokens(
-    allRunnableSources,
+    eligibleSources,
     args.sourcesFilter
   );
   const runner = new IngestionRunner(db, connectorRegistry, sourceRegistry);
-  const sourceLogs: SourceSyncLog[] = unregisteredSources.map((s) => ({
-    sourceId: s.id,
-    sourceName: s.name,
-    connectorKey: s.connectorKey,
-    ok: true,
-    skipped: true,
-    skipReason: "unregistered_connector",
-    durationMs: 0,
-  }));
+  const sourceLogs: SourceSyncLog[] = [
+    ...unregisteredSources.map((s) => ({
+      sourceId: s.id,
+      sourceName: s.name,
+      connectorKey: s.connectorKey,
+      ok: true,
+      skipped: true,
+      skipReason: "unregistered_connector",
+      durationMs: 0,
+    })),
+    ...skippedNonVtex.map((s) => ({
+      sourceId: s.id,
+      sourceName: s.name,
+      connectorKey: s.connectorKey,
+      ok: true,
+      skipped: true,
+      skipReason: "non_vtex_opt_in",
+      durationMs: 0,
+    })),
+  ];
 
   const shouldIngest = !args.skipIngestion && !args.finalizeOnly;
   if (shouldIngest && args.dryRun && args.probeHttp) {

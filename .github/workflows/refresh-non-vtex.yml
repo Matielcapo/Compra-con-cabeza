@@ -1,0 +1,49 @@
+name: Refresco semanal de tiendas no-VTEX (csv-snapshot)
+
+on:
+  schedule:
+    # Domingos 09:00 UTC = 06:00 ART (semanal, desacoplado del cron VTEX)
+    - cron: "0 9 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simular sin escribir cambios en Supabase/PostgreSQL"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+concurrency:
+  group: refresh-non-vtex-weekly
+  cancel-in-progress: false
+
+jobs:
+  non-vtex:
+    name: "Snapshot no-VTEX (csv-snapshot, --max-db-mb=360)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Refrescar fuentes no-VTEX por checksum (sin finalize VTEX)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INGEST_MODE: price_only
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm run refresh:prices -- --include-non-vtex --sources=csv-snapshot --skip-finalize --max-db-mb=360 --dry-run
+          else
+            npm run refresh:prices -- --include-non-vtex --sources=csv-snapshot --skip-finalize --max-db-mb=360
+          fi

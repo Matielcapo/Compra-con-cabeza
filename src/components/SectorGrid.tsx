@@ -61,7 +61,9 @@ export function SectorGrid({
                   className="sector-card sector-card-disabled"
                   aria-disabled="true"
                 >
-                  <span className="sector-card-label">{sector.label}</span>
+                  <span className="sector-card-label" title={sector.label}>
+                    {sector.label}
+                  </span>
                   <div className="sector-card-art">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -85,7 +87,9 @@ export function SectorGrid({
                 className="sector-card"
                 onClick={() => onSelectSector(sector.slug)}
               >
-                <span className="sector-card-label">{sector.label}</span>
+                <span className="sector-card-label" title={sector.label}>
+                  {sector.label}
+                </span>
                 <div className="sector-card-art">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img

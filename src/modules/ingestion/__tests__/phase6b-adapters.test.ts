@@ -7,6 +7,8 @@ import {
   parseDailySyncArgs,
 } from "../daily-sync";
 import {
+  computeSnapshotChecksum,
+  CsvSnapshotAdapter,
   decodeHtmlEntities,
   IngestionRunner,
   InMemoryConnectorRegistry,
@@ -983,5 +985,51 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     const union = new Set([...cencosud, ...grandes, ...resto].map((s) => s.name));
     assert.equal(union.size, 11, "Los 3 grupos deben cubrir exactamente las 11 fuentes sin solapamiento");
     assert.equal(filterSourcesByTokens(all11, []).length, 11, "Sin filtro debe devolver todas");
+  });
+
+  it("CsvSnapshotAdapter valida checksum SHA-256 para evitar escrituras duplicadas sin cambios", async () => {
+    const csv = [
+      "external_id,raw_title,unit_price,source_url,gtin,brand",
+      "pop-1,Yerba Mate Test 500g,3200.00,https://tienda-snap.invalid/p/1,7790070411710,MarcaX",
+    ].join("\n");
+    const checksum = computeSnapshotChecksum(csv);
+    const mockFetch: typeof fetch = async () =>
+      new Response(csv, { status: 200, headers: { "Content-Type": "text/csv" } });
+    const adapter = new CsvSnapshotAdapter({ fetchFn: mockFetch });
+
+    const baseSource: SourceDescriptor = {
+      id: "src-snap-1",
+      connectorKey: "csv-snapshot",
+      name: "Snapshot No-VTEX Test",
+      sourceType: "csv_snapshot",
+      status: "activo",
+      metadata: {},
+      config: {
+        merchantName: "Distribuidora Pop",
+        merchantExternalRef: "snap:pop",
+        csvUrl: "https://tienda-snap.invalid/catalog.csv",
+        origen: "prueba",
+        defaultVerificacion: "no_verificado",
+      },
+    };
+
+    const first = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: baseSource as never,
+    });
+    assert.equal(first.listings.length, 1);
+    assert.equal(first.metadata?.unchangedChecksum, false);
+    assert.equal(first.metadata?.checksum, checksum);
+
+    // Mismo checksum -> 0 listings (no infla price_history)
+    const second = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        ...baseSource,
+        config: { ...baseSource.config, lastChecksum: checksum },
+      } as never,
+    });
+    assert.equal(second.listings.length, 0);
+    assert.equal(second.metadata?.unchangedChecksum, true);
   });
 });

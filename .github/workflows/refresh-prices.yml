@@ -1,4 +1,4 @@
-name: Refresco diario de precios y stock
+name: Refresco diario de precios y stock (VTEX)
 
 on:
   schedule:
@@ -15,7 +15,7 @@ on:
           - "false"
           - "true"
       group:
-        description: "Grupo de cadenas a refrescar (all = las 11 fuentes VTEX en 3 jobs)"
+        description: "Grupo de cadenas a refrescar (all = las 16 fuentes VTEX en 4 jobs)"
         required: false
         default: "all"
         type: choice
@@ -24,6 +24,7 @@ on:
           - "cencosud"
           - "grandes"
           - "resto"
+          - "especializadas"
 
 concurrency:
   group: refresh-prices-daily
@@ -44,6 +45,8 @@ jobs:
             sources: "carrefour,masonline,dia"
           - group: resto
             sources: "cordiez,toledo,josimar,farmaplus,puppis"
+          - group: especializadas
+            sources: "farmacity,farmaonline,simplicity,pigmento,thefoodmarket"
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4

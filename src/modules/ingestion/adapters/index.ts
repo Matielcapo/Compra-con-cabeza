@@ -48,6 +48,11 @@ export {
   type VtexCatalogApiConfig,
 } from "./vtex-catalog-api";
 export {
+  computeSnapshotChecksum,
+  CsvSnapshotAdapter,
+  type CsvSnapshotConfig,
+} from "./csv-snapshot";
+export {
   decodeHtmlEntities,
   normalizeGtin,
   parseCsvRecords,

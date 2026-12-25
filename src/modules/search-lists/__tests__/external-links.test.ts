@@ -235,16 +235,22 @@ describe("external-links — validación segura y helpers «Ir a comprar»", () 
       "https://www.masonline.com.ar/checkout/cart/add?sku=13420&qty=3&seller=1&sku=445566&qty=2&seller=2&sku=7890&qty=1&seller=1&redirect=true&sc=1"
     );
 
-    // Carrefour y DIA marcan requiresLogin = true y matchean con o sin www.
+    // Carrefour apagado temporalmente (enabled: false); DIA activo con requiresLogin = true
     const carrefour = buildVtexMultiSkuCart("https://carrefour.com.ar", [
       { externalId: "71312", quantity: 2 },
     ]);
-    assert.equal(carrefour.supported, true);
-    assert.equal(carrefour.mode, "vtex_requires_login");
-    assert.equal(carrefour.requiresLogin, true);
+    assert.equal(carrefour.supported, false);
+    assert.equal(carrefour.cartUrl, null);
+    assert.equal(getVtexCartHostConfig("https://carrefour.com.ar"), null);
+    const dia = buildVtexMultiSkuCart("https://diaonline.supermercadosdia.com.ar", [
+      { externalId: "21721", quantity: 2 },
+    ]);
+    assert.equal(dia.supported, true);
+    assert.equal(dia.mode, "vtex_requires_login");
+    assert.equal(dia.requiresLogin, true);
     assert.equal(
-      carrefour.cartUrl,
-      "https://carrefour.com.ar/checkout/cart/add?sku=71312&qty=2&seller=1&redirect=true&sc=1"
+      dia.cartUrl,
+      "https://diaonline.supermercadosdia.com.ar/checkout/cart/add?sku=21721&qty=2&seller=1&redirect=true&sc=1"
     );
     assert.equal(
       getVtexCartHostConfig("https://diaonline.supermercadosdia.com.ar")?.requiresLogin,

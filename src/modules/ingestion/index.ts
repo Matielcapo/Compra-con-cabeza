@@ -34,6 +34,8 @@ export {
 } from "./runner";
 
 export {
+  computeSnapshotChecksum,
+  CsvSnapshotAdapter,
   decodeHtmlEntities,
   extractHtmlEan13Fallback,
   extractJsonLdBlocksFromHtml,

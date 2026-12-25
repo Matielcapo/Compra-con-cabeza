@@ -13,7 +13,7 @@ import {
 
 const USER_AGENT = "ComparadorPreciosAR/1.0 (open price aggregator)";
 
-const VTEX_STORES = [
+export const VTEX_STORES = [
   { key: "carrefour", name: "Carrefour (VTEX Catalog API)", merchantName: "Carrefour", ref: "vtex:carrefour.com.ar", baseUrl: "https://www.carrefour.com.ar", hint: "supermercado", maxListings: 35000 },
   { key: "jumbo", name: "Jumbo Argentina (VTEX Catalog API)", merchantName: "Jumbo Argentina", ref: "vtex:jumbo.com.ar", baseUrl: "https://www.jumbo.com.ar", hint: "supermercado", maxListings: 30000 },
   { key: "disco", name: "Disco Argentina (VTEX Catalog API)", merchantName: "Disco Argentina", ref: "vtex:disco.com.ar", baseUrl: "https://www.disco.com.ar", hint: "supermercado", maxListings: 30000 },
@@ -25,7 +25,23 @@ const VTEX_STORES = [
   { key: "josimar", name: "Josimar (VTEX Catalog API)", merchantName: "Josimar", ref: "vtex:josimar.com.ar", baseUrl: "https://www.josimar.com.ar", hint: "supermercado", maxListings: 25000 },
   { key: "farmaplus", name: "Farmaplus (VTEX Catalog API)", merchantName: "Farmaplus", ref: "vtex:farmaplus.com.ar", baseUrl: "https://www.farmaplus.com.ar", hint: "farmacia", maxListings: 25000 },
   { key: "puppis", name: "Puppis (VTEX Catalog API)", merchantName: "Puppis", ref: "vtex:puppis.com.ar", baseUrl: "https://www.puppis.com.ar", hint: "petshop", maxListings: 20000 },
+  // 5 cadenas VTEX especializadas (alto overlap + carrito directo)
+  { key: "farmacity", name: "Farmacity (VTEX Catalog API)", merchantName: "Farmacity", ref: "vtex:farmacity.com", baseUrl: "https://www.farmacity.com", hint: "farmacia", maxListings: 15000 },
+  { key: "farmaonline", name: "Farmaonline (VTEX Catalog API)", merchantName: "Farmaonline", ref: "vtex:farmaonline.com", baseUrl: "https://www.farmaonline.com", hint: "farmacia", maxListings: 15000 },
+  { key: "simplicity", name: "Simplicity (VTEX Catalog API)", merchantName: "Simplicity", ref: "vtex:simplicity.com.ar", baseUrl: "https://www.simplicity.com.ar", hint: "perfumeria", maxListings: 15000 },
+  { key: "pigmento", name: "Perfumerías Pigmento (VTEX Catalog API)", merchantName: "Perfumerías Pigmento", ref: "vtex:perfumeriaspigmento.com.ar", baseUrl: "https://www.perfumeriaspigmento.com.ar", hint: "perfumeria", maxListings: 15000 },
+  { key: "thefoodmarket", name: "The Food Market (VTEX Catalog API)", merchantName: "The Food Market", ref: "vtex:thefoodmarket.com.ar", baseUrl: "https://www.thefoodmarket.com.ar", hint: "especializado", maxListings: 15000 },
 ] as const;
+
+const INCLUDE_UNMATCHED_LEAVES_KEYS = new Set([
+  "farmaplus",
+  "puppis",
+  "farmacity",
+  "farmaonline",
+  "simplicity",
+  "pigmento",
+  "thefoodmarket",
+]);
 
 async function fetchCategoryTree(baseUrl: string): Promise<VtexTreeNode[]> {
   for (const depth of [4, 3]) {
@@ -60,7 +76,7 @@ async function main() {
     const tree = await fetchCategoryTree(st.baseUrl);
     const nodes = discoverVtexExpansionNodes(tree, "all", {
       storeKey: st.key,
-      includeUnmatchedLeaves: st.key === "farmaplus" || st.key === "puppis",
+      includeUnmatchedLeaves: INCLUDE_UNMATCHED_LEAVES_KEYS.has(st.key),
     });
     const queries = [...new Set(nodes.map((n) => n.query))];
 
@@ -99,11 +115,13 @@ async function main() {
   console.log(JSON.stringify({ upsertedVtexSources: summary.length, summary }));
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await closePool();
-  });
+if (require.main === module) {
+  main()
+    .catch((e) => {
+      console.error(e);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await closePool();
+    });
+}
