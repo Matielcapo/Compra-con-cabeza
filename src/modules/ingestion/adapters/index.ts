@@ -53,6 +53,13 @@ export {
   type CsvSnapshotConfig,
 } from "./csv-snapshot";
 export {
+  parseProductPriceAndStockFromHtml,
+  WebJsonLdRefreshAdapter,
+  type ParsedHtmlProductPrice,
+  type TrackedRefreshListing,
+  type WebJsonLdRefreshConfig,
+} from "./web-jsonld-refresh";
+export {
   decodeHtmlEntities,
   normalizeGtin,
   parseCsvRecords,

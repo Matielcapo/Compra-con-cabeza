@@ -1,9 +1,9 @@
-name: Refresco semanal de tiendas no-VTEX (csv-snapshot)
+name: Refresco automático de tiendas no-VTEX (WooCommerce + TiendaNube/JSON-LD)
 
 on:
   schedule:
-    # Domingos 09:00 UTC = 06:00 ART (semanal, desacoplado del cron VTEX)
-    - cron: "0 9 * * 0"
+    # 10:00 UTC = 07:00 ART cada 24h (horario separado del cron VTEX de las 07:00 UTC)
+    - cron: "0 10 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -16,12 +16,12 @@ on:
           - "true"
 
 concurrency:
-  group: refresh-non-vtex-weekly
+  group: refresh-non-vtex-daily
   cancel-in-progress: false
 
 jobs:
   non-vtex:
-    name: "Snapshot no-VTEX (csv-snapshot, --max-db-mb=360)"
+    name: "Refresco 8 tiendas no-VTEX (price_only, tolerante a fallos)"
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,13 +37,13 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      - name: Refrescar fuentes no-VTEX por checksum (sin finalize VTEX)
+      - name: Refrescar precios y stock no-VTEX (sin finalize VTEX)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           INGEST_MODE: price_only
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            npm run refresh:prices -- --include-non-vtex --sources=csv-snapshot --skip-finalize --max-db-mb=360 --dry-run
+            npm run refresh:prices -- --non-vtex-only --skip-finalize --max-db-mb=360 --dry-run
           else
-            npm run refresh:prices -- --include-non-vtex --sources=csv-snapshot --skip-finalize --max-db-mb=360
+            npm run refresh:prices -- --non-vtex-only --skip-finalize --max-db-mb=360
           fi

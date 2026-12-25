@@ -60,11 +60,18 @@ export interface DailySyncArgs {
   readonly skipFinalize: boolean;
   readonly finalizeOnly: boolean;
   readonly includeNonVtex: boolean;
+  readonly nonVtexOnly: boolean;
   readonly sourcesFilter: readonly string[];
   readonly staleHours: number;
   readonly maxDbMb: number;
   readonly runMode?: "price_only" | "new_as_pending";
 }
+
+export const NON_VTEX_CONNECTOR_KEYS = new Set([
+  "woocommerce-store-api",
+  "web-jsonld-refresh",
+  "csv-snapshot",
+]);
 
 function normalizeSourceToken(value: string): string {
   return value
@@ -115,6 +122,7 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
   let skipFinalize = false;
   let finalizeOnly = false;
   let includeNonVtex = false;
+  let nonVtexOnly = false;
   const sourcesFilter: string[] = [];
   let staleHours = DEFAULT_STALE_THRESHOLD_HOURS;
   let maxDbMb = 360;
@@ -132,6 +140,9 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
     } else if (arg === "--finalize-only") {
       finalizeOnly = true;
     } else if (arg === "--include-non-vtex") {
+      includeNonVtex = true;
+    } else if (arg === "--non-vtex-only") {
+      nonVtexOnly = true;
       includeNonVtex = true;
     } else if (arg.startsWith("--sources=")) {
       const rawList = arg.slice("--sources=".length);
@@ -163,6 +174,7 @@ export function parseDailySyncArgs(argv: readonly string[]): DailySyncArgs {
     skipFinalize,
     finalizeOnly,
     includeNonVtex,
+    nonVtexOnly,
     sourcesFilter,
     staleHours,
     maxDbMb,
@@ -206,12 +218,16 @@ async function main(): Promise<void> {
     : await sourceRegistry.listActive();
   const { runnable: allRunnableSources, skipped: unregisteredSources } =
     partitionSourcesByConnector(allActiveSources, (k) => connectorRegistry.has(k));
-  const eligibleSources = args.includeNonVtex
-    ? allRunnableSources
-    : allRunnableSources.filter((s) => s.connectorKey !== "csv-snapshot");
-  const skippedNonVtex = args.includeNonVtex
+  const eligibleSources = args.nonVtexOnly
+    ? allRunnableSources.filter((s) => NON_VTEX_CONNECTOR_KEYS.has(s.connectorKey))
+    : args.includeNonVtex
+      ? allRunnableSources
+      : allRunnableSources.filter((s) => !NON_VTEX_CONNECTOR_KEYS.has(s.connectorKey));
+  const skippedNonVtex = args.nonVtexOnly
     ? []
-    : allRunnableSources.filter((s) => s.connectorKey === "csv-snapshot");
+    : args.includeNonVtex
+      ? []
+      : allRunnableSources.filter((s) => NON_VTEX_CONNECTOR_KEYS.has(s.connectorKey));
   const activeSources = filterSourcesByTokens(
     eligibleSources,
     args.sourcesFilter

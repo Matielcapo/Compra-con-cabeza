@@ -15,10 +15,12 @@ import {
   isSepaBranchInCabaOrAmba,
   normalizeGtin,
   normalizeWooCommerceMinorUnitPrice,
+  parseProductPriceAndStockFromHtml,
   parseValidArgentinaCoords,
   SchemaOrgJsonLdAdapter,
   SepaZipAdapter,
   VtexCatalogApiAdapter,
+  WebJsonLdRefreshAdapter,
   WooCommerceStoreApiAdapter,
   type IngestionBatch,
   type IngestionDbExecutor,
@@ -1031,5 +1033,73 @@ describe("Fase 6B — Adaptadores enchufables e idempotencia", () => {
     });
     assert.equal(second.listings.length, 0);
     assert.equal(second.metadata?.unchangedChecksum, true);
+  });
+
+  it("WebJsonLdRefreshAdapter parsea JSON-LD (multi-oferta #1), TiendaNube LS.variants y OpenGraph con corte limpio en 403", async () => {
+    // 1. WooCommerce HTML con 2 ofertas JSON-LD (como Distribuidora Pop externalId '92270#1')
+    const popHtml = `<html><head><script type="application/ld+json">{
+      "@context":"https://schema.org","@type":"Product","name":"Chocolate Marroc",
+      "offers":[
+        {"@type":"Offer","price":"15000.00","priceCurrency":"ARS","availability":"https://schema.org/InStock","url":"https://pop.invalid/p?v=0"},
+        {"@type":"Offer","price":"17136.00","priceCurrency":"ARS","availability":"https://schema.org/InStock","url":"https://pop.invalid/p?v=1"}
+      ]
+    }</script></head></html>`;
+    const popParsed = parseProductPriceAndStockFromHtml(popHtml, { externalId: "92270#1" });
+    assert.equal(popParsed?.unitPrice, "17136.00");
+    assert.equal(popParsed?.availabilityStatus, "disponible");
+    assert.equal(popParsed?.parserSource, "jsonld");
+
+    // 2. TiendaNube LS.variants sin JSON-LD
+    const tnHtml = `<html><head><meta property="og:title" content="Bocaditos 500g"></head><body><script>LS.variants = [{"id":1,"sku":"TN1589","price_number":8315,"available":true}];</script></body></html>`;
+    const tnParsed = parseProductPriceAndStockFromHtml(tnHtml, { externalId: "TN1589" });
+    assert.equal(tnParsed?.unitPrice, "8315.00");
+    assert.equal(tnParsed?.availabilityStatus, "disponible");
+    assert.equal(tnParsed?.parserSource, "tiendanube_ls");
+
+    // 3. OpenGraph meta fallback
+    const ogHtml = `<html><head><meta property="og:title" content="Mix Frutos"><meta property="product:price:amount" content="4250.50"><meta property="product:availability" content="out of stock"></head></html>`;
+    const ogParsed = parseProductPriceAndStockFromHtml(ogHtml);
+    assert.equal(ogParsed?.unitPrice, "4250.50");
+    assert.equal(ogParsed?.availabilityStatus, "no_disponible");
+    assert.equal(ogParsed?.parserSource, "opengraph");
+
+    // 4. Adaptador fetchBatch con mock fetch + corte limpio ante 3x HTTP 403
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /\n", { status: 200 });
+      if (url.includes("/ok")) return new Response(tnHtml, { status: 200 });
+      return new Response("Forbidden", { status: 403 });
+    };
+    const adapter = new WebJsonLdRefreshAdapter({ fetchFn: mockFetch });
+    const batch = await adapter.fetchBatch({
+      requestedAt: new Date(),
+      source: {
+        id: "src-tn-refresh",
+        connectorKey: "web-jsonld-refresh",
+        name: "TiendaNube Test",
+        sourceType: "web_jsonld_refresh",
+        status: "activo",
+        metadata: {},
+        config: {
+          baseUrl: "https://tn-test.invalid",
+          merchantName: "TiendaNube Test",
+          merchantExternalRef: "tn-test",
+          origen: "prueba",
+          defaultVerificacion: "no_verificado",
+          delayMs: 0,
+          trackedListings: [
+            { externalId: "TN1589", sourceUrl: "https://tn-test.invalid/ok", rawTitle: "Bocaditos 500g" },
+            { externalId: "TN2", sourceUrl: "https://tn-test.invalid/b1", rawTitle: "B1" },
+            { externalId: "TN3", sourceUrl: "https://tn-test.invalid/b2", rawTitle: "B2" },
+            { externalId: "TN4", sourceUrl: "https://tn-test.invalid/b3", rawTitle: "B3" },
+            { externalId: "TN5", sourceUrl: "https://tn-test.invalid/b4", rawTitle: "B4" },
+          ],
+        },
+      },
+    });
+    assert.equal(batch.listings.length, 1);
+    assert.equal(batch.listings[0].externalId, "TN1589");
+    assert.equal(batch.listings[0].unitPrice, "8315.00");
+    assert.equal(batch.metadata?.stoppedEarlyReason, "http_403");
   });
 });

@@ -567,6 +567,34 @@ export class IngestionRunner {
           skipOutOfStock: false,
         },
       };
+    } else if (source.connectorKey === "web-jsonld-refresh") {
+      const existingRows = await this.executor
+        .select({
+          externalId: listings.externalId,
+          sourceUrl: listings.sourceUrl,
+          rawTitle: listings.rawTitle,
+        })
+        .from(listings)
+        .where(
+          and(
+            eq(listings.sourceId, source.id),
+            eq(listings.isActive, true)
+          )
+        );
+      const trackedListings = existingRows
+        .filter((r) => typeof r.sourceUrl === "string" && r.sourceUrl.trim().length > 0)
+        .map((r) => ({
+          externalId: r.externalId,
+          sourceUrl: r.sourceUrl!.trim(),
+          rawTitle: r.rawTitle,
+        }));
+      runtimeSource = {
+        ...source,
+        config: {
+          ...source.config,
+          trackedListings,
+        },
+      };
     } else if (source.connectorKey === "sitemap-jsonld") {
       const existingRows = await this.executor
         .select({

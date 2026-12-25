@@ -16,6 +16,7 @@ import {
   SitemapJsonLdAdapter,
   StructuredFeedAdapter,
   VtexCatalogApiAdapter,
+  WebJsonLdRefreshAdapter,
   WooCommerceStoreApiAdapter,
 } from "./adapters";
 import type {
@@ -88,6 +89,7 @@ export function createDefaultConnectorRegistry(deps?: {
   registry.register(new SitemapJsonLdAdapter(deps));
   registry.register(new VtexCatalogApiAdapter(deps));
   registry.register(new CsvSnapshotAdapter(deps));
+  registry.register(new WebJsonLdRefreshAdapter(deps));
   return registry;
 }
 
