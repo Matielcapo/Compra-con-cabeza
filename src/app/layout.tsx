@@ -11,15 +11,15 @@ const SITE_URL = (
 ).replace(/\/+$/, "");
 
 const SITE_TITLE =
-  "Comparador de Precios AR — Supermercados y Tiendas Online";
+  "Comprá con Cabeza — Tu lista del súper al mejor precio";
 const SITE_DESCRIPTION =
-  "Compará precios reales de supermercados y tiendas online de Argentina, armá tu lista de compras y descubrí dónde te conviene comprar hoy.";
+  "Armá tu lista del súper, compará precios reales en Argentina y descubrí al toque dónde te sale más barato.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     default: SITE_TITLE,
-    template: "%s | Comparador de Precios AR",
+    template: "%s | Comprá con Cabeza",
   },
   description: SITE_DESCRIPTION,
   alternates: {
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "es_AR",
     url: "/",
-    siteName: "Comparador de Precios AR",
+    siteName: "Comprá con Cabeza",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
   },

@@ -3030,6 +3030,19 @@ summary:focus-visible,
   gap: 0.9rem;
 }
 
+.hero-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.hero-brand-logo {
+  flex-shrink: 0;
+  border-radius: 13px;
+  box-shadow: 0 2px 8px rgba(30, 41, 59, 0.08);
+}
+
 .hero-copy {
   min-width: 0;
   flex: 1 1 320px;

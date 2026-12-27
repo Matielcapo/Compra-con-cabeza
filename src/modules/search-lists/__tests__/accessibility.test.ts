@@ -162,14 +162,18 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
 
   assert.ok(fs.existsSync(path.join(root, "src/app/icon.svg")));
   assert.ok(fs.existsSync(path.join(root, "src/app/opengraph-image.tsx")));
+  assert.ok(fs.existsSync(path.join(root, "src/components/BrandLogo.tsx")));
   assert.ok(layout.includes("metadataBase"));
   assert.ok(layout.includes("openGraph"));
   assert.ok(layout.includes("summary_large_image"));
+  assert.ok(layout.includes("Comprá con Cabeza"));
+  assert.equal(layout.includes("Comparador de Precios"), false);
   assert.ok(layout.includes("SiteFooter"));
   assert.equal(layout.includes("CABA y AMBA"), false);
   assert.ok(robots.includes('"/api/"'));
   assert.equal(sitemap.includes("/api/"), false);
   assert.ok(footer.includes('role="contentinfo"'));
+  assert.ok(footer.includes("Comprá con Cabeza"));
   assert.ok(footer.includes('rel="noopener noreferrer"'));
 
   const sectorGrid = fs.readFileSync(

@@ -45,6 +45,7 @@ import {
   updateListItemQuantity,
 } from "@/modules/search-lists/client";
 
+import { BrandLogo } from "./BrandLogo";
 import { BudgetCard } from "./BudgetCard";
 import {
   FiltersPanel,
@@ -683,11 +684,14 @@ export function SearchWorkspace() {
       </div>
 
       <header className="top-header hero-header">
-        <div className="hero-copy">
-          <h1 className="brand-title">Comparador de Precios</h1>
-          <p className="brand-subtitle">
-            Compará precios reales de supermercados y tiendas online de Argentina y armá tu lista donde te sale más barato.
-          </p>
+        <div className="hero-brand-row">
+          <BrandLogo size={48} className="hero-brand-logo" />
+          <div className="hero-copy">
+            <h1 className="brand-title">Comprá con Cabeza</h1>
+            <p className="brand-subtitle">
+              Armá tu lista del súper, compará precios reales en Argentina y descubrí al toque dónde te sale más barato.
+            </p>
+          </div>
         </div>
       </header>
 

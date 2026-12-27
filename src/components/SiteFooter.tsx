@@ -5,7 +5,7 @@ export function SiteFooter() {
         <div className="site-footer-grid">
           <div className="site-footer-col">
             <strong className="site-footer-brand">
-              Comparador de Precios AR
+              Comprá con Cabeza
             </strong>
             <p className="site-footer-text">
               Herramienta independiente para comparar precios reales de
