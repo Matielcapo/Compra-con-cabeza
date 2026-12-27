@@ -174,6 +174,10 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.equal(sitemap.includes("/api/"), false);
   assert.ok(footer.includes('role="contentinfo"'));
   assert.ok(footer.includes("Comprá con Cabeza"));
+  assert.ok(footer.includes("Reportar un precio o sugerir tienda"));
+  assert.equal(footer.includes("Enlaces útiles"), false);
+  assert.equal(footer.includes("Volver al catálogo"), false);
+  assert.equal(footer.includes("Metodología de comparación"), false);
   assert.ok(footer.includes('rel="noopener noreferrer"'));
 
   const sectorGrid = fs.readFileSync(

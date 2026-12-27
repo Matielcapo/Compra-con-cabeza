@@ -2,56 +2,24 @@ export function SiteFooter() {
   return (
     <footer className="site-footer" role="contentinfo">
       <div className="site-footer-inner">
-        <div className="site-footer-grid">
-          <div className="site-footer-col">
-            <strong className="site-footer-brand">
-              Comprá con Cabeza
-            </strong>
+        <div className="site-footer-bar">
+          <div className="site-footer-info">
+            <strong className="site-footer-brand">Comprá con Cabeza</strong>
             <p className="site-footer-text">
-              Herramienta independiente para comparar precios reales de
-              supermercados y tiendas online de Argentina, armar tu lista y
-              encontrar dónde conviene comprar.
+              Precios de referencia de catálogos públicos de Argentina. Los
+              montos finales, promociones y envíos se confirman siempre en cada
+              comercio.
             </p>
           </div>
 
-          <div className="site-footer-col">
-            <strong className="site-footer-heading">
-              Actualización y transparencia
-            </strong>
-            <p className="site-footer-text">
-              Los precios y el stock se actualizan de forma automática todos los
-              días desde los catálogos públicos de cada tienda. Los precios
-              finales, promociones bancarias y costos de envío se confirman
-              siempre en el sitio del comercio de destino.
-            </p>
-          </div>
-
-          <div className="site-footer-col">
-            <strong className="site-footer-heading">Enlaces útiles</strong>
-            <ul className="site-footer-links">
-              <li>
-                <a href="#contenido-principal">Volver al catálogo</a>
-              </li>
-              <li>
-                <a
-                  href="https://github.com/Matielcapo/Compra-con-cabeza/issues"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Reportar un precio o sugerir tienda ↗
-                </a>
-              </li>
-            </ul>
-            <details className="site-footer-details">
-              <summary>Metodología de comparación</summary>
-              <p className="site-footer-text" style={{ marginTop: "0.35rem" }}>
-                Agrupamos productos idénticos por código de barras y presentación
-                normalizada (g, kg, ml, L), calculamos el precio comparable por
-                unidad y filtramos anomalías evidentes sin alterar los montos
-                publicados por cada comercio.
-              </p>
-            </details>
-          </div>
+          <a
+            className="site-footer-action"
+            href="https://github.com/Matielcapo/Compra-con-cabeza/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Reportar un precio o sugerir tienda ↗
+          </a>
         </div>
 
         <div className="site-footer-bottom">
