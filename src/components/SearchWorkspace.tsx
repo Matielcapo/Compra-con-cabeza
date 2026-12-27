@@ -411,12 +411,7 @@ export function SearchWorkspace() {
     if (filters.onlyComparable) {
       params.set("onlyComparable", "true");
     }
-    if (!filters.includeOutOfStock) {
-      params.set("onlyOnlineInStock", "true");
-    } else {
-      params.set("onlyOnlineInStock", "false");
-      params.set("includeOutOfStock", "true");
-    }
+    params.set("onlyOnlineInStock", "true");
     if (filters.maxPriceInput.trim() !== "") {
       const parsedMax = Number(filters.maxPriceInput);
       if (Number.isFinite(parsedMax) && parsedMax >= 0) {
@@ -555,7 +550,7 @@ export function SearchWorkspace() {
               establishmentTypes: filters.establishmentTypes,
               brands: filters.brands,
               excludeBrands: filters.excludeBrands,
-              onlyOnlineInStock: !filters.includeOutOfStock,
+              onlyOnlineInStock: true,
             },
             approvedSubstitutions: subsToUse,
           }),
@@ -684,19 +679,6 @@ export function SearchWorkspace() {
           <p className="brand-subtitle">
             Compará precios reales de supermercados y tiendas online de Argentina y armá tu lista donde te sale más barato.
           </p>
-          <div className="hero-trust-strip" aria-label="Cobertura en vivo">
-            {facets && facets.merchants.length > 0 && (
-              <span className="hero-trust-pill">
-                {facets.merchants.length} comercios activos
-              </span>
-            )}
-            {sectorsData && sectorsData.totalOnlineProducts > 0 && (
-              <span className="hero-trust-pill">
-                {sectorsData.totalOnlineProducts.toLocaleString("es-AR")} productos online
-              </span>
-            )}
-            <span className="hero-trust-pill">Actualización diaria automática</span>
-          </div>
         </div>
       </header>
 

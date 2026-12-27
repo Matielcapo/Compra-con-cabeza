@@ -59,7 +59,9 @@ export function SiteFooter() {
             Precios de referencia en pesos argentinos (ARS) · Sin costo de envío
             incluido.
           </span>
-          <span>Datos públicos de tiendas online de Argentina</span>
+          <span>
+            24 comercios online de Argentina · Actualización diaria automática
+          </span>
         </div>
       </div>
     </footer>
