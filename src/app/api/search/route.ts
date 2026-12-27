@@ -23,7 +23,6 @@ import {
   resolveRequestedOrigin,
 } from "../_utils/query-params";
 
-export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const VALID_SORTS = new Set<string>(SEARCH_SORT_OPTIONS);
@@ -196,7 +195,7 @@ export async function GET(request: NextRequest) {
 
     const cacheControl =
       origen === "real" && location === null
-        ? "public, s-maxage=60, stale-while-revalidate=180"
+        ? "public, s-maxage=900, stale-while-revalidate=3600"
         : "no-store";
     return NextResponse.json(result, {
       status: 200,

@@ -476,120 +476,15 @@ export async function optimizeShoppingList(
     }
   };
 
-  // Resolver en paralelo: metadata completa de `products` explícitos + `product_relations` + FTS solo para líneas sin `productId`
+  // Resolver en paralelo:
+  // - `rawRows` directos por `productId` / `listingId` explícitos (en 1 sola query sin paso intermedio de IDs)
+  // - FTS acotado únicamente para líneas SIN `productId`
+  // - `product_relations` solo si se pidieron sustituciones explícitas
+  const needSubstitutions = Boolean(
+    input.inspectSubstitutionsForLineIds &&
+      input.inspectSubstitutionsForLineIds.length > 0
+  );
   const linesWithoutProductId = resolvedInputItems.filter((l) => !l.productId);
-  const [explicitProdRows, rels] = await Promise.all([
-    explicitRequestedProductIds.length > 0
-      ? executor
-          .select()
-          .from(products)
-          .where(inArray(products.id, explicitRequestedProductIds))
-      : Promise.resolve([]),
-    explicitRequestedProductIds.length > 0
-      ? executor
-          .select({
-            productId: productRelations.productId,
-            relatedProductId: productRelations.relatedProductId,
-          })
-          .from(productRelations)
-          .where(
-            or(
-              inArray(productRelations.productId, explicitRequestedProductIds),
-              inArray(
-                productRelations.relatedProductId,
-                explicitRequestedProductIds
-              )
-            )
-          )
-      : Promise.resolve([]),
-    linesWithoutProductId.length > 0
-      ? runFtsForLines(linesWithoutProductId)
-      : Promise.resolve(),
-  ]);
-
-  const explicitProdMap = new Map(explicitProdRows.map((p) => [p.id, p]));
-  const candidateProductIds = new Set<string>(explicitRequestedProductIds);
-  const substitutionCategories = new Set<string>();
-  const substitutionProductTypes = new Set<string>();
-
-  for (const rel of rels) {
-    candidateProductIds.add(rel.productId);
-    candidateProductIds.add(rel.relatedProductId);
-  }
-  for (const p of explicitProdRows) {
-    if (p.category) substitutionCategories.add(p.category);
-    if (p.productType) substitutionProductTypes.add(p.productType);
-  }
-
-  // Fallback FTS únicamente si un `productId` explícito no existe o fue marcado `ignorado`
-  const invalidExplicitProductLines = resolvedInputItems.filter((l) => {
-    if (!l.productId) return false;
-    const p = explicitProdMap.get(l.productId);
-    return !p || p.catalogStatus === "ignorado";
-  });
-
-  const directMatchConditions: SQL[] = [];
-  if (explicitListingIds.length > 0) {
-    directMatchConditions.push(inArray(listings.id, explicitListingIds));
-  }
-  if (candidateProductIds.size > 0) {
-    directMatchConditions.push(
-      inArray(listings.productId, [...candidateProductIds])
-    );
-  }
-
-  const attrConds: SQL[] = [];
-  if (substitutionCategories.size > 0) {
-    attrConds.push(inArray(products.category, [...substitutionCategories]));
-  }
-  if (substitutionProductTypes.size > 0) {
-    attrConds.push(
-      inArray(products.productType, [...substitutionProductTypes])
-    );
-  }
-
-  const [directRows, attrRows] = await Promise.all([
-    directMatchConditions.length > 0
-      ? executor
-          .select({ id: listings.id })
-          .from(listings)
-          .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-          .leftJoin(products, eq(listings.productId, products.id))
-          .where(
-            and(
-              whereClause,
-              directMatchConditions.length === 1
-                ? directMatchConditions[0]
-                : or(...directMatchConditions)!
-            )
-          )
-          .limit(1500)
-      : Promise.resolve([]),
-    attrConds.length > 0
-      ? executor
-          .select({ id: listings.id })
-          .from(listings)
-          .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-          .innerJoin(products, eq(listings.productId, products.id))
-          .where(
-            and(
-              whereClause,
-              attrConds.length === 1 ? attrConds[0] : or(...attrConds)!
-            )
-          )
-          .limit(400)
-      : Promise.resolve([]),
-    invalidExplicitProductLines.length > 0
-      ? runFtsForLines(invalidExplicitProductLines)
-      : Promise.resolve(),
-  ]);
-
-  for (const r of directRows) {
-    candidateListingIds.add(r.id);
-  }
-  for (const r of attrRows) {
-    candidateListingIds.add(r.id);
-  }
 
   // Proyección mínima de `raw_data` (mantiene campos de carrito VTEX `itemId`/`skuId`/`seller`/`sellerId`/`sc` y UI)
   const slimOptRawDataExpr = sql<Record<string, unknown>>`jsonb_build_object(
@@ -606,46 +501,57 @@ export async function optimizeShoppingList(
     'precioBultoConIva', ${listings.rawData}->'precioBultoConIva'
   )`;
 
-  // 3. Cargar publicaciones elegibles focalizadas (sin truncar catálogos reales de 10k+ filas)
-  const rawRows =
-    candidateListingIds.size > 0
-      ? await executor
-          .select({
-            listingId: listings.id,
-            merchantId: merchants.id,
-            merchantName: merchants.name,
-            merchantWebsiteUrl: merchants.websiteUrl,
-            establishmentType: merchants.establishmentType,
-            manualEstablishmentType: merchants.manualEstablishmentType,
-            classificationStatus: merchants.classificationStatus,
-            branchId: merchantBranches.id,
-            branchName: merchantBranches.name,
-            branchAddressLine: merchantBranches.addressLine,
-            branchLocality: merchantBranches.locality,
-            branchProvince: merchantBranches.province,
-            distanceMeters: distanceExpr,
-            sourceName: sources.name,
-            sourceUrl: listings.sourceUrl,
-            externalId: listings.externalId,
-            productId: listings.productId,
-            rawTitle: listings.rawTitle,
-            rawData: slimOptRawDataExpr,
-            unitPrice: listings.unitPrice,
-            currency: listings.currency,
-            origen: listings.origen,
-            verificacion: listings.verificacion,
-            availabilityStatus: listings.availabilityStatus,
-            observedAt: listings.observedAt,
-            pId: products.id,
-            pName: products.name,
-            pImageUrl: products.imageUrl,
-            pCategory: products.category,
-            pProductType: products.productType,
-            pBrand: products.brand,
-            pUnit: products.presentationUnit,
-            pQty: products.quantity,
-            pAttrs: products.attributes,
-          })
+  const directMatchConditions: SQL[] = [];
+  if (explicitListingIds.length > 0) {
+    directMatchConditions.push(inArray(listings.id, explicitListingIds));
+  }
+  if (explicitRequestedProductIds.length > 0) {
+    directMatchConditions.push(
+      inArray(listings.productId, explicitRequestedProductIds)
+    );
+  }
+
+  const selectListingProjection = {
+    listingId: listings.id,
+    merchantId: merchants.id,
+    merchantName: merchants.name,
+    merchantWebsiteUrl: merchants.websiteUrl,
+    establishmentType: merchants.establishmentType,
+    manualEstablishmentType: merchants.manualEstablishmentType,
+    classificationStatus: merchants.classificationStatus,
+    branchId: merchantBranches.id,
+    branchName: merchantBranches.name,
+    branchAddressLine: merchantBranches.addressLine,
+    branchLocality: merchantBranches.locality,
+    branchProvince: merchantBranches.province,
+    distanceMeters: distanceExpr,
+    sourceName: sources.name,
+    sourceUrl: listings.sourceUrl,
+    externalId: listings.externalId,
+    productId: listings.productId,
+    rawTitle: listings.rawTitle,
+    rawData: slimOptRawDataExpr,
+    unitPrice: listings.unitPrice,
+    currency: listings.currency,
+    origen: listings.origen,
+    verificacion: listings.verificacion,
+    availabilityStatus: listings.availabilityStatus,
+    observedAt: listings.observedAt,
+    pId: products.id,
+    pName: products.name,
+    pImageUrl: products.imageUrl,
+    pCategory: products.category,
+    pProductType: products.productType,
+    pBrand: products.brand,
+    pUnit: products.presentationUnit,
+    pQty: products.quantity,
+    pAttrs: products.attributes,
+  };
+
+  const [directRawRows, explicitRelRows] = await Promise.all([
+    directMatchConditions.length > 0
+      ? executor
+          .select(selectListingProjection)
           .from(listings)
           .innerJoin(merchants, eq(listings.merchantId, merchants.id))
           .innerJoin(sources, eq(listings.sourceId, sources.id))
@@ -654,9 +560,114 @@ export async function optimizeShoppingList(
             merchantBranches,
             eq(listings.merchantBranchId, merchantBranches.id)
           )
-          .where(and(whereClause, inArray(listings.id, [...candidateListingIds])))
+          .where(
+            and(
+              whereClause,
+              directMatchConditions.length === 1
+                ? directMatchConditions[0]
+                : or(...directMatchConditions)!
+            )
+          )
           .orderBy(asc(listings.unitPrice))
-      : [];
+          .limit(1500)
+      : Promise.resolve([]),
+    needSubstitutions && explicitRequestedProductIds.length > 0
+      ? executor
+          .select()
+          .from(productRelations)
+          .where(
+            or(
+              inArray(productRelations.productId, explicitRequestedProductIds),
+              inArray(
+                productRelations.relatedProductId,
+                explicitRequestedProductIds
+              )
+            )
+          )
+      : Promise.resolve([]),
+    linesWithoutProductId.length > 0
+      ? runFtsForLines(linesWithoutProductId)
+      : Promise.resolve(),
+  ]);
+
+  // Si hubo líneas sin `productId` resueltas por FTS (o relaciones explícitas), cargar sus listings faltantes
+  const loadedById = new Map(directRawRows.map((r) => [r.listingId, r]));
+  const extraListingIds = [...candidateListingIds].filter(
+    (id) => !loadedById.has(id)
+  );
+  const relatedProductIds = needSubstitutions
+    ? dedupeStrings(
+        explicitRelRows.flatMap((rel) => [rel.productId, rel.relatedProductId])
+      ).filter((pid) => !explicitRequestedProductIds.includes(pid))
+    : [];
+
+  if (extraListingIds.length > 0 || relatedProductIds.length > 0) {
+    const extraConds: SQL[] = [];
+    if (extraListingIds.length > 0) {
+      extraConds.push(inArray(listings.id, extraListingIds));
+    }
+    if (relatedProductIds.length > 0) {
+      extraConds.push(inArray(listings.productId, relatedProductIds));
+    }
+    const extraRows = await executor
+      .select(selectListingProjection)
+      .from(listings)
+      .innerJoin(merchants, eq(listings.merchantId, merchants.id))
+      .innerJoin(sources, eq(listings.sourceId, sources.id))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .leftJoin(
+        merchantBranches,
+        eq(listings.merchantBranchId, merchantBranches.id)
+      )
+      .where(
+        and(
+          whereClause,
+          extraConds.length === 1 ? extraConds[0] : or(...extraConds)!
+        )
+      )
+      .orderBy(asc(listings.unitPrice))
+      .limit(800);
+    for (const r of extraRows) {
+      if (!loadedById.has(r.listingId)) {
+        loadedById.set(r.listingId, r);
+      }
+    }
+  }
+
+  const rawRows = [...loadedById.values()].sort(
+    (a, b) => Number(a.unitPrice) - Number(b.unitPrice)
+  );
+
+  // Construir mapa de productos explícitos en memoria a partir de `rawRows` (sin query extra)
+  const explicitProdMap = new Map<
+    string,
+    {
+      readonly id: string;
+      readonly name: string;
+      readonly imageUrl: string | null;
+      readonly category: string | null;
+      readonly productType: string | null;
+      readonly brand: string | null;
+      readonly presentationUnit: string | null;
+      readonly quantity: string | null;
+      readonly attributes: Record<string, unknown> | null;
+    }
+  >();
+  for (const r of rawRows) {
+    if (r.pId && !explicitProdMap.has(r.pId)) {
+      explicitProdMap.set(r.pId, {
+        id: r.pId,
+        name: r.pName ?? r.rawTitle,
+        imageUrl: r.pImageUrl ?? null,
+        category: r.pCategory ?? null,
+        productType: r.pProductType ?? null,
+        brand: r.pBrand ?? null,
+        presentationUnit: r.pUnit ?? null,
+        quantity: r.pQty ?? null,
+        attributes: (r.pAttrs as Record<string, unknown> | null) ?? null,
+      });
+    }
+  }
 
   if (rawRows.length === 0) {
     const emptySelection = selectOptimizationWinners({
@@ -699,11 +710,14 @@ export async function optimizeShoppingList(
       .select()
       .from(shippingOptions)
       .where(
-        or(
-          inArray(shippingOptions.listingId, allListingIds),
-          and(
-            sql`${shippingOptions.listingId} IS NULL`,
-            inArray(shippingOptions.merchantId, allMerchantIds)
+        and(
+          sql`${shippingOptions.costType} <> 'no_informado'`,
+          or(
+            inArray(shippingOptions.listingId, allListingIds),
+            and(
+              sql`${shippingOptions.listingId} IS NULL`,
+              inArray(shippingOptions.merchantId, allMerchantIds)
+            )
           )
         )
       ),
@@ -1296,35 +1310,13 @@ export async function optimizeShoppingList(
     alternativas: [],
   };
 
-  if (lineIdsNeedingSubstitutions.size > 0) {
-    const productIdsForRelations = [
-      ...new Set(
-        [...referenceProductByLineId.values()].map((p) => p.id)
-      ),
-    ];
-
-    const relationRows: ProductRelationEdge[] =
-      productIdsForRelations.length > 0
-        ? (
-            await executor
-              .select()
-              .from(productRelations)
-              .where(
-                or(
-                  inArray(productRelations.productId, productIdsForRelations),
-                  inArray(
-                    productRelations.relatedProductId,
-                    productIdsForRelations
-                  )
-                )
-              )
-          ).map((r) => ({
-            productId: r.productId,
-            relatedProductId: r.relatedProductId,
-            relationType: r.relationType,
-            notes: r.notes,
-          }))
-        : [];
+  if (needSubstitutions && lineIdsNeedingSubstitutions.size > 0) {
+    const relationRows: ProductRelationEdge[] = explicitRelRows.map((r) => ({
+      productId: r.productId,
+      relatedProductId: r.relatedProductId,
+      relationType: r.relationType,
+      notes: r.notes,
+    }));
 
     const storeListingsForSub: StoreListingForSubstitution[] =
       loadedListings.map((r) => ({
