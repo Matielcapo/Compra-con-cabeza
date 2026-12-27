@@ -163,6 +163,20 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.ok(fs.existsSync(path.join(root, "src/app/icon.svg")));
   assert.ok(fs.existsSync(path.join(root, "src/app/opengraph-image.tsx")));
   assert.ok(fs.existsSync(path.join(root, "src/components/BrandLogo.tsx")));
+  assert.ok(fs.existsSync(path.join(root, "src/components/ThemeToggle.tsx")));
+  const themeToggle = fs.readFileSync(
+    path.join(root, "src/components/ThemeToggle.tsx"),
+    "utf8"
+  );
+  const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
+  assert.ok(layout.includes("suppressHydrationWarning"));
+  assert.ok(layout.includes("ccc-theme"));
+  assert.ok(themeToggle.includes("Activar modo oscuro"));
+  assert.ok(themeToggle.includes("Activar modo claro"));
+  assert.ok(themeToggle.includes("aria-pressed"));
+  assert.ok(themeToggle.includes("ccc-theme"));
+  assert.ok(css.includes(':root[data-theme="dark"]'));
+  assert.ok(css.includes(".theme-toggle-btn"));
   assert.ok(layout.includes("metadataBase"));
   assert.ok(layout.includes("openGraph"));
   assert.ok(layout.includes("summary_large_image"));

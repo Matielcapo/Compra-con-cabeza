@@ -46,6 +46,7 @@ import {
 } from "@/modules/search-lists/client";
 
 import { BrandLogo } from "./BrandLogo";
+import { ThemeToggle } from "./ThemeToggle";
 import { BudgetCard } from "./BudgetCard";
 import {
   FiltersPanel,
@@ -693,6 +694,7 @@ export function SearchWorkspace() {
             </p>
           </div>
         </div>
+        <ThemeToggle />
       </header>
 
       {/* Buscador principal */}
