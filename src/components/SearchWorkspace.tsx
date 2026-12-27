@@ -20,7 +20,6 @@ import type {
   BudgetConfig,
   EmptySearchDiagnostic,
   FacetsResponse,
-  LocationFilter,
   SearchGroupByOption,
   SearchProductGroup,
   SearchResponse,
@@ -53,7 +52,6 @@ import {
 } from "./FiltersPanel";
 import { formatFilterKeyLabel, formatProductTitle } from "./formatters";
 import { ListsAndBudgetPanel } from "./ListsAndBudgetPanel";
-import { LocationSelector } from "./LocationSelector";
 import { OfferCard } from "./OfferCard";
 import { OptimizationPanel } from "./OptimizationPanel";
 import { PriceHistoryModal } from "./PriceHistoryModal";
@@ -114,7 +112,6 @@ export function SearchWorkspace() {
   const [filters, setFilters] = useState<UiFiltersState>(INITIAL_UI_FILTERS);
   const [sort, setSort] = useState<SearchSortOption>("relevancia");
   const [viewMode, setViewMode] = useState<SearchGroupByOption>("product");
-  const [location, setLocation] = useState<LocationFilter | null>(null);
 
   const [facets, setFacets] = useState<FacetsResponse | null>(null);
   const [loadingFacets, setLoadingFacets] = useState(true);
@@ -426,11 +423,6 @@ export function SearchWorkspace() {
         params.set("maxPrice", String(parsedMax));
       }
     }
-    if (location) {
-      params.set("lat", String(location.lat));
-      params.set("lng", String(location.lng));
-      params.set("radiusKm", String(location.radiusKm));
-    }
     params.set("sort", sort);
     params.set("groupBy", viewMode);
 
@@ -466,7 +458,6 @@ export function SearchWorkspace() {
     filters,
     sort,
     viewMode,
-    location,
     activeSector,
     activeSubcategory,
     sectorShowAll,
@@ -509,7 +500,6 @@ export function SearchWorkspace() {
         setFilters((prev) => ({ ...prev, maxPriceInput: "" }));
         break;
       case "location":
-        setLocation(null);
         break;
     }
   };
@@ -566,7 +556,6 @@ export function SearchWorkspace() {
               brands: filters.brands,
               excludeBrands: filters.excludeBrands,
               onlyOnlineInStock: !filters.includeOutOfStock,
-              location,
             },
             approvedSubstitutions: subsToUse,
           }),
@@ -591,7 +580,6 @@ export function SearchWorkspace() {
       approvedSubstitutions,
       budget,
       filters,
-      location,
       optDeliveryMode,
       optMinCoveragePct,
     ]
@@ -672,18 +660,16 @@ export function SearchWorkspace() {
   };
 
   const totalResults = searchResponse?.total ?? 0;
-  const hasAnyActiveFilter = hasActiveUiFilters(filters, location !== null);
+  const hasAnyActiveFilter = hasActiveUiFilters(filters);
   const activeSidebarFilterCount =
     filters.merchantIds.length +
     filters.excludeMerchantIds.length +
     filters.establishmentTypes.length +
     filters.brands.length +
     filters.excludeBrands.length +
-    (filters.maxPriceInput.trim() !== "" ? 1 : 0) +
-    (location !== null ? 1 : 0);
+    (filters.maxPriceInput.trim() !== "" ? 1 : 0);
   const handleResetAllFilters = useCallback(() => {
     setFilters(INITIAL_UI_FILTERS);
-    setLocation(null);
   }, []);
 
   return (
@@ -712,7 +698,6 @@ export function SearchWorkspace() {
             <span className="hero-trust-pill">Actualización diaria automática</span>
           </div>
         </div>
-        <LocationSelector location={location} onChange={setLocation} />
       </header>
 
       {/* Buscador principal */}
@@ -1263,16 +1248,6 @@ export function SearchWorkspace() {
                   <span aria-hidden="true">×</span>
                 </button>
               )}
-              {location && (
-                <button
-                  type="button"
-                  className="filter-chip filter-chip-dismiss"
-                  onClick={() => setLocation(null)}
-                >
-                  <span>Zona ({location.radiusKm} km)</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              )}
 
               {hasAnyActiveFilter && (
                 <button
@@ -1313,7 +1288,7 @@ export function SearchWorkspace() {
                   Todavía no hay precios cargados.
                 </p>
                 <p className="muted-note" style={{ margin: "0.35rem 0 0" }}>
-                  Mientras tanto podés armar tu lista de compras y elegir tu zona.
+                  Precios online de supermercados en Argentina. Mientras tanto podés armar tu lista de compras.
                 </p>
               </div>
             ) : (

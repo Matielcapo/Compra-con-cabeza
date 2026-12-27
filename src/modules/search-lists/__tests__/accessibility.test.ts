@@ -67,6 +67,8 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.equal(workspace.includes("Solo con stock"), false);
   assert.ok(workspace.includes("quick-filters-bar"));
   assert.ok(workspace.includes("Sin resultados con estos filtros."));
+  assert.equal(workspace.includes("LocationSelector"), false);
+  assert.equal(workspace.includes("radiusKm"), false);
   assert.ok(workspace.includes("hero-trust-strip"));
   assert.ok(workspace.includes("ResultSkeletonList"));
   assert.ok(workspace.includes("Café"));
