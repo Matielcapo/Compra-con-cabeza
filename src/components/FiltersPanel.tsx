@@ -19,7 +19,7 @@ export interface UiFiltersState {
   readonly excludeBrands: readonly string[];
   readonly onlyOnSale: boolean;
   readonly onlyComparable: boolean;
-  readonly onlyInStock: boolean;
+  readonly includeOutOfStock: boolean;
   readonly maxPriceInput: string;
 }
 
@@ -31,7 +31,7 @@ export const INITIAL_UI_FILTERS: UiFiltersState = {
   excludeBrands: [],
   onlyOnSale: false,
   onlyComparable: false,
-  onlyInStock: true,
+  includeOutOfStock: false,
   maxPriceInput: "",
 };
 
@@ -47,7 +47,7 @@ export function hasActiveUiFilters(
     filters.excludeBrands.length > 0 ||
     filters.onlyOnSale ||
     filters.onlyComparable ||
-    !filters.onlyInStock ||
+    filters.includeOutOfStock ||
     filters.maxPriceInput.trim() !== "" ||
     hasLocation
   );
@@ -170,20 +170,20 @@ export function FiltersPanel({
               })
             }
           />
-          Comparables (2+ tiendas)
+          En 2+ tiendas
         </label>
         <label className="checkbox-row">
           <input
             type="checkbox"
-            checked={filters.onlyInStock}
+            checked={filters.includeOutOfStock}
             onChange={(e) =>
               onChange({
                 ...filters,
-                onlyInStock: e.target.checked,
+                includeOutOfStock: e.target.checked,
               })
             }
           />
-          Solo con stock
+          Incluir sin stock
         </label>
       </div>
 

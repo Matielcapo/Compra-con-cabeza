@@ -316,7 +316,7 @@ export function ProductCard({
                     </strong>
                     {locality && <span className="muted-note">· {locality}</span>}
                     {dist && <span className="badge badge-info">A {dist}</span>}
-                    {avail && (
+                    {avail && offer.availabilityStatus !== "disponible" && (
                       <span
                         className={
                           avail.tone === "ok" ? "badge badge-ok" : "badge"

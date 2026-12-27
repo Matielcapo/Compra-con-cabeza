@@ -397,7 +397,7 @@ export function SearchWorkspace() {
     if (filters.onlyComparable) {
       params.set("onlyComparable", "true");
     }
-    if (filters.onlyInStock) {
+    if (!filters.includeOutOfStock) {
       params.set("onlyOnlineInStock", "true");
     } else {
       params.set("onlyOnlineInStock", "false");
@@ -556,7 +556,7 @@ export function SearchWorkspace() {
               establishmentTypes: filters.establishmentTypes,
               brands: filters.brands,
               excludeBrands: filters.excludeBrands,
-              onlyOnlineInStock: filters.onlyInStock,
+              onlyOnlineInStock: !filters.includeOutOfStock,
               location,
             },
             approvedSubstitutions: subsToUse,
@@ -1168,20 +1168,7 @@ export function SearchWorkspace() {
                   }))
                 }
               >
-                Comparables (2+ tiendas)
-              </button>
-              <button
-                type="button"
-                className={`filter-chip ${filters.onlyInStock ? "active" : ""}`}
-                aria-pressed={filters.onlyInStock}
-                onClick={() =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    onlyInStock: !prev.onlyInStock,
-                  }))
-                }
-              >
-                Solo con stock
+                En 2+ tiendas
               </button>
 
               {filters.maxPriceInput.trim() !== "" && (

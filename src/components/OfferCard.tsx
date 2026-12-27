@@ -126,7 +126,7 @@ export function OfferCard({
             {distanceLabel && (
               <span className="badge badge-info">A {distanceLabel}</span>
             )}
-            {availability && (
+            {availability && item.availabilityStatus !== "disponible" && (
               <span
                 className={
                   availability.tone === "ok" ? "badge badge-ok" : "badge"
@@ -274,7 +274,7 @@ export function OfferCard({
                 {freshness.isStale && (
                   <span className="stale-dot" aria-label="Precio antiguo" />
                 )}
-                {freshness.label}
+                {freshness.ageOnly}
                 {freshness.isSnapshot && (
                   <span className="badge" style={{ marginLeft: "0.35rem" }}>
                     Sin sync diario
@@ -291,7 +291,7 @@ export function OfferCard({
               href={safeCartAddUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="btn-buy-inline btn-buy-cart"
+              className="btn btn-sm offer-store-action-btn"
             >
               Agregar al carrito ↗
             </a>
@@ -301,9 +301,9 @@ export function OfferCard({
               href={safeProductUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="btn-buy-inline"
+              className="btn btn-sm offer-store-action-btn"
             >
-              Ver producto ↗
+              Ir a tienda ↗
             </a>
           )}
           <button

@@ -1681,10 +1681,17 @@ textarea {
   gap: 0.4rem;
   overflow-x: auto;
   max-width: 100%;
-  padding: 0.15rem 0 0.55rem;
+  padding: 0.15rem 1.5rem 0.5rem 0;
   margin-bottom: 0.45rem;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+}
+
+.subcategory-chips-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .subcategory-chip {
@@ -2064,10 +2071,9 @@ summary:focus-visible,
 
 .shopping-list-scroll {
   flex: 1 1 auto;
-  min-height: 140px;
+  min-height: 0;
   max-height: 360px;
   overflow-y: auto;
-  resize: vertical;
   padding-right: 0.25rem;
   margin-bottom: 0.55rem;
   scrollbar-width: thin;
@@ -3505,4 +3511,18 @@ summary:focus-visible,
   .site-footer-inner {
     padding: 1.25rem 0.9rem 5.5rem;
   }
+}
+
+.offer-store-action-btn {
+  text-decoration: none;
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border-strong);
+  font-weight: 500;
+}
+
+.offer-store-action-btn:hover {
+  background: var(--surface-muted);
+  border-color: var(--accent);
+  color: var(--accent);
 }

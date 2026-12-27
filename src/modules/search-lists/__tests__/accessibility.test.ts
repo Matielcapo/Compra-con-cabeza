@@ -62,8 +62,9 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.equal(filtersPanel.includes("Incluir envío pago"), false);
   assert.equal(workspace.includes("soloEnvioGratisConfirmado"), false);
   assert.ok(filtersPanel.includes("Bajaron de precio"));
-  assert.ok(filtersPanel.includes("Comparables (2+ tiendas)"));
-  assert.ok(filtersPanel.includes("Solo con stock"));
+  assert.ok(filtersPanel.includes("En 2+ tiendas"));
+  assert.ok(filtersPanel.includes("Incluir sin stock"));
+  assert.equal(workspace.includes("Solo con stock"), false);
   assert.ok(workspace.includes("quick-filters-bar"));
   assert.ok(workspace.includes("Sin resultados con estos filtros."));
   assert.ok(workspace.includes("hero-trust-strip"));

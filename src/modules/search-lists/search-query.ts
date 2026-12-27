@@ -698,7 +698,10 @@ export async function searchListings(
                   ];
 
     const groupedBaseQuery = executor
-      .select({ groupKey: groupKeyExpr })
+      .select({
+        groupKey: groupKeyExpr,
+        totalCount: sql<string>`COUNT(*) OVER()::text`,
+      })
       .from(listings)
       .innerJoin(merchants, eq(listings.merchantId, merchants.id))
       .leftJoin(products, eq(listings.productId, products.id))
@@ -709,14 +712,17 @@ export async function searchListings(
       ? groupedBaseQuery.having(sql`COUNT(DISTINCT ${listings.merchantId}) >= 2`)
       : groupedBaseQuery;
 
-    const [countedTotal, groupedRows] = await Promise.all([
-      countMatching(executor, filters),
-      groupedQueryWithHaving
-        .orderBy(...groupOrderBy)
-        .limit(fetchLimit)
-        .offset(fetchOffset),
-    ]);
-    total = countedTotal;
+    const groupedRows = await groupedQueryWithHaving
+      .orderBy(...groupOrderBy)
+      .limit(fetchLimit)
+      .offset(fetchOffset);
+
+    total =
+      groupedRows.length > 0
+        ? Number.parseInt(groupedRows[0].totalCount ?? "0", 10)
+        : fetchOffset === 0
+          ? 0
+          : await countMatching(executor, filters);
 
     if (total === 0) {
       const emptyDiagnostics = await diagnoseEmptyResults(executor, filters);
@@ -748,7 +754,14 @@ export async function searchListings(
       };
     }
 
-    rowsWhereClause = and(whereClause, inArray(groupKeyExpr, pagedGroupKeys));
+    // Usar columnas UUID indexadas directamente (evita seq-scan por COALESCE(...::text))
+    rowsWhereClause = and(
+      whereClause,
+      or(
+        inArray(listings.productId, pagedGroupKeys),
+        inArray(listings.id, pagedGroupKeys)
+      )
+    );
   } else {
     total = await countMatching(executor, filters);
     if (total === 0) {
@@ -837,7 +850,8 @@ export async function searchListings(
   const listingIds = rows.map((r) => r.listingId);
   const merchantIdsInPage = [...new Set(rows.map((r) => r.merchantId))];
 
-  // Cargar volume_price_tiers, shipping_options y máximo precio previo 30d en paralelo
+  // Cargar volume_price_tiers, shipping_options reales y máximo precio previo 30d en paralelo
+  // con fallback gracioso en price_history para nunca tumbar /api/search con 500
   const [tierRows, shippingRows, prevPriceRows] = await Promise.all([
     listingIds.length > 0
       ? executor
@@ -851,11 +865,14 @@ export async function searchListings(
           .select()
           .from(shippingOptions)
           .where(
-            or(
-              inArray(shippingOptions.listingId, listingIds),
-              and(
-                sql`${shippingOptions.listingId} IS NULL`,
-                inArray(shippingOptions.merchantId, merchantIdsInPage)
+            and(
+              sql`${shippingOptions.costType} <> 'no_informado'`,
+              or(
+                inArray(shippingOptions.listingId, listingIds),
+                and(
+                  sql`${shippingOptions.listingId} IS NULL`,
+                  inArray(shippingOptions.merchantId, merchantIdsInPage)
+                )
               )
             )
           )
@@ -874,6 +891,7 @@ export async function searchListings(
             )
           )
           .groupBy(priceHistory.listingId)
+          .catch(() => [])
       : Promise.resolve([]),
   ]);
 
