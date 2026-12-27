@@ -192,3 +192,57 @@ export function computeSplitPurchaseSummary(
     comparableLinesCount,
   };
 }
+
+export interface Step1StorePartitionEntry<T> {
+  readonly item: T;
+  readonly covPct: number;
+  readonly displayTotal: number;
+  readonly meetsCoverage: boolean;
+}
+
+/**
+ * Particiona comercios para Paso 1 del comparador:
+ * - Prioriza todos los comercios que cumplen el umbral (`meetsCoverage`) ordenados por menor precio.
+ * - Si cumplen menos de 4 comercios, completa la grilla visible hasta 4 comercios con los mejores
+ *   que tengan >= 50% de cobertura (ordenados por mayor cobertura y menor precio).
+ * - El resto queda colapsado en `collapsed`.
+ */
+export function partitionStep1Stores<T>(
+  entries: readonly Step1StorePartitionEntry<T>[],
+  minVisibleCount = 4,
+  minFallbackCoveragePct = 50
+): {
+  readonly eligible: readonly Step1StorePartitionEntry<T>[];
+  readonly visiblePrimary: readonly Step1StorePartitionEntry<T>[];
+  readonly collapsed: readonly Step1StorePartitionEntry<T>[];
+} {
+  const eligible = entries
+    .filter((e) => e.meetsCoverage)
+    .sort((a, b) => a.displayTotal - b.displayTotal || b.covPct - a.covPct);
+
+  const below = entries
+    .filter((e) => !e.meetsCoverage)
+    .sort((a, b) => b.covPct - a.covPct || a.displayTotal - b.displayTotal);
+
+  if (eligible.length >= minVisibleCount) {
+    return {
+      eligible,
+      visiblePrimary: eligible,
+      collapsed: below,
+    };
+  }
+
+  const needed = minVisibleCount - eligible.length;
+  const fallbackFill = below
+    .filter((e) => e.covPct >= minFallbackCoveragePct)
+    .slice(0, needed);
+  const fallbackSet = new Set(fallbackFill);
+  const visiblePrimary = [...eligible, ...fallbackFill];
+  const collapsed = below.filter((e) => !fallbackSet.has(e));
+
+  return {
+    eligible,
+    visiblePrimary: visiblePrimary.length > 0 ? visiblePrimary : entries.slice(0, minVisibleCount),
+    collapsed: visiblePrimary.length > 0 ? collapsed : entries.slice(minVisibleCount),
+  };
+}

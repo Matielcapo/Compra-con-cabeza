@@ -20,10 +20,10 @@ import type {
 export const OPTIMIZER_PRIMARY_COVERAGE_RULE = {
   /** Unidad de cobertura: porcentaje de líneas de productos solicitados cubiertas. */
   metric: "requested_product_lines",
-  /** Umbral mínimo de cobertura principal (90%). */
-  minLineCoverageRatio: 0.9,
-  /** Porcentaje por defecto (90%). */
-  defaultMinCoveragePct: 90,
+  /** Umbral mínimo de cobertura principal (80%). */
+  minLineCoverageRatio: 0.8,
+  /** Porcentaje por defecto (80%). */
+  defaultMinCoveragePct: 80,
   /** Máximo de establecimientos permitidos para el resultado principal. */
   maxEstablishments: 1,
   /** Se permiten productos faltantes explícitamente informados. */

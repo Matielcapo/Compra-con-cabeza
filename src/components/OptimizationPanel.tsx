@@ -6,6 +6,7 @@ import type { DeliveryModality } from "@/modules/db/schema/enums";
 import {
   computeAdjustedStoreTotals,
   computeSplitPurchaseSummary,
+  partitionStep1Stores,
 } from "@/modules/optimizer/store-replacements";
 import type {
   ApprovedSubstitution,
@@ -51,6 +52,7 @@ interface OptimizationPanelProps {
   readonly onToggleApproveSubstitution: (candidate: SubstitutionCandidate) => void;
   readonly onClearApprovedSubstitutions: () => void;
   readonly onReoptimize: () => void;
+  readonly onRemoveLineFromList?: (lineId: string) => void;
   readonly onClose: () => void;
 }
 
@@ -158,7 +160,7 @@ export function OptimizationPanel({
   onChangeDeliveryMode,
   onChangeMinCoveragePct,
   onClearApprovedSubstitutions,
-  onReoptimize,
+  onRemoveLineFromList,
   onClose,
 }: OptimizationPanelProps) {
   const defaultMerchantId = useMemo(() => {
@@ -175,6 +177,8 @@ export function OptimizationPanel({
   );
   const [copied, setCopied] = useState(false);
   const [showLowCoverageStores, setShowLowCoverageStores] = useState(false);
+  const [availableExpanded, setAvailableExpanded] = useState(false);
+  const [missingExpanded, setMissingExpanded] = useState(false);
 
   // Reemplazos elegidos por el usuario por comercio: merchantId -> lineId -> alternativa elegida
   const [replacementsByStore, setReplacementsByStore] = useState<
@@ -220,6 +224,13 @@ export function OptimizationPanel({
     if (!selectedStore) return null;
     return computeAdjustedStoreTotals(selectedStore, storeReplacements);
   }, [selectedStore, storeReplacements]);
+
+  // Colapsar "Disponibles" por defecto cuando hay > 6 ítems; abrir en listas cortas (<= 6)
+  useEffect(() => {
+    if (!adjusted) return;
+    setAvailableExpanded(adjusted.coveredCount <= 6);
+    setMissingExpanded(adjusted.activeMissingLines.length <= 6);
+  }, [selectedStore?.merchantId, result]);
 
   const bestSingleStore = useMemo(() => {
     if (!result || result.evaluatedStores.length === 0) return null;
@@ -532,8 +543,8 @@ export function OptimizationPanel({
             >
               <option value={100}>100%</option>
               <option value={90}>90%</option>
-              <option value={75}>75%</option>
-              <option value={50}>50%</option>
+              <option value={80}>80%</option>
+              <option value={70}>70%</option>
             </select>
           </label>
 
@@ -623,20 +634,22 @@ export function OptimizationPanel({
               return { st, stAdjusted, covPct, meetsCoverage };
             });
 
-            const eligibleEntries = storeEntries.filter((e) => e.meetsCoverage);
-            const belowCoverageEntries = storeEntries.filter(
-              (e) => !e.meetsCoverage
+            const partitioned = partitionStep1Stores(
+              storeEntries.map((e) => ({
+                item: e,
+                covPct: e.covPct,
+                displayTotal: e.stAdjusted.displayTotal,
+                meetsCoverage: e.meetsCoverage,
+              })),
+              4,
+              50
             );
-            const hasSplitGroups =
-              eligibleEntries.length > 0 && belowCoverageEntries.length > 0;
-            const visiblePrimaryEntries =
-              eligibleEntries.length > 0
-                ? eligibleEntries
-                : storeEntries.slice(0, 5);
-            const collapsedEntries =
-              eligibleEntries.length > 0
-                ? belowCoverageEntries
-                : storeEntries.slice(5);
+            const eligibleEntries = partitioned.eligible.map((p) => p.item);
+            const visiblePrimaryEntries = partitioned.visiblePrimary.map(
+              (p) => p.item
+            );
+            const collapsedEntries = partitioned.collapsed.map((p) => p.item);
+            const singleEligibleOnly = eligibleEntries.length === 1;
 
             const renderStoreTabCard = (
               entry: (typeof storeEntries)[number],
@@ -645,12 +658,17 @@ export function OptimizationPanel({
               const { st, stAdjusted, covPct } = entry;
               const isSelected = st.merchantId === selectedStore.merchantId;
               const isBestPrice =
+                eligibleEntries.length >= 2 &&
                 bestSingleStore?.merchantId === st.merchantId;
-              const isStrictlyMoreComplete =
-                !isBestPrice &&
-                result.highestCoverageOption?.merchantId === st.merchantId &&
-                (result.highestCoverageOption?.coveredLinesCount ?? 0) >
-                  (bestSingleStore?.coveredLinesCount ?? 0);
+              const isHighestCoverageBadge =
+                (singleEligibleOnly &&
+                  eligibleEntries[0]?.st.merchantId === st.merchantId) ||
+                (!isBestPrice &&
+                  !singleEligibleOnly &&
+                  result.highestCoverageOption?.merchantId === st.merchantId &&
+                  (eligibleEntries.length === 0 ||
+                    (result.highestCoverageOption?.coveredLinesCount ?? 0) >
+                      (bestSingleStore?.coveredLinesCount ?? 0)));
               const cartCfg = getVtexCartHostConfig(st.merchantUrl);
               const cartMode = st.cartMode ?? cartCfg?.mode ?? null;
 
@@ -675,8 +693,8 @@ export function OptimizationPanel({
                     {isBestPrice && (
                       <span className="badge badge-ok">Más barato</span>
                     )}
-                    {isStrictlyMoreComplete && (
-                      <span className="badge badge-info">Más completo</span>
+                    {isHighestCoverageBadge && (
+                      <span className="badge badge-info">Mayor cobertura</span>
                     )}
                   </div>
 
@@ -868,7 +886,7 @@ export function OptimizationPanel({
                   )}
                 </div>
 
-                {(hasSplitGroups || collapsedEntries.length > 0) && (
+                {collapsedEntries.length > 0 && (
                   <div className="opt-low-cov-accordion">
                     <button
                       type="button"
@@ -877,11 +895,11 @@ export function OptimizationPanel({
                       onClick={() => setShowLowCoverageStores((prev) => !prev)}
                     >
                       {showLowCoverageStores
-                        ? `Ocultar comercios con faltantes (${collapsedEntries.length})`
+                        ? `Ocultar comercios con menor cobertura (${collapsedEntries.length})`
                         : `Ver ${collapsedEntries.length} ${
                             collapsedEntries.length === 1
-                              ? "comercio con faltantes"
-                              : "comercios con faltantes"
+                              ? "comercio con menor cobertura"
+                              : "comercios con menor cobertura"
                           }`}
                     </button>
 
@@ -889,7 +907,7 @@ export function OptimizationPanel({
                       <div
                         className="opt-store-tabs opt-store-tabs-secondary"
                         role="tablist"
-                        aria-label="Supermercados con cobertura parcial"
+                        aria-label="Supermercados con menor cobertura"
                       >
                         {collapsedEntries.map((entry) =>
                           renderStoreTabCard(entry, true)
@@ -1121,16 +1139,33 @@ export function OptimizationPanel({
                   </div>
                 )}
 
-                {/* SECCIÓN: No disponibles en este supermercado */}
+                {/* SECCIÓN: No disponibles en este supermercado (diseño cálido y compacto) */}
                 {adjusted.activeMissingLines.length > 0 && (
-                  <div className="opt-section-group">
-                    <h4 className="opt-section-subtitle">
-                      No disponibles en este supermercado (
-                      {adjusted.activeMissingLines.length})
-                    </h4>
+                  <div className="opt-section-group opt-missing-section">
+                    <div className="opt-missing-section-head">
+                      <h4 className="opt-section-subtitle" style={{ margin: 0 }}>
+                        No disponibles en {formatStoreName(selectedStore.merchantName)} (
+                        {adjusted.activeMissingLines.length})
+                      </h4>
+                      {adjusted.activeMissingLines.length > 6 && (
+                        <button
+                          type="button"
+                          className="btn-link"
+                          aria-expanded={missingExpanded}
+                          onClick={() => setMissingExpanded((prev) => !prev)}
+                        >
+                          {missingExpanded
+                            ? "Mostrar menos"
+                            : `Ver los ${adjusted.activeMissingLines.length}`}
+                        </button>
+                      )}
+                    </div>
 
-                    <div className="opt-missing-cards">
-                      {adjusted.activeMissingLines.map((m) => {
+                    <div className="opt-missing-list-compact">
+                      {(missingExpanded
+                        ? adjusted.activeMissingLines
+                        : adjusted.activeMissingLines.slice(0, 6)
+                      ).map((m) => {
                         const cacheKey = `${selectedStore.merchantId}::${m.lineId}`;
                         const activeAction = openMissingAction[cacheKey] ?? null;
                         const cacheEntry = altsCache[cacheKey];
@@ -1140,35 +1175,56 @@ export function OptimizationPanel({
                             selectedStore.merchantId,
                             m.lineId
                           );
-                        const mergedOthers = mergeOtherMerchants(
-                          cacheEntry?.otherMerchants ?? [],
-                          evaluatedOthers
-                        );
+                        const cheapestOther = evaluatedOthers[0] ?? null;
+                        const safeThumb = sanitizeExternalUrl(m.imageUrl);
 
                         return (
-                          <div key={m.lineId} className="opt-missing-card">
-                            <div className="opt-missing-card-head">
-                              <div className="opt-missing-card-info">
-                                <ProductThumb
-                                  imageUrl={m.imageUrl}
-                                  alt={formatProductTitle(m.requestedQuery)}
-                                />
+                          <div key={m.lineId} className="opt-missing-row-wrap">
+                            <div className="opt-missing-row-compact">
+                              <div className="opt-missing-row-left">
+                                {safeThumb && (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={safeThumb}
+                                    alt={formatProductTitle(m.requestedQuery)}
+                                    className="opt-missing-thumb-sm"
+                                    loading="lazy"
+                                    decoding="async"
+                                    width={36}
+                                    height={36}
+                                  />
+                                )}
                                 <div style={{ minWidth: 0 }}>
-                                  <div className="opt-line-title">
-                                    {formatProductTitle(m.requestedQuery)}{" "}
-                                    <span className="muted-note">
-                                      × {m.quantity}
-                                    </span>
+                                  <div className="opt-missing-row-title">
+                                    {formatProductTitle(m.requestedQuery)}
+                                    {m.quantity > 1 && (
+                                      <span className="muted-note">
+                                        {" "}
+                                        × {m.quantity}
+                                      </span>
+                                    )}
                                   </div>
-                                  <p className="opt-missing-copy">
-                                    Este producto no se encuentra disponible en
-                                    este supermercado. Podés cambiarlo por otro
-                                    o probar en otro supermercado.
-                                  </p>
+                                  {cheapestOther ? (
+                                    <div className="opt-missing-avail-other">
+                                      Sí está en{" "}
+                                      {formatStoreName(
+                                        cheapestOther.merchantName
+                                      )}{" "}
+                                      ·{" "}
+                                      {formatArs(
+                                        cheapestOther.unitPrice,
+                                        cheapestOther.currency
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <div className="opt-missing-avail-none">
+                                      Sin stock online
+                                    </div>
+                                  )}
                                 </div>
                               </div>
 
-                              <div className="opt-missing-actions">
+                              <div className="opt-missing-row-actions">
                                 <button
                                   type="button"
                                   className={`btn btn-sm ${
@@ -1182,29 +1238,24 @@ export function OptimizationPanel({
                                     )
                                   }
                                 >
-                                  Cambiar por otro
+                                  Buscar reemplazo
                                 </button>
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${
-                                    activeAction === "others"
-                                      ? "btn-primary"
-                                      : ""
-                                  }`}
-                                  onClick={() =>
-                                    handleToggleMissingAction(
-                                      selectedStore.merchantId,
-                                      m,
-                                      "others"
-                                    )
-                                  }
-                                >
-                                  Probar en otro supermercado
-                                </button>
+                                {onRemoveLineFromList && (
+                                  <button
+                                    type="button"
+                                    className="btn-link opt-missing-remove-btn"
+                                    title="Quitar de Mi lista"
+                                    onClick={() =>
+                                      onRemoveLineFromList(m.lineId)
+                                    }
+                                  >
+                                    Quitar
+                                  </button>
+                                )}
                               </div>
                             </div>
 
-                            {/* Panel inline: Cambiar por otro */}
+                            {/* Panel inline: Buscar reemplazo */}
                             {activeAction === "alts" && (
                               <div className="opt-inline-drawer">
                                 {cacheEntry?.loading && (
@@ -1313,84 +1364,6 @@ export function OptimizationPanel({
                                   )}
                               </div>
                             )}
-
-                            {/* Panel inline: Probar en otro supermercado */}
-                            {activeAction === "others" && (
-                              <div className="opt-inline-drawer">
-                                {cacheEntry?.loading &&
-                                  mergedOthers.length === 0 && (
-                                    <div className="opt-skeleton-list" aria-busy="true">
-                                      <div className="opt-skeleton-row" />
-                                    </div>
-                                  )}
-
-                                {mergedOthers.length > 0 ? (
-                                  <div className="opt-other-stores-list">
-                                    {mergedOthers.map((om) => {
-                                      const inEvaluated =
-                                        result.evaluatedStores.some(
-                                          (s) => s.merchantId === om.merchantId
-                                        );
-                                      const safeOmUrl = sanitizeExternalUrl(
-                                        om.productUrl
-                                      );
-                                      return (
-                                        <div
-                                          key={om.merchantId}
-                                          className="opt-other-store-chip"
-                                        >
-                                          <div>
-                                            <strong>
-                                              {formatStoreName(om.merchantName)}
-                                            </strong>
-                                            <span
-                                              className="muted-note"
-                                              style={{ marginLeft: "0.45rem" }}
-                                            >
-                                              {formatArs(
-                                                om.unitPrice,
-                                                om.currency
-                                              )}
-                                            </span>
-                                          </div>
-                                          {inEvaluated ? (
-                                            <button
-                                              type="button"
-                                              className="btn btn-sm"
-                                              onClick={() => {
-                                                setSelectedMerchantId(
-                                                  om.merchantId
-                                                );
-                                                setCopied(false);
-                                              }}
-                                            >
-                                              Ver en{" "}
-                                              {formatStoreName(om.merchantName)}
-                                            </button>
-                                          ) : safeOmUrl ? (
-                                            <a
-                                              href={safeOmUrl}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="btn-buy-inline"
-                                            >
-                                              Ver en{" "}
-                                              {formatStoreName(om.merchantName)}{" "}
-                                              ↗
-                                            </a>
-                                          ) : null}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                ) : !cacheEntry?.loading ? (
-                                  <p className="muted-note" style={{ margin: 0 }}>
-                                    No encontramos este producto exacto con
-                                    stock en otro supermercado.
-                                  </p>
-                                ) : null}
-                              </div>
-                            )}
                           </div>
                         );
                       })}
@@ -1398,12 +1371,22 @@ export function OptimizationPanel({
                   </div>
                 )}
 
-                {/* SECCIÓN: Disponibles (exactos + reemplazos elegidos por el usuario) */}
+                {/* SECCIÓN: Disponibles (acordeón colapsable por defecto cuando N > 6) */}
                 <div className="opt-section-group">
-                  <h4 className="opt-section-subtitle">
-                    Disponibles ({adjusted.coveredCount})
-                  </h4>
+                  <button
+                    type="button"
+                    className="opt-available-accordion-btn"
+                    aria-expanded={availableExpanded}
+                    onClick={() => setAvailableExpanded((prev) => !prev)}
+                  >
+                    <span>
+                      {availableExpanded ? "▾" : "▸"} Disponibles (
+                      {adjusted.coveredCount}) —{" "}
+                      {availableExpanded ? "Ocultar" : "Ver listado"}
+                    </span>
+                  </button>
 
+                  {availableExpanded && (
                   <div className="opt-lines-list">
                     {adjusted.activeReplacements.map((rep) => {
                       const safeAltUrl = sanitizeExternalUrl(
@@ -1480,16 +1463,18 @@ export function OptimizationPanel({
                                   rep.alternative.currency
                                 )}
                               </strong>
-                              <div
-                                className="muted-note"
-                                style={{ fontSize: "0.73rem" }}
-                              >
-                                {formatArs(
-                                  rep.alternative.unitPrice,
-                                  rep.alternative.currency
-                                )}{" "}
-                                c/u
-                              </div>
+                              {rep.quantity > 1 && (
+                                <div
+                                  className="muted-note"
+                                  style={{ fontSize: "0.73rem" }}
+                                >
+                                  {formatArs(
+                                    rep.alternative.unitPrice,
+                                    rep.alternative.currency
+                                  )}{" "}
+                                  c/u
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1548,7 +1533,7 @@ export function OptimizationPanel({
                                   {freshness.isStale && (
                                     <span className="stale-dot" />
                                   )}
-                                  {freshness.label}
+                                  {freshness.ageOnly}
                                 </span>
                               </div>
                               {line.appliedVolumeTier &&
@@ -1594,19 +1579,22 @@ export function OptimizationPanel({
                               <strong>
                                 {formatArs(line.lineSubtotal, line.currency)}
                               </strong>
-                              <div
-                                className="muted-note"
-                                style={{ fontSize: "0.73rem" }}
-                              >
-                                {formatArs(line.appliedUnitPrice, line.currency)}{" "}
-                                c/u
-                              </div>
+                              {line.quantity > 1 && (
+                                <div
+                                  className="muted-note"
+                                  style={{ fontSize: "0.73rem" }}
+                                >
+                                  {formatArs(line.appliedUnitPrice, line.currency)}{" "}
+                                  c/u
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
                       );
                     })}
                   </div>
+                  )}
                 </div>
               </div>
 

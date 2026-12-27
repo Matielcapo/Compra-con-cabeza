@@ -44,6 +44,7 @@ import {
   updateListItemQuantity,
 } from "@/modules/search-lists/client";
 
+import { BudgetCard } from "./BudgetCard";
 import {
   FiltersPanel,
   hasActiveUiFilters,
@@ -866,6 +867,14 @@ export function SearchWorkspace() {
               onReoptimize={() => {
                 void runOptimize();
               }}
+              onRemoveLineFromList={(lineId) => {
+                const nextLists = removeListItem(lists, activeList.id, lineId);
+                commitLists(nextLists);
+                const updated = nextLists.find((l) => l.id === activeList.id);
+                if (!updated || updated.items.length === 0) {
+                  setOptOpen(false);
+                }
+              }}
               onClose={() => setOptOpen(false)}
             />
           </div>
@@ -892,6 +901,9 @@ export function SearchWorkspace() {
               onChange={setFilters}
               onResetAll={handleResetAllFilters}
             />
+            {hydratedLocal && (
+              <BudgetCard budget={budget} onChangeBudget={commitBudget} />
+            )}
           </div>
         )}
 
@@ -1369,7 +1381,6 @@ export function SearchWorkspace() {
           <ListsAndBudgetPanel
             lists={lists}
             activeListId={activeListId}
-            budget={budget}
             onSelectList={setActiveListId}
             onCreateList={(name) => {
               const created = createShoppingList(name);
@@ -1424,7 +1435,6 @@ export function SearchWorkspace() {
               commitLists(merged);
               if (!activeListId && merged[0]) setActiveListId(merged[0].id);
             }}
-            onChangeBudget={commitBudget}
             onOptimizeActiveList={() => {
               void runOptimize();
             }}

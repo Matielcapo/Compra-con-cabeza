@@ -2,11 +2,10 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
-import type { BudgetConfig, BudgetMode, ShoppingList } from "@/modules/search-lists";
+import type { ShoppingList } from "@/modules/search-lists";
 import {
   exportShoppingListsToJson,
   parseAndValidateImportedListsJson,
-  validateBudgetConfig,
 } from "@/modules/search-lists/client";
 
 import { formatProductTitle } from "./formatters";
@@ -14,7 +13,6 @@ import { formatProductTitle } from "./formatters";
 interface ListsAndBudgetPanelProps {
   readonly lists: readonly ShoppingList[];
   readonly activeListId: string | null;
-  readonly budget: BudgetConfig;
   readonly onSelectList: (id: string) => void;
   readonly onCreateList: (name: string) => void;
   readonly onRenameList: (id: string, name: string) => void;
@@ -28,7 +26,6 @@ interface ListsAndBudgetPanelProps {
     items: ShoppingList["items"]
   ) => void;
   readonly onImportLists: (imported: readonly ShoppingList[]) => void;
-  readonly onChangeBudget: (next: BudgetConfig) => void;
   readonly onOptimizeActiveList: () => void;
   readonly optimizing?: boolean;
 }
@@ -48,7 +45,6 @@ function downloadBackupFile(filename: string, content: string): void {
 export function ListsAndBudgetPanel({
   lists,
   activeListId,
-  budget,
   onSelectList,
   onCreateList,
   onRenameList,
@@ -59,7 +55,6 @@ export function ListsAndBudgetPanel({
   onClearListItems,
   onRestoreListItems,
   onImportLists,
-  onChangeBudget,
   onOptimizeActiveList,
   optimizing = false,
 }: ListsAndBudgetPanelProps) {
@@ -75,10 +70,6 @@ export function ListsAndBudgetPanel({
   const [renameValue, setRenameValue] = useState("");
   const [manualQuery, setManualQuery] = useState("");
 
-  const [budgetAmountInput, setBudgetAmountInput] = useState(
-    budget.amountArs !== null ? String(budget.amountArs) : ""
-  );
-  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [backupFeedback, setBackupFeedback] = useState<{
     readonly type: "ok" | "error";
     readonly message: string;
@@ -135,39 +126,6 @@ export function ListsAndBudgetPanel({
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [menuOpen]);
-
-  const handleBudgetModeChange = (mode: BudgetMode) => {
-    setBudgetError(null);
-    if (mode === "minimizar_gasto") {
-      setBudgetAmountInput("");
-      const res = validateBudgetConfig({ mode });
-      if (res.valid) onChangeBudget(res.config);
-      return;
-    }
-    const res = validateBudgetConfig({
-      mode,
-      amountArs: budgetAmountInput || "50000",
-    });
-    if (res.valid) {
-      setBudgetAmountInput(String(res.config.amountArs ?? ""));
-      onChangeBudget(res.config);
-    } else {
-      setBudgetError("Ingresá un monto mayor a 0.");
-    }
-  };
-
-  const handleApplyBudgetAmount = () => {
-    setBudgetError(null);
-    const res = validateBudgetConfig({
-      mode: budget.mode,
-      amountArs: budgetAmountInput,
-    });
-    if (!res.valid) {
-      setBudgetError("Ingresá un monto mayor a 0.");
-      return;
-    }
-    onChangeBudget(res.config);
-  };
 
   const handleFileImport = async (e: ChangeEvent<HTMLInputElement>) => {
     setBackupFeedback(null);
@@ -646,65 +604,6 @@ export function ListsAndBudgetPanel({
             {backupFeedback.message}
           </div>
         )}
-      </section>
-
-      {/* Presupuesto siempre fijo debajo */}
-      <section className="card budget-card" aria-label="Presupuesto">
-        <h2 className="section-title">Presupuesto</h2>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
-          <label className="checkbox-row">
-            <input
-              type="radio"
-              name="budget-mode"
-              checked={budget.mode === "minimizar_gasto"}
-              onChange={() => handleBudgetModeChange("minimizar_gasto")}
-            />
-            <span>Más barato</span>
-          </label>
-          <label className="checkbox-row">
-            <input
-              type="radio"
-              name="budget-mode"
-              checked={budget.mode === "presupuesto_maximo"}
-              onChange={() => handleBudgetModeChange("presupuesto_maximo")}
-            />
-            <span>Tope máximo</span>
-          </label>
-          <label className="checkbox-row">
-            <input
-              type="radio"
-              name="budget-mode"
-              checked={budget.mode === "presupuesto_objetivo"}
-              onChange={() => handleBudgetModeChange("presupuesto_objetivo")}
-            />
-            <span>Gasto aproximado</span>
-          </label>
-        </div>
-
-        {budget.mode !== "minimizar_gasto" && (
-          <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.55rem" }}>
-            <input
-              type="number"
-              min={1}
-              step="500"
-              className="input"
-              placeholder="Ej. 50000"
-              aria-label="Monto del presupuesto"
-              value={budgetAmountInput}
-              onChange={(e) => setBudgetAmountInput(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={handleApplyBudgetAmount}
-            >
-              Aplicar
-            </button>
-          </div>
-        )}
-
-        {budgetError && <div className="error-box">{budgetError}</div>}
       </section>
     </aside>
   );

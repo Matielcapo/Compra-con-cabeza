@@ -14,7 +14,11 @@ import {
   type EvaluatedStoreOption,
 } from "../index";
 import { compareStoresByPriceFirst } from "../pricing";
-import { computeSplitPurchaseSummary } from "../store-replacements";
+import {
+  computeSplitPurchaseSummary,
+  partitionStep1Stores,
+} from "../store-replacements";
+import { OPTIMIZER_PRIMARY_COVERAGE_RULE } from "../types";
 
 function makeStoreOption(
   overrides: Partial<EvaluatedStoreOption> & {
@@ -328,6 +332,97 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
       assert.equal(winners.bestCostOption?.merchantId, "carrefour");
       assert.equal(winners.highestCoverageOption?.merchantId, "carrefour");
     }
+  });
+
+  it("regresión lista de 53 ítems: default 80% permite competir a 48/53 y 47/53 juntos y partitionStep1Stores completa hasta 4 comercios >= 50%", () => {
+    assert.equal(OPTIMIZER_PRIMARY_COVERAGE_RULE.defaultMinCoveragePct, 80);
+
+    const s48 = makeStoreOption({
+      merchantId: "jumbo",
+      merchantName: "Jumbo",
+      coveredLinesCount: 48,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(48, 53), // 90.57%
+      meetsMinCoverage: calculateLineCoveragePct(48, 53) >= 80,
+      productsSubtotal: 120_000,
+      knownTotalCost: 120_000,
+      hasUnknownShippingCost: true,
+    });
+    const s47 = makeStoreOption({
+      merchantId: "carrefour",
+      merchantName: "Carrefour",
+      coveredLinesCount: 47,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(47, 53), // 88.68%
+      meetsMinCoverage: calculateLineCoveragePct(47, 53) >= 80,
+      productsSubtotal: 105_000,
+      knownTotalCost: 105_000,
+      hasUnknownShippingCost: true,
+    });
+    const s35 = makeStoreOption({
+      merchantId: "vea",
+      merchantName: "Vea",
+      coveredLinesCount: 35,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(35, 53), // 66.04%
+      meetsMinCoverage: false,
+      productsSubtotal: 85_000,
+      knownTotalCost: 85_000,
+      hasUnknownShippingCost: true,
+    });
+    const s30 = makeStoreOption({
+      merchantId: "disco",
+      merchantName: "Disco",
+      coveredLinesCount: 30,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(30, 53), // 56.60%
+      meetsMinCoverage: false,
+      productsSubtotal: 78_000,
+      knownTotalCost: 78_000,
+      hasUnknownShippingCost: true,
+    });
+    const s15 = makeStoreOption({
+      merchantId: "toledo",
+      merchantName: "Toledo",
+      coveredLinesCount: 15,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(15, 53), // 28.30% (< 50%)
+      meetsMinCoverage: false,
+      productsSubtotal: 35_000,
+      knownTotalCost: 35_000,
+      hasUnknownShippingCost: true,
+    });
+
+    const winners = selectOptimizationWinners({
+      evaluatedStores: [s48, s47, s35, s30, s15],
+      minCoveragePct: OPTIMIZER_PRIMARY_COVERAGE_RULE.defaultMinCoveragePct,
+      budget: { mode: "minimizar_gasto", amountArs: null },
+      hasActiveFilters: false,
+    });
+    // Ambos 48/53 y 47/53 cumplen >= 80%; gana Carrefour por menor precio ($105.000 vs $120.000)
+    assert.equal(winners.bestCostOption?.merchantId, "carrefour");
+    assert.equal(winners.highestCoverageOption?.merchantId, "jumbo");
+
+    const part = partitionStep1Stores(
+      [s48, s47, s35, s30, s15].map((s) => ({
+        item: s,
+        covPct: Math.round(s.lineCoveragePct),
+        displayTotal: s.productsSubtotal,
+        meetsCoverage: s.meetsMinCoverage,
+      })),
+      4,
+      50
+    );
+    assert.equal(part.eligible.length, 2);
+    assert.equal(part.visiblePrimary.length, 4);
+    assert.deepEqual(
+      part.visiblePrimary.map((p) => p.item.merchantId),
+      ["carrefour", "jumbo", "vea", "disco"]
+    );
+    assert.deepEqual(
+      part.collapsed.map((p) => p.item.merchantId),
+      ["toledo"]
+    );
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {
