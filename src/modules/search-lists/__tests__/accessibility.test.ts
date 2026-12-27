@@ -169,6 +169,20 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.equal(sitemap.includes("/api/"), false);
   assert.ok(footer.includes('role="contentinfo"'));
   assert.ok(footer.includes('rel="noopener noreferrer"'));
+
+  const sectorGrid = fs.readFileSync(
+    path.join(root, "src/components/SectorGrid.tsx"),
+    "utf8"
+  );
+  const sectorsRoute = fs.readFileSync(
+    path.join(root, "src/app/api/sectors/route.ts"),
+    "utf8"
+  );
+  assert.ok(sectorGrid.includes("CATALOG_SECTORS"));
+  assert.equal(sectorGrid.includes("Cargando sectores..."), false);
+  assert.ok(sectorsRoute.includes("unstable_cache"));
+  assert.ok(sectorsRoute.includes("s-maxage=1800, stale-while-revalidate=86400"));
+  assert.equal(sectorsRoute.includes("force-dynamic"), false);
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {

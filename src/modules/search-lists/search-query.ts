@@ -1478,36 +1478,45 @@ export async function getCatalogSectors(
   const appliedOrigin: DataOrigin = input?.origen === "prueba" ? "prueba" : "real";
   const onlyOnlineInStock = input?.onlyOnlineInStock !== false;
 
-  const baseConds: SQL[] = [
-    eq(listings.origen, appliedOrigin),
-    eq(listings.isActive, true),
-    eq(merchants.isActive, true),
-    sql`${listings.mappingStatus} <> 'ignorado'`,
-    sql`${products.catalogStatus} <> 'ignorado'`,
-    sql`${products.sectorSlug} IS NOT NULL`,
-    sql`NOT (COALESCE(${listings.rawData}->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
+  const listingExistsConds: SQL[] = [
+    sql`l.product_id = ${products.id}`,
+    sql`l.origen = ${appliedOrigin}`,
+    sql`l.is_active = true`,
+    sql`m.is_active = true`,
+    sql`l.mapping_status <> 'ignorado'`,
+    sql`NOT (COALESCE(l.raw_data->'qualityFlags', '[]'::jsonb) ?| ARRAY[${sql.join(
       DEFAULT_EXCLUDED_QUALITY_FLAGS.map((f) => sql`${f}`),
       sql`, `
     )}]::text[])`,
   ];
 
   if (onlyOnlineInStock) {
-    baseConds.push(eq(listings.availabilityStatus, "disponible"));
-    baseConds.push(sql`${listings.sourceUrl} ~ '^https?://[^/]+/.+'`);
+    listingExistsConds.push(sql`l.availability_status = 'disponible'`);
+    listingExistsConds.push(sql`l.source_url ~ '^https?://[^/]+/.+'`);
   } else {
-    baseConds.push(sql`${listings.availabilityStatus} <> 'no_disponible'`);
+    listingExistsConds.push(sql`l.availability_status <> 'no_disponible'`);
   }
 
+  // Semi-join EXISTS desde `products` (evita COUNT(DISTINCT) sobre ~90k listings)
   const aggRows = await executor
     .select({
       sectorSlug: products.sectorSlug,
       subcategorySlug: products.subcategorySlug,
-      productCount: sql<string>`COUNT(DISTINCT ${products.id})::text`,
+      productCount: sql<string>`COUNT(*)::text`,
     })
-    .from(listings)
-    .innerJoin(merchants, eq(listings.merchantId, merchants.id))
-    .innerJoin(products, eq(listings.productId, products.id))
-    .where(and(...baseConds))
+    .from(products)
+    .where(
+      and(
+        sql`${products.catalogStatus} <> 'ignorado'`,
+        sql`${products.sectorSlug} IS NOT NULL`,
+        sql`EXISTS (
+          SELECT 1
+          FROM ${listings} l
+          INNER JOIN ${merchants} m ON m.id = l.merchant_id
+          WHERE ${and(...listingExistsConds)}
+        )`
+      )
+    )
     .groupBy(products.sectorSlug, products.subcategorySlug);
 
   const countBySector = new Map<CatalogSectorSlug, number>();

@@ -3526,3 +3526,19 @@ summary:focus-visible,
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.sector-count-placeholder {
+  display: inline-block;
+  width: 58px;
+  height: 15px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #efeae0 25%, #f7f4ee 50%, #efeae0 75%);
+  background-size: 200% 100%;
+  animation: opt-shimmer 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sector-count-placeholder {
+    animation: none;
+  }
+}
