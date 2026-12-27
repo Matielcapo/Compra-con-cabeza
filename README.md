@@ -1,90 +1,86 @@
-# Comparador Abierto de Precios AR
+# 🧺 Comprá con Cabeza
 
-Plataforma web argentina (enfoque inicial **CABA / AMBA**) de comparación y optimización de precios para un comparador abierto de comercios (supermercados, mayoristas, almacenes, kioscos, minimercados, autoservicios, distribuidoras, minoristas, especializados y otros vendedores), construida como **monolito modular** sobre **Next.js App Router, React, TypeScript, Node.js, Drizzle ORM + SQL directo y PostgreSQL + PostGIS**.
+**Comparador y optimizador de compras de supermercado en Argentina.**
 
----
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5+-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL / Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Drizzle ORM](https://img.shields.io/badge/Drizzle-ORM-C5F74F?style=flat-square&logo=drizzle&logoColor=black)](https://orm.drizzle.team/)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](https://vercel.com/)
 
-## Estado consolidado (Fases 0–5 completadas)
-
-- **Fase 1 — Fundación y esquema:** monolito modular bajo `src/modules/`, `docker-compose.yml` (`postgis/postgis:16-3.4`), migraciones reproducibles Drizzle + PostGIS (`SRID 4326`), FTS en español (`tsvector` generado + `GIN`), separación estricta `data_origin` (`real` | `prueba`) y `verification_status` (`verificado` | `no_verificado` | `desactualizado`), y `GET /api/health`.
-- **Fase 2 — Ingesta multi-fuente y clasificación:** registro dinámico de conectores (`connectors`) y fuentes (`sources`) sin listas cerradas ni cambios al núcleo; 3 adaptadores enchufables (`schema-org-jsonld`, `structured-feed` CSV/JSON/XML con `volume_price_tiers`, `public-api` genérico con protección SSRF); clasificador determinístico conservador (`pendiente_clasificacion` ante incertidumbre + corrección manual sin pisar `raw_data`); normalización de unidades argentinas (`g`, `kg`, `ml`, `l`, `u`, `pack`) y serie temporal propia `price_history`.
-- **Fase 3 — Buscador abierto, filtros, listas y presupuesto:** `GET /api/search`, `GET /api/search/suggestions` (máx. 8 ítems), `GET /api/facets` y `GET /api/listings/[id]/history`; UI sin registro con debounce + `AbortController`, filtros acumulativos AND independientes de las listas, diagnóstico explícito ante 0 resultados sin relajar filtros, ubicación opcional CABA/AMBA con radio presencial `5–50 km` (PostGIS), listas locales en IndexedDB con exportar/importar JSON v1 y presupuesto (`minimizar_gasto` predeterminado).
-- **Fase 4 — Motor determinístico de optimización y sustituciones:** disponibilidad explícita en 3 estados (`disponible` | `no_disponible` | `desconocido`, migración `0001_availability_status.sql`), `POST /api/optimize` con configuración congelada (**≥90% por líneas solicitadas**, **máx. 1 establecimiento**, faltantes permitidos, mínimo costo total + alternativa de mayor cobertura, escalas `volume_price_tiers`, envío `'no_informado'` nunca sumado como `$0`), sustituciones estrictamente separadas en `equivalentes` y `alternativas` con autorización explícita sin mutar IndexedDB, y `OptimizationPanel.tsx`.
-- **Fase 5 — QA integral, seguridad y despliegue:** política de obsolescencia `markStaleListings` (`npm run pricing:mark-stale`), protección SSRF en adaptadores salientes, límites defensivos en API routes, cabeceras de seguridad en `next.config.ts`, verificación de índices `GIN`/`GIST` con `EXPLAIN`, empty state honesto sin precios falsos y guía de despliegue [DEPLOY.md](DEPLOY.md).
+👉 **Demo en vivo:** [comparador-precios-ar-seven.vercel.app](https://comparador-precios-ar-seven.vercel.app)
 
 ---
 
-## Estructura del monolito modular
+## Qué resuelve
 
-```text
-src/
-├── app/
-│   ├── api/
-│   │   ├── health/route.ts               # PostgreSQL + PostGIS health-check
-│   │   ├── search/route.ts               # Búsqueda abierta FTS español + filtros AND + PostGIS
-│   │   ├── search/suggestions/route.ts   # Sugerencias instantáneas (máx. 8)
-│   │   ├── facets/route.ts               # Facetas dinámicas reales
-│   │   ├── listings/[id]/history/route.ts# Historial propio por publicación
-│   │   └── optimize/route.ts             # Motor determinístico + sustituciones autorizadas
-│   ├── globals.css
-│   ├── layout.tsx
-│   └── page.tsx
-├── components/                           # SearchWorkspace, FiltersPanel, OfferCard, LocationSelector, ListsAndBudgetPanel, OptimizationPanel, PriceHistoryModal
-└── modules/
-    ├── db/                               # Pool pg, Drizzle ORM, SQL directo, schema/, migrations/ (0000 + 0001)
-    ├── ingestion/                        # Contratos, registro dinámico, runner, CLI y 3 adaptadores + SSRF
-    ├── classification/                   # Clasificador determinístico + corrección manual
-    ├── catalog/                          # Normalización AR, deduplicación conservadora y shipping_options
-    ├── pricing-history/                  # Serie temporal price_history y política de obsolescencia markStaleListings
-    ├── geo-shipping/                     # Zonas CABA/AMBA, radio presencial 5–50 km y helpers PostGIS
-    ├── search-lists/                     # Queries FTS/PostGIS, tipos, IndexedDB local y export/import JSON v1
-    └── optimizer/                        # Motor congelado (≥90% líneas, máx. 1 comercio) y sustituciones
+- **Precios reales en `$ARS` actualizados a diario:** compara productos de supermercados y tiendas online de Argentina, con precio por unidad comparable (`$/kg`, `$/L`, `$/u`), historial de bajas de precio y navegación por sectores.
+- **Lista de compras y presupuesto en tiempo real:** armá tu `Mi lista` sin registrarte (se guarda localmente en el navegador) y controlá si tu compra queda por debajo o por encima de tu presupuesto objetivo.
+- **Total comparable a lista completa:** el optimizador compensa los ítems faltantes de cada comercio con una referencia de mercado para rankear parejo sin favorecer comercios con menos stock, e incluye selector de cobertura mínima (`70%`–`100%`, por defecto `80%`).
+- **Reemplazos y edición instantánea:** sugerencia de equivalentes individual y en lote (`Sugerir equivalentes`) cuando un producto no tiene stock en un comercio, más eliminación optimista en `0 ms` con rollback automático si falla la red.
+- **Un solo súper vs. compra dividida:** compará en un clic cuánto cuesta resolver toda la lista en un único comercio frente a dividir la compra para maximizar el ahorro.
+
+---
+
+## Stack técnico
+
+| Capa | Tecnologías |
+| --- | --- |
+| **Frontend** | Next.js 16 (App Router), React 19, TypeScript, CSS personalizado (`globals.css`), almacenamiento local en IndexedDB |
+| **Backend & DB** | Next.js Route Handlers, PostgreSQL (Supabase), Drizzle ORM + SQL parametrizado (`pg`) |
+| **Testing** | Node Test Runner (`tsx --test`), validación estricta de tipos (`tsc --noEmit`) |
+| **Deploy & Automatización** | Vercel (web + caché CDN) y GitHub Actions (refresco diario de precios y stock) |
+
+---
+
+## Cómo correrlo en local
+
+### Requisitos previos
+
+- Node.js 20+ y `npm`
+- Una instancia de PostgreSQL (local o en Supabase)
+
+### Instalación y ejecución
+
+```bash
+git clone https://github.com/Matielcapo/Compra-con-cabeza.git
+cd Compra-con-cabeza
+npm install
+```
+
+Creá un archivo `.env.local` en la raíz a partir de `.env.example` definiendo las variables necesarias (sin commitear credenciales):
+
+- `DATABASE_URL` *(requerida)*: cadena de conexión a PostgreSQL / Supabase.
+- `NEXT_PUBLIC_SITE_URL` *(opcional)*: URL pública base para metadata y OpenGraph.
+- `DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS`, `DB_CONNECTION_TIMEOUT_MS` *(opcionales)*: ajuste fino del pool `pg`.
+
+Aplicá migraciones si levantás una base desde cero e iniciá el servidor de desarrollo:
+
+```bash
+npm run db:migrate
+npm run dev
+```
+
+Abrí `http://localhost:3000` en tu navegador.
+
+### Comandos de validación
+
+```bash
+npm test            # Ejecuta la suite completa de tests (tsx --test)
+npm run typecheck   # Chequeo de tipos TypeScript (tsc --noEmit)
+npm run build       # Build de producción de Next.js
 ```
 
 ---
 
-## Puesta en marcha local (Docker Compose)
+## Reportar un precio o sugerir tienda
 
-1. `npm install`
-2. `Copy-Item .env.example .env` *(o `cp .env.example .env`)*
-3. `docker compose up -d` y verificar `docker compose ps` en estado `healthy`
-4. `npm run db:migrate`
-5. `npm run db:verify`
-6. `npm run dev` y abrir `http://localhost:3000` (y `http://localhost:3000/api/health`)
+¿Encontraste un precio desactualizado, un producto mal agrupado o querés sugerir un nuevo comercio?
 
-Para despliegue en producción (**Vercel + Neon Postgres**), seguir [DEPLOY.md](DEPLOY.md).
+Abrí un ticket en [GitHub Issues](https://github.com/Matielcapo/Compra-con-cabeza/issues).
 
 ---
 
-## Scripts disponibles
+## Nota de referencia
 
-| Comando | Descripción |
-| --- | --- |
-| `npm run dev` | Inicia el servidor Next.js de desarrollo |
-| `npm run build` | Compila la aplicación Next.js en modo producción |
-| `npm run typecheck` | Valida TypeScript estricto (`tsc --noEmit`) |
-| `npm test` | Ejecuta toda la suite de tests unitarios y de seguridad (`tsx --test`) |
-| `npm run db:generate` | Genera migraciones Drizzle a partir de `src/modules/db/schema/` |
-| `npm run db:migrate` | Habilita extensiones (`postgis`, `pgcrypto`) y aplica migraciones (`0000` + `0001`) |
-| `npm run db:verify` | Smoke test Fase 1 (PostGIS, FTS español, enums y constraints con `ROLLBACK`) |
-| `npm run phase2:verify` | Verificación end-to-end Fase 2 (conectores, adaptadores, clasificación, historial) |
-| `npm run phase3:verify` | Verificación end-to-end Fase 3 (búsqueda FTS, filtros AND, 0 resultados, PostGIS) |
-| `npm run phase4:verify` | Verificación end-to-end Fase 4 (optimizador, escalas, disponibilidad, sustituciones) |
-| `npm run phase5:verify` | Verificación QA Fase 5 (frontera 90%, obsolescencia y `EXPLAIN` sobre `GIN`/`GIST`) |
-| `npm run pricing:mark-stale` | Marca publicaciones antiguas como `desactualizado` (soporta `--dry-run`, `--hours=72`) |
-| `npm run sources:list` | Lista conectores registrados y fuentes activas en PostgreSQL |
-| `npm run ingestion:run-source -- --source-id=<uuid>` | Ejecuta una corrida de ingesta para una fuente registrada |
-
----
-
-## Decisiones clave de arquitectura
-- **Procedencia y verificación separadas:** `origen` (`real` | `prueba`) y `verificacion` (`verificado` | `no_verificado` | `desactualizado`) se almacenan y consultan por separado; todos los endpoints públicos filtran `origen = 'real'` por defecto.
-- **Comercios abiertos sin listas cerradas:** comercios en `pendiente_clasificacion` permanecen visibles en búsqueda y optimización, preservando `raw_data` y permitiendo corrección manual posterior.
-- **Transparencia de envíos y stock:** `'no_informado'` nunca se suma como `$0`; la distancia PostGIS (`5–50 km`) aplica solo a sucursales físicas y no infiere cobertura ni tarifas de envío; `'desconocido'` en stock se muestra como estado propio.
-- **Sustituciones no destructivas:** requieren autorización explícita del usuario y nunca alteran las listas guardadas en IndexedDB.
-
-## Pendientes post-v1 (fuera del alcance inicial)
-- Smoke test local de `docker compose up -d` cuando se habilite WSL2 + Docker Engine en Windows 10.
-- Alta y monitoreo de fuentes reales de comercios en CABA / AMBA sobre los 3 adaptadores existentes.
-- Geocodificador abierto opcional (ej. Nominatim/USIG CABA) para convertir direcciones de calle a coordenadas sin depender de zonas de referencia o entrada manual `lat, lng`.
-- Búsqueda semántica (`pgvector`) y sincronización opcional de listas con cuentas de usuario en fases futuras.
+Los precios mostrados son de referencia en `$ARS`, no incluyen costos de envío y provienen de los catálogos públicos de cada comercio. Los montos finales, promociones bancarias y disponibilidad se confirman siempre en el sitio de la tienda de destino.
