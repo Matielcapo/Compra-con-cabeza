@@ -15,6 +15,7 @@ import {
 } from "../index";
 import { compareStoresByPriceFirst } from "../pricing";
 import {
+  computeAdjustedStoreTotals,
   computeSplitPurchaseSummary,
   partitionStep1Stores,
 } from "../store-replacements";
@@ -423,6 +424,122 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
       part.collapsed.map((p) => p.item.merchantId),
       ["toledo"]
     );
+  });
+
+  it("regresión presupuesto Paso 2: total $208.430,23 (con reemplazos) vs presupuesto $200.000 da +$8.430,23 por encima y coincide con la suma de ítems", () => {
+    const store = makeStoreOption({
+      merchantId: "carrefour",
+      merchantName: "Carrefour",
+      coveredLinesCount: 49,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(49, 53),
+      productsSubtotal: 176_556.59,
+      knownTotalCost: 176_556.59,
+      confirmedTotalCost: null,
+      hasUnknownShippingCost: true,
+      budgetDifferenceArs: -23_443.41, // valor viejo antes de reemplazos
+      coveredLines: [
+        {
+          lineId: "l-base-1",
+          requestedQuery: "Canasta base A",
+          quantity: 2,
+          listingId: "list-1",
+          productId: "p-1",
+          matchedTitle: "Canasta base A",
+          brand: null,
+          matchKind: "exacto",
+          regularUnitPrice: 50_000,
+          appliedUnitPrice: 50_000,
+          lineSubtotal: 100_000,
+          currency: "ARS",
+          comparableUnitPrice: null,
+          appliedVolumeTier: null,
+          availabilityStatus: "disponible",
+          origen: "real",
+          observedAt: "2026-12-27T00:00:00.000Z",
+          sourceName: "Carrefour",
+          verificacion: "verificado",
+        },
+        {
+          lineId: "l-base-2",
+          requestedQuery: "Canasta base B",
+          quantity: 1,
+          listingId: "list-2",
+          productId: "p-2",
+          matchedTitle: "Canasta base B",
+          brand: null,
+          matchKind: "exacto",
+          regularUnitPrice: 76_556.59,
+          appliedUnitPrice: 76_556.59,
+          lineSubtotal: 76_556.59,
+          currency: "ARS",
+          comparableUnitPrice: null,
+          appliedVolumeTier: null,
+          availabilityStatus: "disponible",
+          origen: "real",
+          observedAt: "2026-12-27T00:00:00.000Z",
+          sourceName: "Carrefour",
+          verificacion: "verificado",
+        },
+      ],
+      missingLines: [
+        {
+          lineId: "l-miss-1",
+          requestedQuery: "Queso cremoso",
+          quantity: 2,
+          reason: "sin_publicacion",
+          detail: "Sin publicación",
+        },
+        {
+          lineId: "l-miss-2",
+          requestedQuery: "Café molido",
+          quantity: 1,
+          reason: "sin_publicacion",
+          detail: "Sin publicación",
+        },
+      ],
+    });
+
+    const adjusted = computeAdjustedStoreTotals(
+      store,
+      {
+        "l-miss-1": {
+          listingId: "alt-1",
+          productId: "p-alt-1",
+          title: "Queso cremoso alternativo",
+          brand: "La Paulina",
+          unitPrice: 10_000,
+          currency: "ARS",
+          comparableUnitPrice: null,
+          kind: "equivalente",
+          differenceLabel: "Otra marca",
+          productUrl: null,
+          cartAddUrl: null,
+          imageUrl: null,
+        },
+        "l-miss-2": {
+          listingId: "alt-2",
+          productId: "p-alt-2",
+          title: "Café molido alternativo",
+          brand: "La Morenita",
+          unitPrice: 11_873.64,
+          currency: "ARS",
+          comparableUnitPrice: null,
+          kind: "equivalente",
+          differenceLabel: "Otra marca",
+          productUrl: null,
+          cartAddUrl: null,
+          imageUrl: null,
+        },
+      },
+      { mode: "presupuesto_objetivo", amountArs: 200_000 }
+    );
+
+    // 100.000 + 76.556,59 + (2 * 10.000) + 11.873,64 = 208.430,23
+    assert.equal(adjusted.coveredCount, 51);
+    assert.equal(adjusted.displayTotal, 208_430.23);
+    assert.equal(adjusted.budgetDifferenceArs, 8_430.23);
+    assert.ok(adjusted.budgetDifferenceArs! > 0);
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {

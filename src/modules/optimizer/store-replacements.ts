@@ -1,3 +1,5 @@
+import type { BudgetConfig } from "@/modules/search-lists/types";
+
 import type {
   EvaluatedStoreOption,
   MissingLineEvaluation,
@@ -18,6 +20,7 @@ export interface AdjustedStoreTotals {
   readonly replacementsCount: number;
   readonly productsSubtotal: number;
   readonly displayTotal: number;
+  readonly budgetDifferenceArs: number | null;
   readonly activeMissingLines: readonly MissingLineEvaluation[];
   readonly activeReplacements: readonly StoreReplacementSelection[];
 }
@@ -32,7 +35,8 @@ function roundMoney(v: number): number {
  */
 export function computeAdjustedStoreTotals(
   store: EvaluatedStoreOption,
-  replacementsByLineId: Readonly<Record<string, NearbyAlternativeSuggestion | undefined>>
+  replacementsByLineId: Readonly<Record<string, NearbyAlternativeSuggestion | undefined>>,
+  budget?: Pick<BudgetConfig, "mode" | "amountArs"> | null
 ): AdjustedStoreTotals {
   const activeMissingLines: MissingLineEvaluation[] = [];
   const activeReplacements: StoreReplacementSelection[] = [];
@@ -53,11 +57,37 @@ export function computeAdjustedStoreTotals(
     }
   }
 
-  const productsSubtotal = roundMoney(store.productsSubtotal + replacementsSubtotal);
+  // Fuente única de verdad: suma exacta de `lineSubtotal` de los ítems cubiertos + reemplazos
+  const coveredLinesSubtotal =
+    store.coveredLines.length > 0
+      ? roundMoney(
+          store.coveredLines.reduce(
+            (sum, line) =>
+              sum +
+              (Number.isFinite(line.lineSubtotal)
+                ? line.lineSubtotal
+                : line.appliedUnitPrice * Math.max(1, line.quantity)),
+            0
+          )
+        )
+      : store.productsSubtotal;
+
+  const productsSubtotal = roundMoney(coveredLinesSubtotal + replacementsSubtotal);
   const shippingAddon = store.hasUnknownShippingCost
     ? 0
     : (store.shipping.shippingCostKnown ?? 0);
   const displayTotal = roundMoney(productsSubtotal + shippingAddon + store.knownExtraFees);
+
+  const budgetDifferenceArs =
+    budget &&
+    budget.mode !== "minimizar_gasto" &&
+    budget.amountArs !== null &&
+    Number.isFinite(budget.amountArs) &&
+    budget.amountArs > 0
+      ? roundMoney(displayTotal - budget.amountArs)
+      : store.budgetDifferenceArs !== null && activeReplacements.length === 0
+        ? store.budgetDifferenceArs
+        : null;
 
   return {
     coveredCount: store.coveredLinesCount + activeReplacements.length,
@@ -66,6 +96,7 @@ export function computeAdjustedStoreTotals(
     replacementsCount: activeReplacements.length,
     productsSubtotal,
     displayTotal,
+    budgetDifferenceArs,
     activeMissingLines,
     activeReplacements,
   };

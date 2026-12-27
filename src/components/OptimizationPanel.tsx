@@ -222,8 +222,17 @@ export function OptimizationPanel({
 
   const adjusted = useMemo(() => {
     if (!selectedStore) return null;
-    return computeAdjustedStoreTotals(selectedStore, storeReplacements);
-  }, [selectedStore, storeReplacements]);
+    return computeAdjustedStoreTotals(
+      selectedStore,
+      storeReplacements,
+      result
+        ? {
+            mode: result.config.budgetMode,
+            amountArs: result.config.budgetAmountArs,
+          }
+        : null
+    );
+  }, [selectedStore, storeReplacements, result]);
 
   // Colapsar "Disponibles" por defecto cuando hay > 6 ítems; abrir en listas cortas (<= 6)
   useEffect(() => {
@@ -1003,17 +1012,17 @@ export function OptimizationPanel({
                         )}
                     </div>
 
-                    {selectedStore.budgetDifferenceArs !== null && (
+                    {adjusted.budgetDifferenceArs !== null && (
                       <p
                         className={`opt-budget-alert ${
-                          selectedStore.budgetDifferenceArs > 0.005
+                          adjusted.budgetDifferenceArs > 0.005
                             ? "opt-budget-alert-over"
                             : "opt-budget-alert-under"
                         }`}
                       >
                         <strong>
                           {formatBudgetDifferenceCopy(
-                            selectedStore.budgetDifferenceArs,
+                            adjusted.budgetDifferenceArs,
                             result.config.budgetAmountArs,
                             adjusted.coveredCount,
                             adjusted.totalLinesCount
