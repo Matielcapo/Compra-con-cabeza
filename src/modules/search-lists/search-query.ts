@@ -468,7 +468,7 @@ async function diagnoseEmptyResults(
   if (filters.onlyOnSale) {
     activeChecks.push({
       filterKey: "onlyOnSale",
-      label: "En oferta",
+      label: "Bajaron de precio",
       reason: "Ninguna publicación coincidente registró baja de precio en los últimos 30 días.",
     });
   }

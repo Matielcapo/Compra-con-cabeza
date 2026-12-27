@@ -1147,6 +1147,7 @@ export function SearchWorkspace() {
                 type="button"
                 className={`filter-chip ${filters.onlyOnSale ? "active" : ""}`}
                 aria-pressed={filters.onlyOnSale}
+                title="Productos con baja real registrada en los últimos 30 días"
                 onClick={() =>
                   setFilters((prev) => ({
                     ...prev,
@@ -1154,7 +1155,7 @@ export function SearchWorkspace() {
                   }))
                 }
               >
-                En oferta
+                Bajaron de precio
               </button>
               <button
                 type="button"

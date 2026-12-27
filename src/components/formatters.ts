@@ -335,7 +335,7 @@ export function formatFreshness(
     ageOnly = months === 1 ? "Hace 1 mes" : `Hace ${months} meses`;
   }
 
-  const isStale = verificacion === "desactualizado" || diffHours > 72;
+  const isStale = diffDays >= 7;
   const label = isSnapshot
     ? `Catálogo de referencia · ${ageOnly}`
     : shortSource
@@ -485,7 +485,7 @@ export function formatFilterKeyLabel(
     case "excludeBrands":
       return "Marcas excluidas";
     case "onlyOnSale":
-      return "En oferta";
+      return "Bajaron de precio";
     case "onlyComparable":
       return "Comparables (2+ tiendas)";
     case "maxPrice":

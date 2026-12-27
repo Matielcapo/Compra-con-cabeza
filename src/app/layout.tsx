@@ -6,7 +6,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import "./globals.css";
 
 const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL ??
+  process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
   "https://comparador-precios-ar-seven.vercel.app"
 ).replace(/\/+$/, "");
 

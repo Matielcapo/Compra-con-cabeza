@@ -143,7 +143,10 @@ export function FiltersPanel({
       {/* Filtros rápidos de comparador */}
       <div className="filter-group">
         <span className="field-label">Comparador</span>
-        <label className="checkbox-row">
+        <label
+          className="checkbox-row"
+          title="Productos con baja real registrada en los últimos 30 días"
+        >
           <input
             type="checkbox"
             checked={filters.onlyOnSale}
@@ -154,7 +157,7 @@ export function FiltersPanel({
               })
             }
           />
-          En oferta
+          Bajaron de precio
         </label>
         <label className="checkbox-row">
           <input

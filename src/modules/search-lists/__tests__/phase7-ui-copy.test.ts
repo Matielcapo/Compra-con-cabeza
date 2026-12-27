@@ -184,7 +184,7 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     assert.equal(formatArs(null), "A consultar");
   });
 
-  it("formatFreshness devuelve textos tranquilos y marca desactualizados > 72 h", () => {
+  it("formatFreshness devuelve textos tranquilos y marca desactualizados a partir de 7 días", () => {
     const now = new Date("2026-12-18T12:00:00Z").getTime();
 
     const today = formatFreshness(
@@ -196,13 +196,22 @@ describe("Fase 7 — Copy de producto, formatters y auditoría de JSX sin jerga"
     assert.equal(today.label, "Hoy · SEPA");
     assert.equal(today.isStale, false);
 
-    const stale = formatFreshness(
+    const fourDays = formatFreshness(
       "2026-12-14T08:00:00Z",
+      "Dietetica Mari (WooCommerce)",
+      "desactualizado",
+      now
+    );
+    assert.equal(fourDays.label, "Hace 4 días · Dietetica Mari");
+    assert.equal(fourDays.isStale, false);
+
+    const stale = formatFreshness(
+      "2026-12-10T08:00:00Z",
       "Dietetica Mari (WooCommerce)",
       "no_verificado",
       now
     );
-    assert.equal(stale.label, "Hace 4 días · Dietetica Mari");
+    assert.equal(stale.label, "Hace 8 días · Dietetica Mari");
     assert.equal(stale.isStale, true);
   });
 
