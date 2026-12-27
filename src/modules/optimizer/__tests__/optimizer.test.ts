@@ -13,6 +13,7 @@ import {
   selectVolumeTierForQuantity,
   type EvaluatedStoreOption,
 } from "../index";
+import { computeSplitPurchaseSummary } from "../store-replacements";
 
 function makeStoreOption(
   overrides: Partial<EvaluatedStoreOption> & {
@@ -138,7 +139,7 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
     assert.equal(missingPickup.shippingCostKnown, null);
   });
 
-  it("distingue bestCostOption (9/10 barato) vs highestCoverageOption (10/10 caro) y avisa si un comercio más barato tiene envío no_informado", () => {
+  it("prioriza estrictamente el comercio más barato elegible (sin inflar por envío no informado) y distingue highestCoverageOption", () => {
     const store10Expensive = makeStoreOption({
       merchantId: "m-10",
       merchantName: "Comercio Completo 10/10",
@@ -191,12 +192,79 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
       hasActiveFilters: false,
     });
 
-    assert.equal(winners.bestCostOption?.merchantId, "m-9");
+    assert.equal(winners.bestCostOption?.merchantId, "m-unk");
     assert.equal(winners.highestCoverageOption?.merchantId, "m-10");
     assert.ok(
       winners.comparisonWarning?.includes("No informado"),
-      "Debe advertir que existe un comercio con menor subtotal pero envío no_informado."
+      "Debe aclarar que el monto no incluye envío confirmado."
     );
+  });
+
+  it("regresión 4/4 ($30.444 a $45.450): siempre recomienda el más barato (Carrefour) y calcula ahorro dividido contra Carrefour, nunca contra Disco", () => {
+    const make4of4 = (
+      id: string,
+      name: string,
+      subtotals: [number, number, number, number],
+      hasUnknownShippingCost: boolean
+    ) => {
+      const total = Math.round(subtotals.reduce((a, b) => a + b, 0) * 100) / 100;
+      return makeStoreOption({
+        merchantId: id,
+        merchantName: name,
+        coveredLinesCount: 4,
+        totalLinesCount: 4,
+        lineCoveragePct: 100,
+        productsSubtotal: total,
+        confirmedTotalCost: hasUnknownShippingCost ? null : total,
+        knownTotalCost: total,
+        hasUnknownShippingCost,
+        coveredLines: subtotals.map((sub, idx) => ({
+          lineId: `l${idx + 1}`,
+          requestedQuery: `Producto ${idx + 1}`,
+          quantity: 1,
+          listingId: `${id}-l${idx + 1}`,
+          productId: `p${idx + 1}`,
+          matchedTitle: `Producto ${idx + 1}`,
+          brand: null,
+          matchKind: "exacto" as const,
+          regularUnitPrice: sub,
+          appliedUnitPrice: sub,
+          lineSubtotal: sub,
+          currency: "ARS",
+          comparableUnitPrice: null,
+          appliedVolumeTier: null,
+          availabilityStatus: "disponible" as const,
+          origen: "real" as const,
+          observedAt: "2026-12-27T00:00:00.000Z",
+          sourceName: name,
+          verificacion: "verificado" as const,
+        })),
+      });
+    };
+
+    const stores = [
+      make4of4("disco", "Disco", [11_450, 12_000, 11_000, 11_000], false), // $45.450
+      make4of4("jumbo", "Jumbo", [10_500, 11_000, 10_000, 10_500], true), // $42.000
+      make4of4("vea", "Vea", [9_900, 10_200, 9_800, 10_100], true), // $40.000
+      make4of4("carrefour", "Carrefour", [7_611.02, 8_000, 7_833, 7_000], true), // $30.444,02 (MÁS BARATO)
+      make4of4("masonline", "MasOnline", [8_200, 6_200, 8_500, 8_600], true), // $31.500 (tiene l2 a $6.200 -> ahorro $1.800)
+    ];
+
+    const winners = selectOptimizationWinners({
+      evaluatedStores: stores,
+      minCoveragePct: 90,
+      budget: { mode: "minimizar_gasto", amountArs: null },
+      hasActiveFilters: false,
+    });
+
+    assert.equal(winners.bestCostOption?.merchantId, "carrefour");
+    assert.equal(winners.highestCoverageOption?.merchantId, "carrefour");
+
+    const split = computeSplitPurchaseSummary(stores, winners.bestCostOption);
+    assert.ok(split !== null);
+    assert.equal(split.totalCost, 28_644.02);
+    assert.equal(split.savingsVsSingleArs, 1_800);
+    assert.equal(split.savingsVsSinglePct, 6);
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {

@@ -174,6 +174,7 @@ export function OptimizationPanel({
     defaultMerchantId
   );
   const [copied, setCopied] = useState(false);
+  const [showLowCoverageStores, setShowLowCoverageStores] = useState(false);
 
   // Reemplazos elegidos por el usuario por comercio: merchantId -> lineId -> alternativa elegida
   const [replacementsByStore, setReplacementsByStore] = useState<
@@ -517,25 +518,13 @@ export function OptimizationPanel({
         </div>
 
         <div className="opt-controls">
-          <select
-            aria-label="Forma de entrega"
-            className="select"
-            style={{ width: "auto" }}
-            value={deliveryMode}
-            onChange={(e) =>
-              onChangeDeliveryMode(e.target.value as DeliveryModality)
-            }
-          >
-            <option value="envio">Con envío</option>
-            <option value="retiro_en_local">Compra online (solo productos)</option>
-          </select>
-
           <label className="opt-cov-control">
             <span>Cobertura mín.</span>
             <select
               className="select"
               style={{ width: "auto" }}
               value={minCoveragePct}
+              disabled={loading}
               onChange={(e) => {
                 const next = Number(e.target.value);
                 onChangeMinCoveragePct(next);
@@ -548,14 +537,6 @@ export function OptimizationPanel({
             </select>
           </label>
 
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={onReoptimize}
-            disabled={loading}
-          >
-            {loading ? "Comparando..." : "Actualizar"}
-          </button>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Cerrar
           </button>
@@ -648,9 +629,14 @@ export function OptimizationPanel({
             );
             const hasSplitGroups =
               eligibleEntries.length > 0 && belowCoverageEntries.length > 0;
-            const minDisplayTotalAll = Math.min(
-              ...storeEntries.map((e) => e.stAdjusted.displayTotal)
-            );
+            const visiblePrimaryEntries =
+              eligibleEntries.length > 0
+                ? eligibleEntries
+                : storeEntries.slice(0, 5);
+            const collapsedEntries =
+              eligibleEntries.length > 0
+                ? belowCoverageEntries
+                : storeEntries.slice(5);
 
             const renderStoreTabCard = (
               entry: (typeof storeEntries)[number],
@@ -659,16 +645,12 @@ export function OptimizationPanel({
               const { st, stAdjusted, covPct } = entry;
               const isSelected = st.merchantId === selectedStore.merchantId;
               const isBestPrice =
-                result.bestCostOption?.merchantId === st.merchantId;
-              const isMostComplete =
+                bestSingleStore?.merchantId === st.merchantId;
+              const isStrictlyMoreComplete =
+                !isBestPrice &&
                 result.highestCoverageOption?.merchantId === st.merchantId &&
-                !isBestPrice;
-              const bestLabel =
-                eligibleEntries.length === 1
-                  ? `Única ≥${result.config.minCoveragePct}%`
-                  : stAdjusted.displayTotal > minDisplayTotalAll + 0.01
-                    ? "Mejor total completo"
-                    : "Mejor precio";
+                (result.highestCoverageOption?.coveredLinesCount ?? 0) >
+                  (bestSingleStore?.coveredLinesCount ?? 0);
               const cartCfg = getVtexCartHostConfig(st.merchantUrl);
               const cartMode = st.cartMode ?? cartCfg?.mode ?? null;
 
@@ -691,9 +673,9 @@ export function OptimizationPanel({
                       {formatStoreName(st.merchantName)}
                     </span>
                     {isBestPrice && (
-                      <span className="badge badge-ok">{bestLabel}</span>
+                      <span className="badge badge-ok">Más barato</span>
                     )}
-                    {isMostComplete && (
+                    {isStrictlyMoreComplete && (
                       <span className="badge badge-info">Más completo</span>
                     )}
                   </div>
@@ -876,43 +858,43 @@ export function OptimizationPanel({
                   <h3 className="opt-step-title">Elegí el supermercado</h3>
                 </div>
 
-                {hasSplitGroups ? (
-                  <>
-                    <div
-                      className="opt-store-tabs"
-                      role="tablist"
-                      aria-label={`Supermercados que cumplen cobertura mínima de ${result.config.minCoveragePct}%`}
-                    >
-                      {eligibleEntries.map((entry) =>
-                        renderStoreTabCard(entry, false)
-                      )}
-                    </div>
+                <div
+                  className="opt-store-tabs"
+                  role="tablist"
+                  aria-label="Supermercados recomendados"
+                >
+                  {visiblePrimaryEntries.map((entry) =>
+                    renderStoreTabCard(entry, false)
+                  )}
+                </div>
 
-                    <div className="opt-low-cov-divider">
-                      <span>
-                        Por debajo del {result.config.minCoveragePct}% de
-                        cobertura ({belowCoverageEntries.length})
-                      </span>
-                    </div>
-
-                    <div
-                      className="opt-store-tabs opt-store-tabs-secondary"
-                      role="tablist"
-                      aria-label="Supermercados con cobertura parcial"
+                {(hasSplitGroups || collapsedEntries.length > 0) && (
+                  <div className="opt-low-cov-accordion">
+                    <button
+                      type="button"
+                      className="btn btn-sm opt-low-cov-toggle"
+                      aria-expanded={showLowCoverageStores}
+                      onClick={() => setShowLowCoverageStores((prev) => !prev)}
                     >
-                      {belowCoverageEntries.map((entry) =>
-                        renderStoreTabCard(entry, true)
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div
-                    className="opt-store-tabs"
-                    role="tablist"
-                    aria-label="Supermercados comparados"
-                  >
-                    {storeEntries.map((entry) =>
-                      renderStoreTabCard(entry, false)
+                      {showLowCoverageStores
+                        ? `Ocultar comercios con faltantes (${collapsedEntries.length})`
+                        : `Ver ${collapsedEntries.length} ${
+                            collapsedEntries.length === 1
+                              ? "comercio con faltantes"
+                              : "comercios con faltantes"
+                          }`}
+                    </button>
+
+                    {showLowCoverageStores && (
+                      <div
+                        className="opt-store-tabs opt-store-tabs-secondary"
+                        role="tablist"
+                        aria-label="Supermercados con cobertura parcial"
+                      >
+                        {collapsedEntries.map((entry) =>
+                          renderStoreTabCard(entry, true)
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

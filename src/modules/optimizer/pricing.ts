@@ -277,9 +277,68 @@ export function evaluateBudgetForStore(
   };
 }
 
+function getEffectiveStoreTotal(store: EvaluatedStoreOption): number {
+  return store.hasUnknownShippingCost
+    ? store.productsSubtotal
+    : (store.confirmedTotalCost ?? store.knownTotalCost);
+}
+
+function getCartModeRank(store: EvaluatedStoreOption): number {
+  if (store.cartMode === "vtex_direct") return 0;
+  if (store.cartMode === "vtex_requires_login") return 1;
+  return 2;
+}
+
+function getLatestObservedMs(store: EvaluatedStoreOption): number {
+  let maxMs = 0;
+  for (const line of store.coveredLines) {
+    const ms = Date.parse(line.observedAt);
+    if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+/**
+ * Comparador único y estricto por precio total efectivo:
+ * 1) En presupuesto_objetivo: menor distancia al objetivo.
+ * 2) Menor precio total efectivo (nunca prioriza un comercio más caro por envío/score).
+ * 3) Desempate por carrito directo (vtex_direct > vtex_requires_login > manual).
+ * 4) Desempate por frescura más reciente.
+ */
+export function compareStoresByPriceFirst(
+  a: EvaluatedStoreOption,
+  b: EvaluatedStoreOption,
+  budget?: Pick<BudgetConfig, "mode" | "amountArs">
+): number {
+  const totalA = getEffectiveStoreTotal(a);
+  const totalB = getEffectiveStoreTotal(b);
+
+  if (
+    budget &&
+    budget.mode === "presupuesto_objetivo" &&
+    budget.amountArs !== null
+  ) {
+    const distA = Math.abs(totalA - budget.amountArs);
+    const distB = Math.abs(totalB - budget.amountArs);
+    if (Math.abs(distA - distB) > 0.005) return distA - distB;
+  }
+
+  if (Math.abs(totalA - totalB) > 0.005) {
+    return totalA - totalB;
+  }
+
+  const cartDiff = getCartModeRank(a) - getCartModeRank(b);
+  if (cartDiff !== 0) return cartDiff;
+
+  const freshDiff = getLatestObservedMs(b) - getLatestObservedMs(a);
+  if (freshDiff !== 0) return freshDiff;
+
+  return b.lineCoveragePct - a.lineCoveragePct;
+}
+
 /**
  * Selecciona `bestCostOption`, `highestCoverageOption`, avisos de comparación
- * por envíos `'no_informado'` y `blockingDiagnostics` cuando ningún comercio cumple.
+ * y `blockingDiagnostics` cuando ningún comercio cumple.
  */
 export function selectOptimizationWinners(input: {
   readonly evaluatedStores: readonly EvaluatedStoreOption[];
@@ -313,16 +372,12 @@ export function selectOptimizationWinners(input: {
     };
   }
 
-  // 1. Alternativa de mayor cobertura por líneas (siempre calculada, incluso si no es la más barata)
+  // 1. Alternativa de mayor cobertura por líneas; en empate de cobertura, estrictamente el más barato
   const sortedByCoverage = [...evaluatedStores].sort((a, b) => {
     if (b.lineCoveragePct !== a.lineCoveragePct) {
       return b.lineCoveragePct - a.lineCoveragePct;
     }
-    // Empate de cobertura: preferir envío confirmado, luego menor costo conocido
-    if (a.hasUnknownShippingCost !== b.hasUnknownShippingCost) {
-      return a.hasUnknownShippingCost ? 1 : -1;
-    }
-    return a.knownTotalCost - b.knownTotalCost;
+    return compareStoresByPriceFirst(a, b, budget);
   });
   const highestCoverageOption =
     sortedByCoverage[0] && sortedByCoverage[0].coveredLinesCount > 0
@@ -334,52 +389,20 @@ export function selectOptimizationWinners(input: {
     (s) => s.coveredLinesCount > 0 && s.meetsMinCoverage
   );
 
-  // 3. Aplicar restricción de presupuesto
+  // 3. Aplicar restricción de presupuesto y elegir estrictamente el de menor precio total
   const qualifying = meetingCoverage.filter((s) => s.budgetCompliant);
 
   let bestCostOption: EvaluatedStoreOption | null = null;
   let comparisonWarning: string | null = null;
 
   if (qualifying.length > 0) {
-    const confirmedQualifying = qualifying.filter(
-      (s) => !s.hasUnknownShippingCost
+    const sortedQualifying = [...qualifying].sort((a, b) =>
+      compareStoresByPriceFirst(a, b, budget)
     );
-    const unknownShippingQualifying = qualifying.filter(
-      (s) => s.hasUnknownShippingCost
-    );
+    bestCostOption = sortedQualifying[0];
 
-    const compareByObjective = (
-      a: EvaluatedStoreOption,
-      b: EvaluatedStoreOption
-    ): number => {
-      if (budget.mode === "presupuesto_objetivo" && budget.amountArs !== null) {
-        const distA = Math.abs(a.knownTotalCost - budget.amountArs);
-        const distB = Math.abs(b.knownTotalCost - budget.amountArs);
-        if (distA !== distB) return distA - distB;
-      }
-      if (a.knownTotalCost !== b.knownTotalCost) {
-        return a.knownTotalCost - b.knownTotalCost;
-      }
-      return b.lineCoveragePct - a.lineCoveragePct;
-    };
-
-    if (confirmedQualifying.length > 0) {
-      confirmedQualifying.sort(compareByObjective);
-      bestCostOption = confirmedQualifying[0];
-
-      // Si existe un comercio con envío 'no_informado' cuyo subtotal es menor que el costo total confirmado,
-      // advertir explícitamente sin mezclarlo ni tratarlo como envío $0.
-      const cheaperSubtotalUnknown = unknownShippingQualifying
-        .filter((u) => u.productsSubtotal < bestCostOption!.knownTotalCost)
-        .sort((a, b) => a.productsSubtotal - b.productsSubtotal)[0];
-
-      if (cheaperSubtotalUnknown) {
-        comparisonWarning = `Se priorizó ${bestCostOption.merchantName} por tener costo total con envío confirmado ($ ${bestCostOption.knownTotalCost.toLocaleString("es-AR", { minimumFractionDigits: 2 })}). ${cheaperSubtotalUnknown.merchantName} tiene menor subtotal de productos ($ ${cheaperSubtotalUnknown.productsSubtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}), pero su envío figura como "No informado" y no se asume $0.`;
-      }
-    } else {
-      unknownShippingQualifying.sort(compareByObjective);
-      bestCostOption = unknownShippingQualifying[0];
-      comparisonWarning = `Ningún establecimiento que cumpla cobertura tiene tarifa de envío confirmada: el monto de ${bestCostOption.merchantName} ($ ${bestCostOption.productsSubtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}) es un subtotal sin envío confirmado ("No informado").`;
+    if (bestCostOption.hasUnknownShippingCost) {
+      comparisonWarning = `El monto de ${bestCostOption.merchantName} ($ ${bestCostOption.productsSubtotal.toLocaleString("es-AR", { minimumFractionDigits: 2 })}) corresponde a precios de góndola sin envío confirmado ("No informado").`;
     }
   }
 

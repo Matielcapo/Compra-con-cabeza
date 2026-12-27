@@ -163,6 +163,23 @@ export function SearchWorkspace() {
   const optControllerRef = useRef<AbortController | null>(null);
   const optPanelRef = useRef<HTMLDivElement | null>(null);
 
+  // Cerrar modal de comparador con tecla Esc y bloquear scroll de fondo
+  useEffect(() => {
+    if (!optOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOptOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [optOpen]);
+
   // 1. Carga inicial de listas y presupuesto locales
   useEffect(() => {
     let active = true;
@@ -520,14 +537,6 @@ export function SearchWorkspace() {
       setOptOpen(true);
       setOptLoading(true);
       setOptError(null);
-      if (typeof window !== "undefined") {
-        window.requestAnimationFrame(() => {
-          optPanelRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          });
-        });
-      }
 
       try {
         const res = await fetch("/api/optimize", {
@@ -852,35 +861,47 @@ export function SearchWorkspace() {
         </div>
       </section>
 
-      {/* Comparativa de la lista activa */}
+      {/* Comparativa de la lista activa en modal enfocado */}
       {optOpen && activeList && (
-        <div ref={optPanelRef}>
-          <OptimizationPanel
-            listName={activeList.name}
-            loading={optLoading}
-            error={optError}
-            result={optResult}
-            deliveryMode={optDeliveryMode}
-            minCoveragePct={optMinCoveragePct}
-            approvedSubstitutions={approvedSubstitutions}
-            onChangeDeliveryMode={(mode) => {
-              setOptDeliveryMode(mode);
-              void runOptimize({ deliveryMode: mode });
-            }}
-            onChangeMinCoveragePct={(pct) => {
-              setOptMinCoveragePct(pct);
-              void runOptimize({ minCoveragePct: pct });
-            }}
-            onToggleApproveSubstitution={handleToggleApproveSubstitution}
-            onClearApprovedSubstitutions={() => {
-              setApprovedSubstitutions([]);
-              void runOptimize({ approvedSubstitutions: [] });
-            }}
-            onReoptimize={() => {
-              void runOptimize();
-            }}
-            onClose={() => setOptOpen(false)}
-          />
+        <div
+          className="opt-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Comparador de precios para tu lista"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setOptOpen(false);
+            }
+          }}
+        >
+          <div className="opt-modal-dialog" ref={optPanelRef}>
+            <OptimizationPanel
+              listName={activeList.name}
+              loading={optLoading}
+              error={optError}
+              result={optResult}
+              deliveryMode={optDeliveryMode}
+              minCoveragePct={optMinCoveragePct}
+              approvedSubstitutions={approvedSubstitutions}
+              onChangeDeliveryMode={(mode) => {
+                setOptDeliveryMode(mode);
+                void runOptimize({ deliveryMode: mode });
+              }}
+              onChangeMinCoveragePct={(pct) => {
+                setOptMinCoveragePct(pct);
+                void runOptimize({ minCoveragePct: pct });
+              }}
+              onToggleApproveSubstitution={handleToggleApproveSubstitution}
+              onClearApprovedSubstitutions={() => {
+                setApprovedSubstitutions([]);
+                void runOptimize({ approvedSubstitutions: [] });
+              }}
+              onReoptimize={() => {
+                void runOptimize();
+              }}
+              onClose={() => setOptOpen(false)}
+            />
+          </div>
         </div>
       )}
 
