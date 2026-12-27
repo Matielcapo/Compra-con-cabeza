@@ -16,6 +16,7 @@ import {
   type OptimizeResponse,
   type SubstitutionCandidate,
 } from "@/modules/optimizer/types";
+import { removeLineFromOptimizeResponse } from "@/modules/optimizer/store-replacements";
 import type {
   BudgetConfig,
   EmptySearchDiagnostic,
@@ -509,6 +510,8 @@ export function SearchWorkspace() {
       readonly minCoveragePct?: number;
       readonly approvedSubstitutions?: readonly ApprovedSubstitution[];
       readonly itemsOverride?: ShoppingList["items"];
+      readonly silentRefresh?: boolean;
+      readonly onErrorRollback?: () => void;
     }) => {
       const itemsToOptimize = overrides?.itemsOverride ?? activeList?.items ?? [];
       if (!activeList || itemsToOptimize.length === 0) return;
@@ -523,7 +526,9 @@ export function SearchWorkspace() {
         overrides?.approvedSubstitutions ?? approvedSubstitutions;
 
       setOptOpen(true);
-      setOptLoading(true);
+      if (!overrides?.silentRefresh) {
+        setOptLoading(true);
+      }
       setOptError(null);
 
       try {
@@ -566,7 +571,8 @@ export function SearchWorkspace() {
         setOptResult(data as OptimizeResponse);
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") return;
-        setOptError("No pudimos comparar los comercios. Intentá nuevamente.");
+        overrides?.onErrorRollback?.();
+        setOptError("No pudimos actualizar la comparación. Restauramos el estado anterior.");
       } finally {
         if (!controller.signal.aborted) {
           setOptLoading(false);
@@ -870,6 +876,10 @@ export function SearchWorkspace() {
                 void runOptimize();
               }}
               onRemoveLineFromList={(lineId) => {
+                const prevLists = lists;
+                const prevSubs = approvedSubstitutions;
+                const prevResult = optResult;
+
                 const nextLists = removeListItem(lists, activeList.id, lineId);
                 commitLists(nextLists);
                 const nextSubs = approvedSubstitutions.filter(
@@ -878,14 +888,31 @@ export function SearchWorkspace() {
                 if (nextSubs.length !== approvedSubstitutions.length) {
                   setApprovedSubstitutions(nextSubs);
                 }
+
                 const updated = nextLists.find((l) => l.id === activeList.id);
                 if (!updated || updated.items.length === 0) {
                   setOptOpen(false);
                   return;
                 }
+
+                // Actualización optimista inmediata (0 ms) en el modal antes de esperar la red
+                if (prevResult) {
+                  setOptResult(
+                    removeLineFromOptimizeResponse(prevResult, lineId)
+                  );
+                }
+
                 void runOptimize({
                   itemsOverride: updated.items,
                   approvedSubstitutions: nextSubs,
+                  silentRefresh: Boolean(prevResult),
+                  onErrorRollback: () => {
+                    commitLists(prevLists);
+                    setApprovedSubstitutions(prevSubs);
+                    if (prevResult) {
+                      setOptResult(prevResult);
+                    }
+                  },
                 });
               }}
               onClose={() => setOptOpen(false)}

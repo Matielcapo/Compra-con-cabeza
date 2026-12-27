@@ -21,6 +21,7 @@ import {
   computeAdjustedStoreTotals,
   computeSplitPurchaseSummary,
   partitionStep1Stores,
+  removeLineFromOptimizeResponse,
 } from "../store-replacements";
 import { OPTIMIZER_PRIMARY_COVERAGE_RULE } from "../types";
 
@@ -671,6 +672,106 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
       fullSorted.map((s) => s.merchantId),
       ["full-cheap", "full-exp"]
     );
+  });
+
+  it("actualización optimista al tocar Quitar: elimina la línea en 0ms de missingLines y coveredLines y actualiza X de Y y payload filtrado", () => {
+    const mkLine = (lineId: string, subtotal: number) => ({
+      lineId,
+      requestedQuery: `Prod ${lineId}`,
+      quantity: 1,
+      listingId: `list-${lineId}`,
+      productId: `p-${lineId}`,
+      matchedTitle: `Prod ${lineId}`,
+      brand: null,
+      matchKind: "exacto" as const,
+      regularUnitPrice: subtotal,
+      appliedUnitPrice: subtotal,
+      lineSubtotal: subtotal,
+      currency: "ARS",
+      comparableUnitPrice: null,
+      appliedVolumeTier: null,
+      availabilityStatus: "disponible" as const,
+      origen: "real" as const,
+      observedAt: "2026-12-27T00:00:00.000Z",
+      sourceName: "Test",
+      verificacion: "verificado" as const,
+    });
+
+    const storeA = makeStoreOption({
+      merchantId: "carrefour",
+      merchantName: "Carrefour",
+      coveredLinesCount: 2,
+      totalLinesCount: 3,
+      lineCoveragePct: calculateLineCoveragePct(2, 3),
+      productsSubtotal: 5_000,
+      knownTotalCost: 5_000,
+      hasUnknownShippingCost: true,
+      coveredLines: [mkLine("l1", 2_000), mkLine("l2", 3_000)],
+      missingLines: [
+        {
+          lineId: "l3",
+          requestedQuery: "Faltante L3",
+          quantity: 1,
+          reason: "sin_publicacion",
+          detail: "Sin publicación",
+        },
+      ],
+    });
+    const storeB = makeStoreOption({
+      merchantId: "jumbo",
+      merchantName: "Jumbo",
+      coveredLinesCount: 3,
+      totalLinesCount: 3,
+      lineCoveragePct: 100,
+      productsSubtotal: 7_500,
+      knownTotalCost: 7_500,
+      hasUnknownShippingCost: true,
+      coveredLines: [mkLine("l1", 2_500), mkLine("l2", 3_000), mkLine("l3", 2_000)],
+      missingLines: [],
+    });
+
+    const prevResponse = {
+      appliedOrigin: "real" as const,
+      config: {
+        minCoveragePct: 80,
+        maxStores: 1 as const,
+        coverageMetric: "requested_product_lines" as const,
+        deliveryMode: "retiro_en_local" as const,
+        budgetMode: "minimizar_gasto" as const,
+        budgetAmountArs: null,
+      },
+      bestCostOption: storeB,
+      highestCoverageOption: storeB,
+      evaluatedStores: [storeA, storeB],
+      substitutionCandidates: { equivalentes: [], alternativas: [] },
+      appliedSubstitutionsCount: 0,
+      comparisonWarning: null,
+      blockingDiagnostics: [],
+    };
+
+    // Al hacer clic en Quitar sobre "l3":
+    const optimistic = removeLineFromOptimizeResponse(prevResponse, "l3");
+    const optCarrefour = optimistic.evaluatedStores.find(
+      (s) => s.merchantId === "carrefour"
+    )!;
+    const optJumbo = optimistic.evaluatedStores.find(
+      (s) => s.merchantId === "jumbo"
+    )!;
+
+    // l3 desaparece de missingLines en Carrefour y de coveredLines en Jumbo al instante
+    assert.equal(optCarrefour.missingLines.length, 0);
+    assert.equal(optCarrefour.coveredLinesCount, 2);
+    assert.equal(optCarrefour.totalLinesCount, 2);
+    assert.equal(optCarrefour.lineCoveragePct, 100);
+    assert.equal(optCarrefour.productsSubtotal, 5_000);
+
+    assert.equal(optJumbo.coveredLines.some((l) => l.lineId === "l3"), false);
+    assert.equal(optJumbo.coveredLinesCount, 2);
+    assert.equal(optJumbo.totalLinesCount, 2);
+    assert.equal(optJumbo.productsSubtotal, 5_500);
+
+    // Ahora ambos tienen 2/2 y gana Carrefour ($5.000 vs $5.500)
+    assert.equal(optimistic.bestCostOption?.merchantId, "carrefour");
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {

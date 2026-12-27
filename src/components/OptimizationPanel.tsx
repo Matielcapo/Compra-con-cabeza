@@ -1377,6 +1377,15 @@ export function OptimizationPanel({
                                     disabled={loading || removingLineId === m.lineId}
                                     onClick={() => {
                                       setRemovingLineId(m.lineId);
+                                      setReplacementsByStore((prev) => {
+                                        const next: typeof prev = {};
+                                        for (const [mid, map] of Object.entries(prev)) {
+                                          const copy = { ...map };
+                                          delete copy[m.lineId];
+                                          next[mid] = copy;
+                                        }
+                                        return next;
+                                      });
                                       onRemoveLineFromList(m.lineId);
                                     }}
                                   >

@@ -1,9 +1,17 @@
 import type { BudgetConfig } from "@/modules/search-lists/types";
 
+import {
+  calculateLineCoveragePct,
+  compareStoresByPriceFirst,
+  enrichStoresWithComparableTotals,
+  evaluateBudgetForStore,
+  selectOptimizationWinners,
+} from "./pricing";
 import type {
   EvaluatedStoreOption,
   MissingLineEvaluation,
   NearbyAlternativeSuggestion,
+  OptimizeResponse,
 } from "./types";
 
 export interface StoreReplacementSelection {
@@ -275,5 +283,97 @@ export function partitionStep1Stores<T>(
     eligible,
     visiblePrimary: visiblePrimary.length > 0 ? visiblePrimary : entries.slice(0, minVisibleCount),
     collapsed: visiblePrimary.length > 0 ? collapsed : entries.slice(minVisibleCount),
+  };
+}
+
+/**
+ * Actualización optimista (0 ms) al quitar un ítem desde el modal del comparador:
+ * remueve `lineId` de `coveredLines` y `missingLines` en todos los comercios,
+ * recalcula conteos, cobertura, totales, total comparable y ganadores sin esperar red.
+ */
+export function removeLineFromOptimizeResponse(
+  prev: OptimizeResponse,
+  lineId: string
+): OptimizeResponse {
+  const budget = {
+    mode: prev.config.budgetMode,
+    amountArs: prev.config.budgetAmountArs,
+  };
+  const minCoveragePct = prev.config.minCoveragePct;
+
+  const updatedStores: EvaluatedStoreOption[] = [];
+
+  for (const st of prev.evaluatedStores) {
+    const coveredLines = st.coveredLines.filter((l) => l.lineId !== lineId);
+    const missingLines = st.missingLines.filter((m) => m.lineId !== lineId);
+    const totalLinesCount = coveredLines.length + missingLines.length;
+    if (totalLinesCount <= 0) continue;
+
+    const coveredLinesCount = coveredLines.length;
+    const lineCoveragePct = calculateLineCoveragePct(
+      coveredLinesCount,
+      totalLinesCount
+    );
+    const productsSubtotal = roundMoney(
+      coveredLines.reduce((sum, l) => sum + l.lineSubtotal, 0)
+    );
+    const shippingAddon = st.hasUnknownShippingCost
+      ? 0
+      : (st.shipping.shippingCostKnown ?? 0);
+    const knownTotalCost = roundMoney(
+      productsSubtotal + shippingAddon + st.knownExtraFees
+    );
+    const confirmedTotalCost = st.hasUnknownShippingCost ? null : knownTotalCost;
+    const budgetEval = evaluateBudgetForStore(
+      budget,
+      knownTotalCost,
+      productsSubtotal
+    );
+
+    updatedStores.push({
+      ...st,
+      coveredLines,
+      missingLines,
+      coveredLinesCount,
+      totalLinesCount,
+      lineCoveragePct,
+      meetsMinCoverage: lineCoveragePct >= minCoveragePct,
+      productsSubtotal,
+      knownTotalCost,
+      confirmedTotalCost,
+      totalArs: undefined,
+      missingReferenceEstimateArs: undefined,
+      missingReferenceCount: undefined,
+      comparableFullListTotalArs: undefined,
+      budgetCompliant: budgetEval.budgetCompliant,
+      budgetDifferenceArs: budgetEval.budgetDifferenceArs,
+    });
+  }
+
+  const enriched = enrichStoresWithComparableTotals(updatedStores);
+  const selection = selectOptimizationWinners({
+    evaluatedStores: enriched,
+    minCoveragePct,
+    budget,
+    hasActiveFilters: false,
+  });
+
+  const sortedStores = [...enriched].sort((a, b) => {
+    if (a.meetsMinCoverage !== b.meetsMinCoverage) {
+      return a.meetsMinCoverage ? -1 : 1;
+    }
+    if (!a.meetsMinCoverage && b.lineCoveragePct !== a.lineCoveragePct) {
+      return b.lineCoveragePct - a.lineCoveragePct;
+    }
+    return compareStoresByPriceFirst(a, b);
+  });
+
+  return {
+    ...prev,
+    evaluatedStores: sortedStores,
+    bestCostOption: selection.bestCostOption,
+    highestCoverageOption: selection.highestCoverageOption,
+    comparisonWarning: selection.comparisonWarning,
+    blockingDiagnostics: selection.blockingDiagnostics,
   };
 }
