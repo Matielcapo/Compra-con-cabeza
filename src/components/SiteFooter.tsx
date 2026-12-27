@@ -23,13 +23,8 @@ export function SiteFooter() {
         </div>
 
         <div className="site-footer-bottom">
-          <span>
-            Precios de referencia en pesos argentinos (ARS) · Sin costo de envío
-            incluido.
-          </span>
-          <span>
-            24 comercios online de Argentina · Actualización diaria automática
-          </span>
+          <span>Precios de referencia en $ARS · Sin envío incluido.</span>
+          <span>Precios de súper en Argentina · Actualizados todos los días</span>
         </div>
       </div>
     </footer>
