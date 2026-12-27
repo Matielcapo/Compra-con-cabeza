@@ -299,29 +299,18 @@ function getLatestObservedMs(store: EvaluatedStoreOption): number {
 }
 
 /**
- * Comparador único y estricto por precio total efectivo:
- * 1) En presupuesto_objetivo: menor distancia al objetivo.
- * 2) Menor precio total efectivo (nunca prioriza un comercio más caro por envío/score).
- * 3) Desempate por carrito directo (vtex_direct > vtex_requires_login > manual).
- * 4) Desempate por frescura más reciente.
+ * Comparador único y estricto por precio total efectivo (siempre de menor a mayor):
+ * 1) Menor precio total efectivo (`totalA - totalB`), sin importar si hay presupuesto configurado
+ *    ni si el envío es `no_informado` o informado.
+ * 2) Desempate por carrito directo (`vtex_direct` > `vtex_requires_login` > manual).
+ * 3) Desempate por frescura más reciente.
  */
 export function compareStoresByPriceFirst(
   a: EvaluatedStoreOption,
-  b: EvaluatedStoreOption,
-  budget?: Pick<BudgetConfig, "mode" | "amountArs">
+  b: EvaluatedStoreOption
 ): number {
   const totalA = getEffectiveStoreTotal(a);
   const totalB = getEffectiveStoreTotal(b);
-
-  if (
-    budget &&
-    budget.mode === "presupuesto_objetivo" &&
-    budget.amountArs !== null
-  ) {
-    const distA = Math.abs(totalA - budget.amountArs);
-    const distB = Math.abs(totalB - budget.amountArs);
-    if (Math.abs(distA - distB) > 0.005) return distA - distB;
-  }
 
   if (Math.abs(totalA - totalB) > 0.005) {
     return totalA - totalB;
@@ -377,7 +366,7 @@ export function selectOptimizationWinners(input: {
     if (b.lineCoveragePct !== a.lineCoveragePct) {
       return b.lineCoveragePct - a.lineCoveragePct;
     }
-    return compareStoresByPriceFirst(a, b, budget);
+    return compareStoresByPriceFirst(a, b);
   });
   const highestCoverageOption =
     sortedByCoverage[0] && sortedByCoverage[0].coveredLinesCount > 0
@@ -397,7 +386,7 @@ export function selectOptimizationWinners(input: {
 
   if (qualifying.length > 0) {
     const sortedQualifying = [...qualifying].sort((a, b) =>
-      compareStoresByPriceFirst(a, b, budget)
+      compareStoresByPriceFirst(a, b)
     );
     bestCostOption = sortedQualifying[0];
 

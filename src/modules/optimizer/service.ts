@@ -1292,7 +1292,7 @@ export async function optimizeShoppingList(
     if (b.lineCoveragePct !== a.lineCoveragePct) {
       return b.lineCoveragePct - a.lineCoveragePct;
     }
-    return compareStoresByPriceFirst(a, b, budget);
+    return compareStoresByPriceFirst(a, b);
   });
 
   // 6. Generar candidatos de sustitución (SOLO para líneas faltantes o solicitadas, sin aplicarlos)

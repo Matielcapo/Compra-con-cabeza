@@ -13,6 +13,7 @@ import {
   selectVolumeTierForQuantity,
   type EvaluatedStoreOption,
 } from "../index";
+import { compareStoresByPriceFirst } from "../pricing";
 import { computeSplitPurchaseSummary } from "../store-replacements";
 
 function makeStoreOption(
@@ -265,6 +266,68 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
     assert.equal(split.totalCost, 28_644.02);
     assert.equal(split.savingsVsSingleArs, 1_800);
     assert.equal(split.savingsVsSinglePct, 6);
+  });
+
+  it("regresión 7 comercios 4/4 ($30.444,02 a $45.450): ordena estrictamente de menor a mayor con budget=$200.000 (objetivo y máximo) y con budget=null", () => {
+    const rawStores = [
+      { id: "disco", name: "Disco", total: 45_450, unknownShip: false },
+      { id: "jumbo", name: "Jumbo", total: 45_350, unknownShip: true },
+      { id: "vea", name: "Vea", total: 44_460, unknownShip: true },
+      { id: "masonline", name: "MasOnline", total: 44_396, unknownShip: true },
+      { id: "cordiez", name: "Cordiez", total: 37_056, unknownShip: true },
+      { id: "toledo", name: "Toledo Digital", total: 32_118, unknownShip: true },
+      { id: "carrefour", name: "Carrefour", total: 30_444.02, unknownShip: true },
+    ];
+
+    const budgets = [
+      { mode: "presupuesto_objetivo" as const, amountArs: 200_000 },
+      { mode: "presupuesto_maximo" as const, amountArs: 200_000 },
+      { mode: "minimizar_gasto" as const, amountArs: null },
+    ];
+
+    const expectedOrder = [
+      "carrefour",
+      "toledo",
+      "cordiez",
+      "masonline",
+      "vea",
+      "jumbo",
+      "disco",
+    ];
+
+    for (const budget of budgets) {
+      const stores = rawStores.map((s) =>
+        makeStoreOption({
+          merchantId: s.id,
+          merchantName: s.name,
+          coveredLinesCount: 4,
+          totalLinesCount: 4,
+          lineCoveragePct: 100,
+          productsSubtotal: s.total,
+          confirmedTotalCost: s.unknownShip ? null : s.total,
+          knownTotalCost: s.total,
+          hasUnknownShippingCost: s.unknownShip,
+          ...evaluateBudgetForStore(budget, s.total, s.total),
+        })
+      );
+
+      const sorted = [...stores].sort((a, b) => compareStoresByPriceFirst(a, b));
+      assert.deepEqual(
+        sorted.map((s) => s.merchantId),
+        expectedOrder,
+        `Orden invertido para budget=${budget.mode}:${budget.amountArs}`
+      );
+
+      const winners = selectOptimizationWinners({
+        evaluatedStores: stores,
+        minCoveragePct: 90,
+        budget,
+        hasActiveFilters: false,
+      });
+
+      assert.equal(winners.bestCostOption?.merchantId, "carrefour");
+      assert.equal(winners.highestCoverageOption?.merchantId, "carrefour");
+    }
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {
