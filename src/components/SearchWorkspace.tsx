@@ -678,6 +678,17 @@ export function SearchWorkspace() {
     setFilters(INITIAL_UI_FILTERS);
   }, []);
 
+  const handleReturnToSectors = useCallback(() => {
+    setQueryInput("");
+    setDebouncedQuery("");
+    setShowSuggestions(false);
+    setBrowseAllMode(false);
+    navigateSectorState(null);
+  }, [navigateSectorState]);
+
+  const isSectorsTabActive = showingSectorGrid || Boolean(activeSector);
+  const isBrowseAllTabActive = !isSectorsTabActive;
+
   return (
     <div className="app-shell">
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -685,7 +696,12 @@ export function SearchWorkspace() {
       </div>
 
       <header className="top-header hero-header">
-        <div className="hero-brand-row">
+        <button
+          type="button"
+          className="hero-brand-row hero-brand-btn"
+          onClick={handleReturnToSectors}
+          aria-label="Volver a sectores"
+        >
           <BrandLogo size={48} className="hero-brand-logo" />
           <div className="hero-copy">
             <h1 className="brand-title">Comprá con Cabeza</h1>
@@ -693,7 +709,7 @@ export function SearchWorkspace() {
               Armá tu lista del súper, compará precios reales en Argentina y descubrí al toque dónde te sale más barato.
             </p>
           </div>
-        </div>
+        </button>
         <ThemeToggle />
       </header>
 
@@ -797,22 +813,17 @@ export function SearchWorkspace() {
             <button
               type="button"
               role="tab"
-              aria-selected={showingSectorGrid}
-              className={`browse-tab-btn ${showingSectorGrid ? "active" : ""}`}
-              onClick={() => {
-                setQueryInput("");
-                setDebouncedQuery("");
-                setBrowseAllMode(false);
-                navigateSectorState(null);
-              }}
+              aria-selected={isSectorsTabActive}
+              className={`browse-tab-btn ${isSectorsTabActive ? "active" : ""}`}
+              onClick={handleReturnToSectors}
             >
               Sectores
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={!showingSectorGrid && !showingSubcategoryGrid}
-              className={`browse-tab-btn ${!showingSectorGrid && !showingSubcategoryGrid ? "active" : ""}`}
+              aria-selected={isBrowseAllTabActive}
+              className={`browse-tab-btn ${isBrowseAllTabActive ? "active" : ""}`}
               onClick={() => {
                 navigateSectorState(null);
                 setBrowseAllMode(true);
@@ -998,17 +1009,19 @@ export function SearchWorkspace() {
                   <div className="sector-breadcrumb-nav">
                     <button
                       type="button"
-                      className="btn-link sector-back-btn"
-                      onClick={() => {
-                        setBrowseAllMode(false);
-                        navigateSectorState(null);
-                      }}
+                      className="sector-back-pill"
+                      onClick={handleReturnToSectors}
                     >
-                      ← Sectores
+                      <span aria-hidden="true">←</span>
+                      <span className="sector-back-label-desktop">
+                        Volver a sectores
+                      </span>
+                      <span className="sector-back-label-mobile">Sectores</span>
                     </button>
-                    <span aria-hidden="true" className="sector-breadcrumb-sep">
-                      ›
-                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="sector-breadcrumb-divider"
+                    />
                     {activeSubcategoryDef || hasSubcategoryStep ? (
                       <button
                         type="button"

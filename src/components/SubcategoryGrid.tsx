@@ -38,14 +38,14 @@ export function SubcategoryGrid({
         <div className="sector-breadcrumb-nav">
           <button
             type="button"
-            className="btn-link sector-back-btn"
+            className="sector-back-pill"
             onClick={onBackToSectors}
           >
-            ← Sectores
+            <span aria-hidden="true">←</span>
+            <span className="sector-back-label-desktop">Volver a sectores</span>
+            <span className="sector-back-label-mobile">Sectores</span>
           </button>
-          <span aria-hidden="true" className="sector-breadcrumb-sep">
-            ›
-          </span>
+          <span aria-hidden="true" className="sector-breadcrumb-divider" />
           <strong className="sector-breadcrumb-current" aria-current="page">
             {sector.label}
           </strong>

@@ -66,6 +66,10 @@ test("WCAG AA baseline: skip link, landmarks, aria-live, focus-visible, sr-only,
   assert.equal(filtersPanel.includes("Incluir sin stock"), false);
   assert.equal(workspace.includes("Solo con stock"), false);
   assert.ok(workspace.includes("quick-filters-bar"));
+  assert.ok(workspace.includes("sector-back-pill"));
+  assert.ok(workspace.includes("Volver a sectores"));
+  assert.ok(workspace.includes("isSectorsTabActive"));
+  assert.ok(subGrid.includes("sector-back-pill"));
   assert.ok(workspace.includes("Sin resultados con estos filtros."));
   assert.equal(workspace.includes("LocationSelector"), false);
   assert.equal(workspace.includes("radiusKm"), false);
