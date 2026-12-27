@@ -283,6 +283,102 @@ function getEffectiveStoreTotal(store: EvaluatedStoreOption): number {
     : (store.confirmedTotalCost ?? store.knownTotalCost);
 }
 
+function getComparableStoreTotal(store: EvaluatedStoreOption): number {
+  if (
+    typeof store.comparableFullListTotalArs === "number" &&
+    Number.isFinite(store.comparableFullListTotalArs)
+  ) {
+    return store.comparableFullListTotalArs;
+  }
+  return getEffectiveStoreTotal(store);
+}
+
+function computeMedian(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Enriquecimiento en memoria (0 ms de DB) para comparar comercios a lista completa:
+ * para cada ítem faltante de un comercio, estima su valor usando la mediana de los
+ * subtotales disponibles de ese mismo `lineId` en los demás comercios.
+ * Si ningún comercio tiene stock de un ítem, queda excluido de todos por igual.
+ */
+export function enrichStoresWithComparableTotals(
+  evaluatedStores: readonly EvaluatedStoreOption[]
+): EvaluatedStoreOption[] {
+  if (evaluatedStores.length === 0) return [];
+
+  const subtotalsByLineId = new Map<string, number[]>();
+  for (const store of evaluatedStores) {
+    for (const line of store.coveredLines) {
+      if (!Number.isFinite(line.lineSubtotal) || line.lineSubtotal <= 0) continue;
+      const arr = subtotalsByLineId.get(line.lineId);
+      if (arr) {
+        arr.push(line.lineSubtotal);
+      } else {
+        subtotalsByLineId.set(line.lineId, [line.lineSubtotal]);
+      }
+    }
+  }
+
+  const medianByLineId = new Map<string, number>();
+  for (const [lineId, vals] of subtotalsByLineId.entries()) {
+    const med = computeMedian(vals);
+    if (med !== null && Number.isFinite(med) && med > 0) {
+      medianByLineId.set(lineId, roundMoney(med));
+    }
+  }
+
+  return evaluatedStores.map((store) => {
+    const totalArs = roundMoney(getEffectiveStoreTotal(store));
+
+    // Si ya vino precalculado explícitamente (ej. en tests unitarios), respetarlo
+    if (
+      typeof store.comparableFullListTotalArs === "number" &&
+      Number.isFinite(store.comparableFullListTotalArs)
+    ) {
+      return {
+        ...store,
+        totalArs: store.totalArs ?? totalArs,
+        missingReferenceEstimateArs:
+          store.missingReferenceEstimateArs ??
+          roundMoney(Math.max(0, store.comparableFullListTotalArs - totalArs)),
+        missingReferenceCount:
+          store.missingReferenceCount ?? store.missingLines.length,
+        comparableFullListTotalArs: roundMoney(store.comparableFullListTotalArs),
+      };
+    }
+
+    let missingReferenceEstimateArs = 0;
+    let missingReferenceCount = 0;
+
+    for (const missing of store.missingLines) {
+      const refSubtotal = medianByLineId.get(missing.lineId);
+      if (refSubtotal !== undefined) {
+        missingReferenceEstimateArs += refSubtotal;
+        missingReferenceCount += 1;
+      }
+    }
+
+    missingReferenceEstimateArs = roundMoney(missingReferenceEstimateArs);
+    const comparableFullListTotalArs = roundMoney(
+      totalArs + missingReferenceEstimateArs
+    );
+
+    return {
+      ...store,
+      totalArs,
+      missingReferenceEstimateArs,
+      missingReferenceCount,
+      comparableFullListTotalArs,
+    };
+  });
+}
+
 function getCartModeRank(store: EvaluatedStoreOption): number {
   if (store.cartMode === "vtex_direct") return 0;
   if (store.cartMode === "vtex_requires_login") return 1;
@@ -299,16 +395,24 @@ function getLatestObservedMs(store: EvaluatedStoreOption): number {
 }
 
 /**
- * Comparador único y estricto por precio total efectivo (siempre de menor a mayor):
- * 1) Menor precio total efectivo (`totalA - totalB`), sin importar si hay presupuesto configurado
- *    ni si el envío es `no_informado` o informado.
- * 2) Desempate por carrito directo (`vtex_direct` > `vtex_requires_login` > manual).
- * 3) Desempate por frescura más reciente.
+ * Comparador único y estricto por precio comparable a lista completa (siempre de menor a mayor):
+ * 1) Menor `comparableFullListTotalArs` (`totalArs + missingReferenceEstimateArs`),
+ *    que coincide al centavo con `totalArs` cuando todos tienen cobertura completa.
+ * 2) Desempate por menor `totalArs` real.
+ * 3) Desempate por carrito directo (`vtex_direct` > `vtex_requires_login` > manual).
+ * 4) Desempate por frescura más reciente.
  */
 export function compareStoresByPriceFirst(
   a: EvaluatedStoreOption,
   b: EvaluatedStoreOption
 ): number {
+  const compA = getComparableStoreTotal(a);
+  const compB = getComparableStoreTotal(b);
+
+  if (Math.abs(compA - compB) > 0.005) {
+    return compA - compB;
+  }
+
   const totalA = getEffectiveStoreTotal(a);
   const totalB = getEffectiveStoreTotal(b);
 
@@ -340,7 +444,8 @@ export function selectOptimizationWinners(input: {
   readonly comparisonWarning: string | null;
   readonly blockingDiagnostics: readonly BlockingDiagnostic[];
 } {
-  const { evaluatedStores, minCoveragePct, budget, hasActiveFilters } = input;
+  const { minCoveragePct, budget, hasActiveFilters } = input;
+  const evaluatedStores = enrichStoresWithComparableTotals(input.evaluatedStores);
 
   if (evaluatedStores.length === 0) {
     return {

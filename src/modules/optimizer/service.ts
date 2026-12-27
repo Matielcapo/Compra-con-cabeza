@@ -43,6 +43,7 @@ import {
 import {
   calculateLineCoveragePct,
   compareStoresByPriceFirst,
+  enrichStoresWithComparableTotals,
   evaluateBudgetForStore,
   evaluateStoreShipping,
   selectOptimizationWinners,
@@ -1279,17 +1280,22 @@ export async function optimizeShoppingList(
     });
   }
 
-  // 5. Seleccionar ganadores (`bestCostOption` y `highestCoverageOption`) y diagnósticos bloqueantes
+  // 5. Enriquecer con total comparable a lista completa (en memoria, 0 ms DB) y seleccionar ganadores
+  const enrichedStores = enrichStoresWithComparableTotals(evaluatedStores);
   const selection = selectOptimizationWinners({
-    evaluatedStores,
+    evaluatedStores: enrichedStores,
     minCoveragePct,
     budget,
     hasActiveFilters,
   });
 
-  // Ordenar lista completa de comercios evaluados: mayor cobertura y luego estrictamente menor precio
-  const sortedStores = [...evaluatedStores].sort((a, b) => {
-    if (b.lineCoveragePct !== a.lineCoveragePct) {
+  // Ordenar lista completa: primero comercios que cumplen cobertura mínima por menor total comparable;
+  // luego comercios por debajo del umbral por mayor cobertura y menor total comparable.
+  const sortedStores = [...enrichedStores].sort((a, b) => {
+    if (a.meetsMinCoverage !== b.meetsMinCoverage) {
+      return a.meetsMinCoverage ? -1 : 1;
+    }
+    if (!a.meetsMinCoverage && b.lineCoveragePct !== a.lineCoveragePct) {
       return b.lineCoveragePct - a.lineCoveragePct;
     }
     return compareStoresByPriceFirst(a, b);

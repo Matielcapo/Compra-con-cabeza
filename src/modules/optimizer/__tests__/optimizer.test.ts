@@ -13,7 +13,10 @@ import {
   selectVolumeTierForQuantity,
   type EvaluatedStoreOption,
 } from "../index";
-import { compareStoresByPriceFirst } from "../pricing";
+import {
+  compareStoresByPriceFirst,
+  enrichStoresWithComparableTotals,
+} from "../pricing";
 import {
   computeAdjustedStoreTotals,
   computeSplitPurchaseSummary,
@@ -540,6 +543,134 @@ describe("Fase 4 — Motor determinístico de optimización, envíos y sustituci
     assert.equal(adjusted.displayTotal, 208_430.23);
     assert.equal(adjusted.budgetDifferenceArs, 8_430.23);
     assert.ok(adjusted.budgetDifferenceArs! > 0);
+  });
+
+  it("comparación justa a lista completa: Comercio A (51/53 $208k + $8k ref = $216k) le gana a Comercio B (48/53 $205k + $25k ref = $230k), y en 4/4 comparable === totalArs", () => {
+    const mkLine = (lineId: string, subtotal: number) => ({
+      lineId,
+      requestedQuery: `Prod ${lineId}`,
+      quantity: 1,
+      listingId: `list-${lineId}`,
+      productId: `p-${lineId}`,
+      matchedTitle: `Prod ${lineId}`,
+      brand: null,
+      matchKind: "exacto" as const,
+      regularUnitPrice: subtotal,
+      appliedUnitPrice: subtotal,
+      lineSubtotal: subtotal,
+      currency: "ARS",
+      comparableUnitPrice: null,
+      appliedVolumeTier: null,
+      availabilityStatus: "disponible" as const,
+      origen: "real" as const,
+      observedAt: "2026-12-27T00:00:00.000Z",
+      sourceName: "Test",
+      verificacion: "verificado" as const,
+    });
+    const mkMiss = (lineId: string) => ({
+      lineId,
+      requestedQuery: `Prod ${lineId}`,
+      quantity: 1,
+      reason: "sin_publicacion" as const,
+      detail: "Sin publicación",
+    });
+
+    // Comercio A: 51/53 ($208.000), le faltan m1 ($3.000 en B) y m2 ($5.000 en B) -> ref = $8.000 -> comparable = $216.000
+    // Comercio B: 48/53 ($205.000), le faltan b1..b5 ($5.000 c/u en A) -> ref = $25.000 -> comparable = $230.000
+    const storeA = makeStoreOption({
+      merchantId: "store-a",
+      merchantName: "Comercio A",
+      coveredLinesCount: 51,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(51, 53),
+      meetsMinCoverage: true,
+      productsSubtotal: 208_000,
+      knownTotalCost: 208_000,
+      confirmedTotalCost: null,
+      hasUnknownShippingCost: true,
+      coveredLines: [
+        mkLine("b1", 5_000),
+        mkLine("b2", 5_000),
+        mkLine("b3", 5_000),
+        mkLine("b4", 5_000),
+        mkLine("b5", 5_000),
+      ],
+      missingLines: [mkMiss("m1"), mkMiss("m2")],
+    });
+
+    const storeB = makeStoreOption({
+      merchantId: "store-b",
+      merchantName: "Comercio B",
+      coveredLinesCount: 48,
+      totalLinesCount: 53,
+      lineCoveragePct: calculateLineCoveragePct(48, 53),
+      meetsMinCoverage: true,
+      productsSubtotal: 205_000,
+      knownTotalCost: 205_000,
+      confirmedTotalCost: null,
+      hasUnknownShippingCost: true,
+      coveredLines: [mkLine("m1", 3_000), mkLine("m2", 5_000)],
+      missingLines: [
+        mkMiss("b1"),
+        mkMiss("b2"),
+        mkMiss("b3"),
+        mkMiss("b4"),
+        mkMiss("b5"),
+      ],
+    });
+
+    const enriched = enrichStoresWithComparableTotals([storeA, storeB]);
+    const eA = enriched.find((s) => s.merchantId === "store-a")!;
+    const eB = enriched.find((s) => s.merchantId === "store-b")!;
+    assert.equal(eA.totalArs, 208_000);
+    assert.equal(eA.missingReferenceEstimateArs, 8_000);
+    assert.equal(eA.comparableFullListTotalArs, 216_000);
+    assert.equal(eB.totalArs, 205_000);
+    assert.equal(eB.missingReferenceEstimateArs, 25_000);
+    assert.equal(eB.comparableFullListTotalArs, 230_000);
+
+    const winners = selectOptimizationWinners({
+      evaluatedStores: [storeB, storeA],
+      minCoveragePct: 80,
+      budget: { mode: "minimizar_gasto", amountArs: null },
+      hasActiveFilters: false,
+    });
+    assert.equal(winners.bestCostOption?.merchantId, "store-a");
+
+    // Caso 4/4 completo: comparableFullListTotalArs === totalArs y orden idéntico
+    const full1 = makeStoreOption({
+      merchantId: "full-cheap",
+      merchantName: "Barato 4/4",
+      coveredLinesCount: 4,
+      totalLinesCount: 4,
+      lineCoveragePct: 100,
+      productsSubtotal: 30_444.02,
+      knownTotalCost: 30_444.02,
+      hasUnknownShippingCost: true,
+      missingLines: [],
+    });
+    const full2 = makeStoreOption({
+      merchantId: "full-exp",
+      merchantName: "Caro 4/4",
+      coveredLinesCount: 4,
+      totalLinesCount: 4,
+      lineCoveragePct: 100,
+      productsSubtotal: 45_450,
+      knownTotalCost: 45_450,
+      hasUnknownShippingCost: false,
+      confirmedTotalCost: 45_450,
+      missingLines: [],
+    });
+    const fullEnriched = enrichStoresWithComparableTotals([full2, full1]);
+    for (const s of fullEnriched) {
+      assert.equal(s.comparableFullListTotalArs, s.totalArs);
+      assert.equal(s.missingReferenceEstimateArs, 0);
+    }
+    const fullSorted = [...fullEnriched].sort(compareStoresByPriceFirst);
+    assert.deepEqual(
+      fullSorted.map((s) => s.merchantId),
+      ["full-cheap", "full-exp"]
+    );
   });
 
   it("aplica los 3 modos de presupuesto y devuelve blockingDiagnostics sin relajar presupuesto_maximo", () => {

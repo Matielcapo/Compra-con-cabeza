@@ -237,6 +237,14 @@ export interface EvaluatedStoreOption {
   readonly confirmedTotalCost: number | null;
   /** Costo conocido comparable (`productsSubtotal + (shippingCostKnown ?? 0) + knownExtraFees`). */
   readonly knownTotalCost: number;
+  /** Total real a pagar en este comercio por sus ítems disponibles. */
+  readonly totalArs?: number;
+  /** Suma estimada (mediana de mercado) de los faltantes que sí tienen stock en otros comercios. */
+  readonly missingReferenceEstimateArs?: number;
+  /** Cantidad de faltantes con precio de referencia de mercado. */
+  readonly missingReferenceCount?: number;
+  /** Total comparable a lista completa (`totalArs + missingReferenceEstimateArs`). */
+  readonly comparableFullListTotalArs?: number;
   readonly hasUnknownShippingCost: boolean;
   readonly hasUnknownAvailability: boolean;
   readonly comparisonWarning: string | null;

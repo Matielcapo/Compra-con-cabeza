@@ -180,6 +180,7 @@ export function OptimizationPanel({
   const [availableExpanded, setAvailableExpanded] = useState(false);
   const [missingExpanded, setMissingExpanded] = useState(false);
   const [removingLineId, setRemovingLineId] = useState<string | null>(null);
+  const [suggestingAll, setSuggestingAll] = useState(false);
 
   useEffect(() => {
     if (!loading) {
@@ -347,6 +348,83 @@ export function OptimizationPanel({
           otherMerchants: [],
         },
       }));
+    }
+  };
+
+  const handleSuggestAllEquivalents = async (
+    merchantId: string,
+    missingLines: readonly MissingLineEvaluation[]
+  ) => {
+    const toFetch = missingLines.filter((m) => {
+      const entry = altsCache[`${merchantId}::${m.lineId}`];
+      return !entry?.loaded && !entry?.loading;
+    });
+    if (toFetch.length === 0) return;
+
+    setSuggestingAll(true);
+    setAltsCache((prev) => {
+      const next = { ...prev };
+      for (const m of toFetch) {
+        next[`${merchantId}::${m.lineId}`] = {
+          loading: true,
+          error: null,
+          loaded: false,
+          alternatives: [],
+          otherMerchants: [],
+        };
+      }
+      return next;
+    });
+
+    try {
+      const res = await fetch("/api/optimize/alternatives", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantId,
+          items: toFetch.map((line) => ({
+            lineId: line.lineId,
+            productId: line.productId ?? null,
+            query: line.requestedQuery,
+            brand: line.preferredBrand ?? null,
+            quantity: line.quantity,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error("No pudimos consultar equivalentes.");
+      }
+      const data = (await res.json()) as MissingLineAlternativesResponse;
+      setAltsCache((prev) => {
+        const next = { ...prev };
+        for (const m of toFetch) {
+          const entry = data.byLineId[m.lineId];
+          next[`${merchantId}::${m.lineId}`] = {
+            loading: false,
+            error: null,
+            loaded: true,
+            alternatives: entry?.alternatives ?? [],
+            otherMerchants: entry?.otherMerchants ?? [],
+          };
+        }
+        return next;
+      });
+    } catch {
+      setAltsCache((prev) => {
+        const next = { ...prev };
+        for (const m of toFetch) {
+          next[`${merchantId}::${m.lineId}`] = {
+            loading: false,
+            error: "No pudimos cargar equivalentes. Intentá de nuevo.",
+            loaded: false,
+            alternatives: [],
+            otherMerchants: [],
+          };
+        }
+        return next;
+      });
+    } finally {
+      setSuggestingAll(false);
     }
   };
 
@@ -654,7 +732,12 @@ export function OptimizationPanel({
               storeEntries.map((e) => ({
                 item: e,
                 covPct: e.covPct,
-                displayTotal: e.stAdjusted.displayTotal,
+                displayTotal:
+                  e.stAdjusted.replacementsCount === 0 &&
+                  typeof e.st.comparableFullListTotalArs === "number" &&
+                  Number.isFinite(e.st.comparableFullListTotalArs)
+                    ? e.st.comparableFullListTotalArs
+                    : e.stAdjusted.displayTotal,
                 meetsCoverage: e.meetsCoverage,
               })),
               4,
@@ -717,6 +800,19 @@ export function OptimizationPanel({
                   <div className="opt-store-tab-price">
                     {formatArs(stAdjusted.displayTotal, "ARS")}
                   </div>
+                  {stAdjusted.missingCount > 0 &&
+                    stAdjusted.replacementsCount === 0 &&
+                    typeof st.missingReferenceEstimateArs === "number" &&
+                    st.missingReferenceEstimateArs > 0 &&
+                    typeof st.comparableFullListTotalArs === "number" && (
+                      <div
+                        className="opt-store-tab-comparable"
+                        title={`Incluye precio promedio de los ${st.missingReferenceCount ?? stAdjusted.missingCount} faltantes en otros comercios para comparar parejo`}
+                      >
+                        ~{formatArs(st.comparableFullListTotalArs, "ARS")} est.
+                        lista completa
+                      </div>
+                    )}
 
                   <div className="opt-store-tab-cart-row">
                     {cartMode === "vtex_direct" ? (
@@ -1163,18 +1259,35 @@ export function OptimizationPanel({
                         No disponibles en {formatStoreName(selectedStore.merchantName)} (
                         {adjusted.activeMissingLines.length})
                       </h4>
-                      {adjusted.activeMissingLines.length > 6 && (
+                      <div className="opt-missing-head-actions">
                         <button
                           type="button"
-                          className="btn-link"
-                          aria-expanded={missingExpanded}
-                          onClick={() => setMissingExpanded((prev) => !prev)}
+                          className="btn btn-sm opt-suggest-all-btn"
+                          disabled={suggestingAll || loading}
+                          onClick={() =>
+                            void handleSuggestAllEquivalents(
+                              selectedStore.merchantId,
+                              adjusted.activeMissingLines
+                            )
+                          }
                         >
-                          {missingExpanded
-                            ? "Mostrar menos"
-                            : `Ver los ${adjusted.activeMissingLines.length}`}
+                          {suggestingAll
+                            ? "Buscando equivalentes..."
+                            : "Sugerir equivalentes"}
                         </button>
-                      )}
+                        {adjusted.activeMissingLines.length > 6 && (
+                          <button
+                            type="button"
+                            className="btn-link"
+                            aria-expanded={missingExpanded}
+                            onClick={() => setMissingExpanded((prev) => !prev)}
+                          >
+                            {missingExpanded
+                              ? "Mostrar menos"
+                              : `Ver los ${adjusted.activeMissingLines.length}`}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="opt-missing-list-compact">
@@ -1274,6 +1387,42 @@ export function OptimizationPanel({
                                 )}
                               </div>
                             </div>
+
+                            {/* Pre-sugerencia en 1 clic cuando se consultaron equivalentes en bloque */}
+                            {activeAction !== "alts" &&
+                              cacheEntry?.loaded &&
+                              cacheEntry.alternatives.length > 0 && (
+                                <div className="opt-quick-suggestion-strip">
+                                  <span className="opt-quick-suggestion-text">
+                                    Sugerido:{" "}
+                                    <strong>
+                                      {formatProductTitle(
+                                        cacheEntry.alternatives[0].title
+                                      )}
+                                    </strong>{" "}
+                                    (
+                                    {formatArs(
+                                      cacheEntry.alternatives[0].unitPrice *
+                                        m.quantity,
+                                      cacheEntry.alternatives[0].currency
+                                    )}
+                                    )
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-primary"
+                                    onClick={() =>
+                                      handleApplyReplacement(
+                                        selectedStore.merchantId,
+                                        m.lineId,
+                                        cacheEntry.alternatives[0]
+                                      )
+                                    }
+                                  >
+                                    Usar
+                                  </button>
+                                </div>
+                              )}
 
                             {/* Panel inline: Buscar reemplazo */}
                             {activeAction === "alts" && (

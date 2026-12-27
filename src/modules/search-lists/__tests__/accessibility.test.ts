@@ -210,6 +210,8 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.ok(optPanel.includes("comercios con menor cobertura"));
   assert.ok(optPanel.includes("Mayor cobertura"));
   assert.ok(optPanel.includes("Quitando..."));
+  assert.ok(optPanel.includes("Sugerir equivalentes"));
+  assert.ok(optPanel.includes("est.\n                        lista completa") || optPanel.includes("lista completa"));
   assert.ok(workspace.includes("itemsOverride: updated.items"));
 });
 

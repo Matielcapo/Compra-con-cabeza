@@ -3752,3 +3752,51 @@ summary:focus-visible,
     border-top: 1px solid var(--border);
   }
 }
+
+.opt-store-tab-comparable {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  margin-top: -0.1rem;
+}
+
+.opt-missing-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.opt-suggest-all-btn {
+  background: #ffffff;
+  border-color: #fcd34d;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.opt-suggest-all-btn:hover:not(:disabled) {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.opt-quick-suggestion-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  font-size: 0.78rem;
+}
+
+.opt-quick-suggestion-text {
+  min-width: 0;
+  color: #166534;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
