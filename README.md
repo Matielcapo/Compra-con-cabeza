@@ -8,7 +8,7 @@
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle-ORM-C5F74F?style=flat-square&logo=drizzle&logoColor=black)](https://orm.drizzle.team/)
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](https://vercel.com/)
 
-👉 **Demo en vivo:** [comparador-precios-ar-seven.vercel.app](https://comparador-precios-ar-seven.vercel.app)
+👉 **Demo en vivo:** [compra-con-cabeza.vercel.app](https://compra-con-cabeza.vercel.app)
 
 ---
 

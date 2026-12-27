@@ -92,7 +92,7 @@ export interface ParsedSitemap {
 }
 
 const DEFAULT_USER_AGENT =
-  "ComparadorPreciosAR/1.0 (+https://comparador-precios-ar-seven.vercel.app)";
+  "CompraConCabeza/1.0 (+https://compra-con-cabeza.vercel.app)";
 const DEFAULT_MAX_URLS_PER_RUN = 50;
 const HARD_MAX_URLS_PER_RUN = 650;
 const DEFAULT_MAX_SUB_SITEMAPS = 6;

@@ -4,7 +4,7 @@ import { CATALOG_SECTORS } from "@/modules/catalog/sectors";
 
 const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL ??
-  "https://comparador-precios-ar-seven.vercel.app"
+  "https://compra-con-cabeza.vercel.app"
 ).replace(/\/+$/, "");
 
 export default function sitemap(): MetadataRoute.Sitemap {

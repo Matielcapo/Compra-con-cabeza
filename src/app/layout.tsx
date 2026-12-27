@@ -7,7 +7,7 @@ import "./globals.css";
 
 const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-  "https://comparador-precios-ar-seven.vercel.app"
+  "https://compra-con-cabeza.vercel.app"
 ).replace(/\/+$/, "");
 
 const SITE_TITLE =
