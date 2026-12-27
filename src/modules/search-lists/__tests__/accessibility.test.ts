@@ -209,6 +209,8 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.ok(optPanel.includes("Buscar reemplazo"));
   assert.ok(optPanel.includes("comercios con menor cobertura"));
   assert.ok(optPanel.includes("Mayor cobertura"));
+  assert.ok(optPanel.includes("Quitando..."));
+  assert.ok(workspace.includes("itemsOverride: updated.items"));
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {

@@ -179,6 +179,13 @@ export function OptimizationPanel({
   const [showLowCoverageStores, setShowLowCoverageStores] = useState(false);
   const [availableExpanded, setAvailableExpanded] = useState(false);
   const [missingExpanded, setMissingExpanded] = useState(false);
+  const [removingLineId, setRemovingLineId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loading) {
+      setRemovingLineId(null);
+    }
+  }, [loading, result]);
 
   // Reemplazos elegidos por el usuario por comercio: merchantId -> lineId -> alternativa elegida
   const [replacementsByStore, setReplacementsByStore] = useState<
@@ -1254,11 +1261,15 @@ export function OptimizationPanel({
                                     type="button"
                                     className="btn-link opt-missing-remove-btn"
                                     title="Quitar de Mi lista"
-                                    onClick={() =>
-                                      onRemoveLineFromList(m.lineId)
-                                    }
+                                    disabled={loading || removingLineId === m.lineId}
+                                    onClick={() => {
+                                      setRemovingLineId(m.lineId);
+                                      onRemoveLineFromList(m.lineId);
+                                    }}
                                   >
-                                    Quitar
+                                    {removingLineId === m.lineId
+                                      ? "Quitando..."
+                                      : "Quitar"}
                                   </button>
                                 )}
                               </div>

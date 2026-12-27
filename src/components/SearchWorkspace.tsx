@@ -508,8 +508,10 @@ export function SearchWorkspace() {
       readonly deliveryMode?: DeliveryModality;
       readonly minCoveragePct?: number;
       readonly approvedSubstitutions?: readonly ApprovedSubstitution[];
+      readonly itemsOverride?: ShoppingList["items"];
     }) => {
-      if (!activeList || activeList.items.length === 0) return;
+      const itemsToOptimize = overrides?.itemsOverride ?? activeList?.items ?? [];
+      if (!activeList || itemsToOptimize.length === 0) return;
 
       optControllerRef.current?.abort();
       const controller = new AbortController();
@@ -530,7 +532,7 @@ export function SearchWorkspace() {
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
-            items: activeList.items.map((item) => ({
+            items: itemsToOptimize.map((item) => ({
               lineId: item.id,
               query: item.query,
               quantity: item.quantity,
@@ -870,10 +872,21 @@ export function SearchWorkspace() {
               onRemoveLineFromList={(lineId) => {
                 const nextLists = removeListItem(lists, activeList.id, lineId);
                 commitLists(nextLists);
+                const nextSubs = approvedSubstitutions.filter(
+                  (s) => s.lineId !== lineId
+                );
+                if (nextSubs.length !== approvedSubstitutions.length) {
+                  setApprovedSubstitutions(nextSubs);
+                }
                 const updated = nextLists.find((l) => l.id === activeList.id);
                 if (!updated || updated.items.length === 0) {
                   setOptOpen(false);
+                  return;
                 }
+                void runOptimize({
+                  itemsOverride: updated.items,
+                  approvedSubstitutions: nextSubs,
+                });
               }}
               onClose={() => setOptOpen(false)}
             />
