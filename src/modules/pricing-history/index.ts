@@ -45,3 +45,19 @@ export {
   type PreviousPricePoint,
   type QualityDbExecutor,
 } from "./quality-outliers";
+
+export {
+  computeInflation30dSnapshot,
+  DEFAULT_METHODOLOGY_NOTE,
+  normalizePriceForComparison,
+  resolveBaselinePrice,
+  type ComputeInflation30dInput,
+  type Inflation30dSnapshot,
+  type InflationListingInput,
+  type InflationMerchantBreakdown,
+  type InflationMerchantMeta,
+  type InflationSectorBreakdown,
+  type InflationSnapshotStatus,
+  type PriceObservation,
+  type ResolvedBaselinePrice,
+} from "./inflation-30d";

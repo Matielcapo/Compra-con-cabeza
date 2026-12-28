@@ -19,6 +19,7 @@
     "phase5:verify": "tsx src/modules/optimizer/verify-phase5.ts",
     "pricing:mark-stale": "tsx src/modules/pricing-history/mark-stale-cli.ts",
     "quality:flag-outliers": "tsx src/modules/pricing-history/flag-outliers-cli.ts",
+    "analytics:inflation-30d": "tsx src/scripts/compute-inflation-30d.ts",
     "sources:list": "tsx src/modules/ingestion/cli.ts list",
     "sources:register": "tsx src/modules/ingestion/cli.ts register",
     "ingestion:run-source": "tsx src/modules/ingestion/cli.ts run",

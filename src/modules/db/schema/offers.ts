@@ -2,6 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -257,6 +258,77 @@ export const shippingOptions = pgTable(
     check(
       "chk_shipping_options_min_order_non_negative",
       sql`${table.minOrderAmount} IS NULL OR ${table.minOrderAmount} >= 0`
+    ),
+  ]
+);
+
+/**
+ * Snapshots diarios reproducibles del índice propio de inflación de góndola a 30 días.
+ * No es IPC oficial; excluye envíos y promociones bancarias.
+ */
+export const inflationSnapshots30d = pgTable(
+  "inflation_snapshots_30d",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    snapshotDate: date("snapshot_date").notNull(),
+    status: text("status").notNull(),
+    windowDays: integer("window_days").notNull().default(30),
+    toleranceHours: integer("tolerance_hours").notNull().default(48),
+    sampleDays: integer("sample_days").notNull().default(0),
+    historyMinAt: timestamp("history_min_at", { withTimezone: true }),
+    historyMaxAt: timestamp("history_max_at", { withTimezone: true }),
+    merchantsCount: integer("merchants_count").notNull().default(0),
+    productsMatched: integer("products_matched").notNull().default(0),
+    productsEligible: integer("products_eligible").notNull().default(0),
+    coveragePct: numeric("coverage_pct", { precision: 6, scale: 2 })
+      .notNull()
+      .default("0"),
+    medianVariationPct: numeric("median_variation_pct", {
+      precision: 8,
+      scale: 2,
+    }),
+    weightedVariationPct: numeric("weighted_variation_pct", {
+      precision: 8,
+      scale: 2,
+    }),
+    outliersExcluded: integer("outliers_excluded").notNull().default(0),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    generatedAt: timestamp("generated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("uq_inflation_snapshots_30d_snapshot_date").on(
+      table.snapshotDate
+    ),
+    index("idx_inflation_snapshots_30d_status_date").on(
+      table.status,
+      table.snapshotDate
+    ),
+    check(
+      "chk_inflation_snapshots_30d_status",
+      sql`${table.status} IN ('ok', 'insufficient_history')`
+    ),
+    check(
+      "chk_inflation_snapshots_30d_window_positive",
+      sql`${table.windowDays} >= 1`
+    ),
+    check(
+      "chk_inflation_snapshots_30d_tolerance_non_negative",
+      sql`${table.toleranceHours} >= 0`
+    ),
+    check(
+      "chk_inflation_snapshots_30d_coverage_range",
+      sql`${table.coveragePct} >= 0 AND ${table.coveragePct} <= 100`
     ),
   ]
 );

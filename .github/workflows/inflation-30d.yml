@@ -1,0 +1,56 @@
+name: Inflación de góndola 30d (Supermercados)
+
+on:
+  schedule:
+    # 09:00 UTC = 06:00 ART (tras el refresco diario VTEX de 07:00 UTC)
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simular sin persistir el snapshot en la base de datos"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+concurrency:
+  group: inflation-snapshot-30d
+  cancel-in-progress: false
+
+jobs:
+  compute:
+    name: Calcular snapshot 30d
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Calcular snapshot de inflación a 30 días
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm run analytics:inflation-30d -- --dry-run --out=artifacts/inflation-30d.json
+          else
+            npm run analytics:inflation-30d -- --out=artifacts/inflation-30d.json
+          fi
+
+      - name: Subir reporte JSON como artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: inflation-30d-${{ github.run_number }}
+          path: artifacts/inflation-30d.json
+          retention-days: 30
+          if-no-files-found: error
