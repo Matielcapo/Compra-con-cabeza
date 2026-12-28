@@ -531,8 +531,8 @@ export function ListsAndBudgetPanel({
                       </ul>
                     </div>
 
-                    <div className="list-height-toggle-row">
-                      {activeList.items.length >= 6 ? (
+                    <div className="list-secondary-actions" role="group" aria-label="Acciones de la lista">
+                      {activeList.items.length >= 6 && (
                         <button
                           type="button"
                           className="btn-link list-height-toggle-btn"
@@ -546,8 +546,6 @@ export function ListsAndBudgetPanel({
                             ? "Ver más alta"
                             : "Vista compacta"}
                         </button>
-                      ) : (
-                        <span />
                       )}
                       <button
                         type="button"

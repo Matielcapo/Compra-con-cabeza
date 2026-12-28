@@ -88,6 +88,7 @@ const ESTABLISHMENT_LABELS: Readonly<Record<string, string>> = {
   dietetica: "Dietética",
   vinoteca: "Vinoteca",
   farmacia: "Farmacia",
+  perfumeria: "Perfumería",
   panaderia: "Panadería",
   petshop: "Pet shop",
 };
@@ -187,7 +188,27 @@ export function formatProductTitle(title: string): string {
   if (!cleaned) return "";
 
   if (!isPredominantlyUppercase(cleaned)) {
-    return cleaned;
+    // Suaviza palabras sueltas en MAYÚSCULAS largas dentro de títulos mixtos (ej. "Yogur DESCREMADO Vainilla"),
+    // preservando siglas conocidas y la marca/token inicial (ej. "GALLO arroz ...").
+    return cleaned
+      .split(" ")
+      .map((word, idx) => {
+        if (idx === 0) return word;
+        const bare = word.replace(/^[("'“‘]+|[)"'”’.,;:!?]+$/g, "");
+        if (
+          bare.length >= 5 &&
+          /^[A-ZÁÉÍÓÚÜÑ]+$/.test(bare) &&
+          !PRESERVED_ACRONYMS.has(bare)
+        ) {
+          const lower = bare.toLowerCase();
+          const replacement = LOWERCASE_WORDS.has(lower)
+            ? lower
+            : capitalizeWord(bare);
+          return word.replace(bare, replacement);
+        }
+        return word;
+      })
+      .join(" ");
   }
 
   // Separar formatos pegados frecuentes en listados mayoristas (ej. PQX500G, X12U, ROLX50ML)

@@ -14,7 +14,7 @@ const getCachedRealSearchFacets = unstable_cache(
       origen: "real",
       onlyOnlineInStock: true,
     }),
-  ["catalog-facets-real-v1"],
+  ["catalog-facets-real-v2"],
   { revalidate: 1800, tags: ["catalog-facets"] }
 );
 

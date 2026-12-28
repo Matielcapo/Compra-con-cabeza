@@ -26,21 +26,13 @@ export function SectorGrid({
   const bySlug = new Map<CatalogSectorSlug, CatalogSectorSummary>(
     (data?.sectors ?? []).map((s) => [s.slug, s])
   );
-  const activeCount = data?.activeSectorsCount ?? CATALOG_SECTORS.length;
-  const totalCatalogCount =
-    data?.totalOnlineProducts ??
-    (data?.sectors ?? []).reduce((acc, s) => acc + s.productCount, 0);
 
   return (
     <section className="sector-section" aria-label="Sectores de productos">
       <div className="sector-section-head">
         <div>
           <h2 className="sector-section-title">Sectores</h2>
-          <p className="sector-section-sub">
-            {countsLoaded
-              ? `Seleccioná una categoría · ${activeCount} de ${CATALOG_SECTORS.length} con stock disponible`
-              : "Seleccioná una categoría para comparar precios"}
-          </p>
+          <p className="sector-section-sub">Seleccioná una categoría</p>
         </div>
       </div>
 
@@ -49,9 +41,6 @@ export function SectorGrid({
           const live = bySlug.get(def.slug);
           const disabled =
             countsLoaded && (!live || !live.enabled || live.productCount === 0);
-          const countText = live
-            ? `${live.productCount.toLocaleString("es-AR")} prod.`
-            : "0 prod.";
 
           if (disabled) {
             return (
@@ -74,7 +63,6 @@ export function SectorGrid({
                     loading="lazy"
                   />
                 </div>
-                <span className="sector-card-count">{countText}</span>
               </div>
             );
           }
@@ -100,14 +88,6 @@ export function SectorGrid({
                   loading="lazy"
                 />
               </div>
-              {countsLoaded ? (
-                <span className="sector-card-count">{countText}</span>
-              ) : (
-                <span
-                  className="sector-count-placeholder"
-                  aria-hidden="true"
-                />
-              )}
             </button>
           );
         })}
@@ -131,13 +111,6 @@ export function SectorGrid({
               loading="lazy"
             />
           </div>
-          {countsLoaded ? (
-            <span className="sector-card-count">
-              {totalCatalogCount.toLocaleString("es-AR")} prod.
-            </span>
-          ) : (
-            <span className="sector-count-placeholder" aria-hidden="true" />
-          )}
         </button>
       </div>
     </section>

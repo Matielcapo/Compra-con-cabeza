@@ -127,6 +127,26 @@ function mergeOtherMerchants(
   return [...byMerchant.values()].sort((a, b) => a.unitPrice - b.unitPrice);
 }
 
+function getObservedAgeDays(isoString: string | null | undefined): number | null {
+  if (!isoString) return null;
+  const ts = new Date(isoString).getTime();
+  if (Number.isNaN(ts)) return null;
+  return Math.floor(Math.max(0, Date.now() - ts) / (1000 * 60 * 60 * 24));
+}
+
+function getLatestObservedAtForStore(store: EvaluatedStoreOption): string | null {
+  let latest: string | null = null;
+  let latestTs = -1;
+  for (const line of store.coveredLines) {
+    const ts = new Date(line.observedAt).getTime();
+    if (!Number.isNaN(ts) && ts > latestTs) {
+      latestTs = ts;
+      latest = line.observedAt;
+    }
+  }
+  return latest;
+}
+
 function ProductThumb({
   imageUrl,
   alt,
@@ -176,6 +196,7 @@ export function OptimizationPanel({
     defaultMerchantId
   );
   const [copied, setCopied] = useState(false);
+  const [showAllPrimaryStores, setShowAllPrimaryStores] = useState(false);
   const [showLowCoverageStores, setShowLowCoverageStores] = useState(false);
   const [availableExpanded, setAvailableExpanded] = useState(false);
   const [missingExpanded, setMissingExpanded] = useState(false);
@@ -609,6 +630,14 @@ export function OptimizationPanel({
       )
     : null;
 
+  const selectedStockAgeDays = getObservedAgeDays(
+    selectedLatestObservedLine?.observedAt
+  );
+  const selectedStockIsOld =
+    selectedStockAgeDays !== null && selectedStockAgeDays >= 3;
+  const selectedStockIsVeryOld =
+    selectedStockAgeDays !== null && selectedStockAgeDays >= 7;
+
   return (
     <section
       className="card opt-panel"
@@ -750,6 +779,27 @@ export function OptimizationPanel({
             const collapsedEntries = partitioned.collapsed.map((p) => p.item);
             const singleEligibleOnly = eligibleEntries.length === 1;
 
+            const PRIMARY_COMPACT_LIMIT = 5;
+            const hasMorePrimary = visiblePrimaryEntries.length > PRIMARY_COMPACT_LIMIT;
+            const displayedPrimaryEntries =
+              showAllPrimaryStores || !hasMorePrimary
+                ? visiblePrimaryEntries
+                : (() => {
+                    const top = visiblePrimaryEntries.slice(0, PRIMARY_COMPACT_LIMIT);
+                    const selectedInTop = top.some(
+                      (e) => e.st.merchantId === selectedStore.merchantId
+                    );
+                    if (!selectedInTop) {
+                      const selEntry = visiblePrimaryEntries.find(
+                        (e) => e.st.merchantId === selectedStore.merchantId
+                      );
+                      if (selEntry) {
+                        return [...top.slice(0, PRIMARY_COMPACT_LIMIT - 1), selEntry];
+                      }
+                    }
+                    return top;
+                  })();
+
             const renderStoreTabCard = (
               entry: (typeof storeEntries)[number],
               isSecondary: boolean
@@ -770,6 +820,10 @@ export function OptimizationPanel({
                       (bestSingleStore?.coveredLinesCount ?? 0)));
               const cartCfg = getVtexCartHostConfig(st.merchantUrl);
               const cartMode = st.cartMode ?? cartCfg?.mode ?? null;
+              const storeAgeDays = getObservedAgeDays(
+                getLatestObservedAtForStore(st)
+              );
+              const storeStockOld = storeAgeDays !== null && storeAgeDays >= 3;
 
               return (
                 <button
@@ -777,6 +831,7 @@ export function OptimizationPanel({
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
+                  data-selected={isSelected ? "true" : "false"}
                   className={`opt-store-tab ${isSelected ? "opt-store-tab-active" : ""} ${
                     isSecondary && !isSelected ? "opt-store-tab-low-cov" : ""
                   }`}
@@ -786,15 +841,20 @@ export function OptimizationPanel({
                   }}
                 >
                   <div className="opt-store-tab-top">
-                    <span className="opt-store-tab-name">
+                    <span className="opt-store-tab-name" title={formatStoreName(st.merchantName)}>
                       {formatStoreName(st.merchantName)}
                     </span>
-                    {isBestPrice && (
-                      <span className="badge badge-ok">Más barato</span>
-                    )}
-                    {isHighestCoverageBadge && (
-                      <span className="badge badge-info">Mayor cobertura</span>
-                    )}
+                    <div className="opt-store-tab-badges">
+                      {isSelected && (
+                        <span className="opt-selected-badge">✓ Seleccionado</span>
+                      )}
+                      {isBestPrice && (
+                        <span className="badge badge-ok">Más barato</span>
+                      )}
+                      {isHighestCoverageBadge && (
+                        <span className="badge badge-info">Mayor cobertura</span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="opt-store-tab-price">
@@ -850,6 +910,14 @@ export function OptimizationPanel({
                         title="Compra manual abriendo cada producto"
                       >
                         Compra manual
+                      </span>
+                    )}
+                    {storeStockOld && (
+                      <span
+                        className="opt-tab-age-warn"
+                        title={`Stock verificado hace ${storeAgeDays} días; conviene confirmarlo antes de comprar`}
+                      >
+                        Hace {storeAgeDays}d
                       </span>
                     )}
                   </div>
@@ -983,9 +1051,28 @@ export function OptimizationPanel({
 
               {/* PASO 1: Elegí el supermercado */}
               <div className="opt-step-block">
-                <div className="opt-step-heading">
-                  <span className="opt-step-pill">Paso 1</span>
-                  <h3 className="opt-step-title">Elegí el supermercado</h3>
+                <div className="opt-step-heading-row">
+                  <div className="opt-step-heading">
+                    <span className="opt-step-pill">Paso 1</span>
+                    <h3 className="opt-step-title">Elegí el supermercado</h3>
+                  </div>
+
+                  <div className="opt-cart-legend" aria-label="Tipos de carga de compra">
+                    <span
+                      className="opt-cart-legend-item"
+                      title="Carga todos los productos disponibles al carrito del súper en 1 clic."
+                    >
+                      <span className="opt-cart-legend-dot opt-cart-legend-dot-direct" aria-hidden="true" />
+                      <strong>Carrito directo:</strong> 1 clic
+                    </span>
+                    <span
+                      className="opt-cart-legend-item"
+                      title="Abrís cada producto manualmente en la tienda online."
+                    >
+                      <span className="opt-cart-legend-dot opt-cart-legend-dot-manual" aria-hidden="true" />
+                      <strong>Compra manual:</strong> por producto
+                    </span>
+                  </div>
                 </div>
 
                 <div
@@ -993,13 +1080,26 @@ export function OptimizationPanel({
                   role="tablist"
                   aria-label="Supermercados recomendados"
                 >
-                  {visiblePrimaryEntries.map((entry) =>
+                  {displayedPrimaryEntries.map((entry) =>
                     renderStoreTabCard(entry, false)
                   )}
                 </div>
 
-                {collapsedEntries.length > 0 && (
-                  <div className="opt-low-cov-accordion">
+                <div className="opt-step1-toggles">
+                  {hasMorePrimary && (
+                    <button
+                      type="button"
+                      className="btn btn-sm opt-low-cov-toggle"
+                      aria-expanded={showAllPrimaryStores}
+                      onClick={() => setShowAllPrimaryStores((prev) => !prev)}
+                    >
+                      {showAllPrimaryStores
+                        ? "Mostrar menos"
+                        : `Ver los ${visiblePrimaryEntries.length} comercios`}
+                    </button>
+                  )}
+
+                  {collapsedEntries.length > 0 && (
                     <button
                       type="button"
                       className="btn btn-sm opt-low-cov-toggle"
@@ -1014,17 +1114,17 @@ export function OptimizationPanel({
                               : "comercios con menor cobertura"
                           }`}
                     </button>
+                  )}
+                </div>
 
-                    {showLowCoverageStores && (
-                      <div
-                        className="opt-store-tabs opt-store-tabs-secondary"
-                        role="tablist"
-                        aria-label="Supermercados con menor cobertura"
-                      >
-                        {collapsedEntries.map((entry) =>
-                          renderStoreTabCard(entry, true)
-                        )}
-                      </div>
+                {collapsedEntries.length > 0 && showLowCoverageStores && (
+                  <div
+                    className="opt-store-tabs opt-store-tabs-secondary"
+                    role="tablist"
+                    aria-label="Supermercados con menor cobertura"
+                  >
+                    {collapsedEntries.map((entry) =>
+                      renderStoreTabCard(entry, true)
                     )}
                   </div>
                 )}
@@ -1136,15 +1236,28 @@ export function OptimizationPanel({
 
                     {selectedStockFreshness && (
                       <p
-                        className="muted-note"
-                        style={{ margin: "0.35rem 0 0", fontSize: "0.78rem" }}
+                        className={
+                          selectedStockIsOld
+                            ? `opt-freshness-warn ${
+                                selectedStockIsVeryOld
+                                  ? "opt-freshness-stale"
+                                  : ""
+                              }`
+                            : "muted-note"
+                        }
+                        style={
+                          selectedStockIsOld
+                            ? undefined
+                            : { margin: "0.35rem 0 0", fontSize: "0.78rem" }
+                        }
                         title={selectedStockFreshness.fullDateTitle}
                       >
-                        {selectedStockFreshness.isStale && (
-                          <span className="stale-dot" />
+                        {(selectedStockIsOld || selectedStockFreshness.isStale) && (
+                          <span className="stale-dot" aria-hidden="true" />
                         )}
                         Stock verificado:{" "}
                         <strong>{selectedStockFreshness.ageOnly}</strong>
+                        {selectedStockIsOld && " · conviene confirmar"}
                       </p>
                     )}
                   </div>
@@ -1324,7 +1437,10 @@ export function OptimizationPanel({
                                   />
                                 )}
                                 <div style={{ minWidth: 0 }}>
-                                  <div className="opt-missing-row-title">
+                                  <div
+                                    className="opt-missing-row-title"
+                                    title={formatProductTitle(m.requestedQuery)}
+                                  >
                                     {formatProductTitle(m.requestedQuery)}
                                     {m.quantity > 1 && (
                                       <span className="muted-note">
@@ -1478,7 +1594,10 @@ export function OptimizationPanel({
                                                 alt={formatProductTitle(alt.title)}
                                               />
                                               <div style={{ minWidth: 0 }}>
-                                                <div className="opt-alt-title">
+                                                <div
+                                                  className="opt-alt-title"
+                                                  title={formatProductTitle(alt.title)}
+                                                >
                                                   {formatProductTitle(alt.title)}
                                                 </div>
                                                 <div className="opt-alt-meta">
@@ -1584,7 +1703,10 @@ export function OptimizationPanel({
                               alt={formatProductTitle(rep.alternative.title)}
                             />
                             <div style={{ minWidth: 0 }}>
-                              <div className="opt-line-title">
+                              <div
+                                className="opt-line-title"
+                                title={formatProductTitle(rep.alternative.title)}
+                              >
                                 {formatProductTitle(rep.alternative.title)}{" "}
                                 <span className="muted-note">
                                   × {rep.quantity}
@@ -1683,7 +1805,10 @@ export function OptimizationPanel({
                               alt={formatProductTitle(line.matchedTitle)}
                             />
                             <div style={{ minWidth: 0 }}>
-                              <div className="opt-line-title">
+                              <div
+                                className="opt-line-title"
+                                title={formatProductTitle(line.matchedTitle)}
+                              >
                                 {formatProductTitle(line.matchedTitle)}{" "}
                                 <span className="muted-note">
                                   × {line.quantity}

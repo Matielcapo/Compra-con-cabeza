@@ -208,6 +208,8 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   );
   assert.ok(sectorGrid.includes("CATALOG_SECTORS"));
   assert.equal(sectorGrid.includes("Cargando sectores..."), false);
+  assert.equal(sectorGrid.includes("prod."), false);
+  assert.equal(sectorGrid.includes("con stock disponible"), false);
   assert.ok(sectorsRoute.includes("unstable_cache"));
   assert.ok(sectorsRoute.includes("s-maxage=1800, stale-while-revalidate=86400"));
   assert.equal(sectorsRoute.includes("force-dynamic"), false);
@@ -228,10 +230,14 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.ok(fs.existsSync(path.join(root, "src/components/BudgetCard.tsx")));
   assert.ok(workspace.includes("<BudgetCard"));
   assert.equal(listsPanel.includes('aria-label="Presupuesto"'), false);
+  assert.ok(listsPanel.includes("list-secondary-actions"));
 
   // Paso 1 y Paso 2 del optimizador: Disponibles colapsado > 6, No disponibles compacto, menor cobertura
   assert.ok(optPanel.includes("setAvailableExpanded(adjusted.coveredCount <= 6)"));
   assert.ok(optPanel.includes("opt-missing-section"));
+  assert.ok(optPanel.includes("opt-selected-badge"));
+  assert.ok(optPanel.includes("opt-cart-legend"));
+  assert.ok(optPanel.includes("opt-freshness-warn"));
   assert.ok(optPanel.includes("Buscar reemplazo"));
   assert.ok(optPanel.includes("comercios con menor cobertura"));
   assert.ok(optPanel.includes("Mayor cobertura"));
@@ -239,6 +245,8 @@ test("SEO, OpenGraph, robots, sitemap y SiteFooter están configurados sin expon
   assert.ok(optPanel.includes("Sugerir equivalentes"));
   assert.ok(optPanel.includes("est.\n                        lista completa") || optPanel.includes("lista completa"));
   assert.ok(workspace.includes("itemsOverride: updated.items"));
+  assert.ok(css.includes(':root[data-theme="dark"] .opt-selected-badge'));
+  assert.ok(css.includes(':root[data-theme="dark"] .opt-freshness-warn'));
 });
 
 test("sanitizeExternalUrl permite solo http/https para imageUrl y rechaza javascript:/data:", () => {

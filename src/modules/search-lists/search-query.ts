@@ -1356,7 +1356,7 @@ export async function getSearchFacets(
     );
   }
 
-  const [merchantRows, brandRows] = await Promise.all([
+  const [merchantRows, establishmentTypeRows, brandRows] = await Promise.all([
     executor
       .select({
         id: merchants.id,
@@ -1383,6 +1383,21 @@ export async function getSearchFacets(
         merchants.classificationStatus
       )
       .orderBy(asc(merchants.name)),
+    executor
+      .select({
+        rubro: sql<string>`CASE WHEN ${merchants.classificationStatus} = 'pendiente_clasificacion' AND ${merchants.manualEstablishmentType} IS NULL THEN 'pendiente_clasificacion' ELSE LOWER(COALESCE(${merchants.manualEstablishmentType}, ${merchants.establishmentType}, 'pendiente_clasificacion')) END`,
+        uniqueProducts: sql<string>`COUNT(DISTINCT COALESCE(${listings.productId}::text, ${listings.id}::text))::text`,
+      })
+      .from(merchants)
+      .innerJoin(listings, and(...onlineJoinConds))
+      .leftJoin(products, eq(listings.productId, products.id))
+      .where(
+        and(
+          eq(merchants.isActive, true),
+          sql`(${products.id} IS NULL OR ${products.catalogStatus} <> 'ignorado')`
+        )
+      )
+      .groupBy(sql`1`),
     executor
       .select({
         brand: sql<string>`BTRIM(COALESCE(${products.brand}, ${listings.rawData}->>'brand', ''))`,
@@ -1426,14 +1441,16 @@ export async function getSearchFacets(
       !row.manualEstablishmentType
     ) {
       hasPending = true;
-      typeCounts.set(
-        PENDING_CLASSIFICATION_FILTER_VALUE,
-        (typeCounts.get(PENDING_CLASSIFICATION_FILTER_VALUE) ?? 0) + count
-      );
-    } else if (effectiveType) {
-      const normalized = effectiveType.toLowerCase();
-      typeCounts.set(normalized, (typeCounts.get(normalized) ?? 0) + count);
     }
+  }
+
+  for (const row of establishmentTypeRows) {
+    const uniqueCount = Number.parseInt(row.uniqueProducts ?? "0", 10);
+    if (uniqueCount <= 0) continue;
+    if (row.rubro === PENDING_CLASSIFICATION_FILTER_VALUE) {
+      hasPending = true;
+    }
+    typeCounts.set(row.rubro, uniqueCount);
   }
 
   const establishmentTypes: FacetValueOption[] = [...typeCounts.entries()]

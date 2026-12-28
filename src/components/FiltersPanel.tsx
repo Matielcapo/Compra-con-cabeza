@@ -193,7 +193,12 @@ export function FiltersPanel({
       {/* Rubro */}
       {visibleEstablishmentTypes.length > 0 && (
         <div className="filter-group">
-          <span className="field-label">Rubro</span>
+          <span
+            className="field-label"
+            title="Productos únicos disponibles en cada rubro (un mismo producto puede aparecer en más de un rubro)."
+          >
+            Rubro
+          </span>
           {visibleEstablishmentTypes.map((opt) => {
             const label = formatEstablishmentType(opt.value) ?? opt.label;
             return (
@@ -212,7 +217,10 @@ export function FiltersPanel({
                   }
                 />
                 <span>
-                  {label} <span className="muted-note">({opt.count})</span>
+                  {label}{" "}
+                  <span className="muted-note">
+                    ({opt.count.toLocaleString("es-AR")})
+                  </span>
                 </span>
               </label>
             );
@@ -256,7 +264,7 @@ export function FiltersPanel({
                     </div>
                     <div className="muted-note" style={{ fontSize: "0.72rem" }}>
                       {rubro ? `${rubro} · ` : ""}
-                      {merchant.listingCount}
+                      {merchant.listingCount.toLocaleString("es-AR")}
                     </div>
                   </div>
                   <div className="pill-toggle-group">
@@ -306,7 +314,9 @@ export function FiltersPanel({
                     title={displayBrand}
                   >
                     {displayBrand}{" "}
-                    <span className="muted-note">({b.count})</span>
+                    <span className="muted-note">
+                      ({b.count.toLocaleString("es-AR")})
+                    </span>
                   </span>
                   <div className="pill-toggle-group">
                     <button

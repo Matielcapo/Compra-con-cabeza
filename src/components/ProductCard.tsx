@@ -109,7 +109,9 @@ export function ProductCard({
           )}
 
           <div style={{ minWidth: 0, flex: "1 1 auto" }}>
-            <h3 className="offer-title">{displayTitle}</h3>
+            <h3 className="offer-title" title={displayTitle}>
+              {displayTitle}
+            </h3>
             <div className="offer-meta-row">
               {displayBrand &&
                 !displayTitle
